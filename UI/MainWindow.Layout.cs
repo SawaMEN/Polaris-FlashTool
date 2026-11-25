@@ -300,7 +300,7 @@ internal sealed partial class MainWindow
         var firmware=Page("Прошивки","");
         var browser=Card(firmware,"Файлы прошивок","Просмотр и сравнение rootfs, home и userdata без сторонних утилит.");
         CardActions(browser).Controls.Add(Primary("Просмотреть файлы",BrowseFirmware));
-        var configReview=Card(firmware,"Конфигурация оборудования","Безопасное сравнение параметров PVCR 5004 и 6001. Сетевые данные и ключи не показываются.");
+        var configReview=Card(firmware,"Конфигурация оборудования","Сравнение параметров оборудования, драйверов и навигации PVCR 5004/6001. Сетевые данные и ключи не показываются.");
         CardActions(configReview).Controls.Add(Primary("Сравнить конфигурации",CompareDonorConfigurations));
         Group(firmware,"Доступные образы",("Открыть архив модели",InspectDonor),("Сравнить 5004 и 6001",CompareDonors));
         var library=Card(firmware,"Комплект программы");
