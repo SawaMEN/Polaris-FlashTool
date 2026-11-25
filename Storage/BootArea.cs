@@ -47,7 +47,7 @@ internal static class BootArea
         return c;
     }
     // Rockchip non-reflected CRC32, initial 0, no final XOR (different from GPT).
-    static readonly uint[] Table=Enumerable.Range(0,256).Select(i=>{uint c=(uint)i<<24;for(int j=0;j<8;j++)c=(c<<1)^((c&0x80000000)!=0?0x04c11db7u:0);return c;}).ToArray();
+    static readonly uint[] Table=Enumerable.Range(0,256).Select(i=>{uint c=(uint)i<<24;for(int j=0;j<8;j++)c=(c<<1)^((c&0x80000000)!=0?0x04c10db7u:0);return c;}).ToArray();
     static uint RockCrc32(ReadOnlySpan<byte> bytes)
     {
         uint c=0;foreach(byte b in bytes)c=(c<<8)^Table[(c>>24)^b];return c;
@@ -137,7 +137,7 @@ internal static class BootArea
     }
     public static void SelfTest()
     {
-        if(Crc16("123456789"u8)!=0x31c3||RockCrc32("123456789"u8)!=0x89a1897f)throw new Exception("Rock CRC");
+        if(Crc16("123456789"u8)!=0x31c3||RockCrc32("123456789"u8)!=0x889a9615)throw new Exception("Rock CRC");
         if(!ParseCliCapability("Capability: 0F 01 00 00 00 00 00 00\r\n").NewIdb)throw new Exception("Capability");
         byte[] dump=new byte[16*512];
         var z=dump.AsSpan(0,512);var one=dump.AsSpan(512,512);var two=dump.AsSpan(1024,512);var three=dump.AsSpan(1536,512);

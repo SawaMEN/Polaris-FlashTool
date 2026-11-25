@@ -16,7 +16,7 @@ internal static class RockchipContainer
 {
     const int BootHead=102,BootEntry=57,ImageHead=102,AfpHead=2048;
     const long MaxBoot=32L*1024*1024;
-    static readonly uint[] CrcTable=Enumerable.Range(0,256).Select(i=>{uint c=(uint)i<<24;for(int k=0;k<8;k++)c=(c<<1)^((c&0x80000000)!=0?0x04c11db7u:0);return c;}).ToArray();
+    static readonly uint[] CrcTable=Enumerable.Range(0,256).Select(i=>{uint c=(uint)i<<24;for(int k=0;k<8;k++)c=(c<<1)^((c&0x80000000)!=0?0x04c10db7u:0);return c;}).ToArray();
     static void Need(bool v,string error){if(!v)throw new InvalidDataException(error);}
     static ushort U16(ReadOnlySpan<byte>b,int n)=>BinaryPrimitives.ReadUInt16LittleEndian(b[n..]);
     static uint U32(ReadOnlySpan<byte>b,int n)=>BinaryPrimitives.ReadUInt32LittleEndian(b[n..]);
@@ -198,6 +198,7 @@ internal static class RockchipContainer
     }
     public static void SelfTest()
     {
+        using(var sample=new MemoryStream("123456789"u8.ToArray()))if(Crc(sample,0,9)!=0x889a9615u)throw new Exception("Rockchip CRC32 polynomial");
         byte[] boot=new byte[BootHead+BootEntry+512+4];
         "BOOT"u8.CopyTo(boot);W16(boot,4,BootHead);W32(boot,21,0x1234);
         boot[37]=1;W32(boot,38,BootHead);boot[42]=BootEntry;

@@ -20,14 +20,24 @@ function Fetch([string]$url,[string]$name,[string]$sha) {
 $base = 'https://raw.githubusercontent.com/ArmSoM/rockchip-tools/main/downloads'
 $tool = Fetch "$base/upgrade-tool/upgrade_tool_v2.46.zip" 'upgrade_tool_v2.46.zip' 'de1dc7ce00ed5cfdaa0432f1c7e3efaf096e5dbb7e0ad851345739f6342c06dc'
 $driver = Fetch "$base/driver-assistant/DriverAssitant_v5.13.zip" 'DriverAssitant_v5.13.zip' 'b2cabce5ab23551d8649c1201ef741fd73c8326044b78edac5439f013f034ff9'
-$loaderName = 'rk3308_loader_ddr589MHz_uart0_m0_v2.06.136sd.bin'
-$loader = Fetch "https://dl.radxa.com/rockpis/images/loader/$loaderName" $loaderName 'bea6d295ca0f061e83eb98a3033eaa0f71ab6b84f9445aecb44fcf0b4b8e30dd'
-if ((Get-Item $loader).Length -lt 275000 -or (Get-Item $loader).Length -gt 285000) { throw 'Unexpected RK3308 loader length' }
+# Use the exact user-supplied bytes, locally if present, otherwise from Radxa.
+$loaderSpecs = (Get-Content -Raw (Join-Path $PSScriptRoot 'loaders/catalog.json') | ConvertFrom-Json).loaders
+$loaderFiles = @{}
+foreach ($spec in $loaderSpecs) {
+    $local = Join-Path (Join-Path $PSScriptRoot 'loaders') $spec.file
+    if (Test-Path -LiteralPath $local) { $file = $local }
+    else { $file = Fetch "https://dl.radxa.com/rockpis/images/loader/$($spec.file)" $spec.file $spec.sha256 }
+    if ((Get-Item -LiteralPath $file).Length -ne $spec.bytes -or (Get-FileHash -LiteralPath $file -Algorithm SHA256).Hash -ne $spec.sha256) { throw "Loader hash/size mismatch: $($spec.file)" }
+    $loaderFiles[$spec.file] = $file
+}
 if (Test-Path $stage) { Remove-Item $stage -Recurse -Force }
 New-Item -ItemType Directory $stage | Out-Null
 Expand-Archive -LiteralPath $tool -DestinationPath (Join-Path $stage 'tool')
 Expand-Archive -LiteralPath $driver -DestinationPath (Join-Path $stage 'driver')
-Copy-Item $loader (Join-Path $stage 'loader.bin')
+$loaderStage = Join-Path $stage 'loaders'
+New-Item -ItemType Directory -Force $loaderStage | Out-Null
+Copy-Item (Join-Path $PSScriptRoot 'loaders/catalog.json') $loaderStage
+foreach ($spec in $loaderSpecs) { Copy-Item -LiteralPath $loaderFiles[$spec.file] -Destination (Join-Path $loaderStage $spec.file) }
 if (@(Get-ChildItem (Join-Path $stage 'tool') -Filter upgrade_tool.exe -Recurse -File).Count -ne 1) { throw 'Expected one upgrade_tool.exe' }
 if (@(Get-ChildItem (Join-Path $stage 'driver') -Filter DriverInstall.exe -Recurse -File).Count -ne 1) { throw 'Expected one DriverInstall.exe' }
 # Model-specific reviewed recovery packages; never copy a donor as firmware.

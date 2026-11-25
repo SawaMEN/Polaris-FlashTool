@@ -8,7 +8,7 @@ internal static class Program
 {
     [STAThread] static void Main(string[] args)
     {
-        if(args.SequenceEqual(new[]{"--self-test"})){try{RecoveryPackage.SelfTest();RockUsbProtocol.SelfTest();FlashGeometry.SelfTest();PermanentLoader.SelfTest();PartitionLayout.SelfTest();SparseImage.SelfTest();BootArea.SelfTest();PhysicalNand.SelfTest();RockchipContainer.SelfTest();RecoveryPlan.SelfTest();MaskromBoot.SelfTest();NewIdb.SelfTest();DonorArchive.SelfTest();Models.SelfTest();Environment.ExitCode=0;}catch{Environment.ExitCode=1;}return;}
+        if(args.SequenceEqual(new[]{"--self-test"})){try{RecoveryPackage.SelfTest();RockUsbProtocol.SelfTest();FlashGeometry.SelfTest();PermanentLoader.SelfTest();PartitionLayout.SelfTest();SparseImage.SelfTest();BootArea.SelfTest();PhysicalNand.SelfTest();RockchipContainer.SelfTest();RecoveryPlan.SelfTest();MaskromBoot.SelfTest();NewIdb.SelfTest();DonorArchive.SelfTest();Models.SelfTest();LoaderCatalog.SelfTest();Environment.ExitCode=0;}catch{Environment.ExitCode=1;}return;}
         ApplicationConfiguration.Initialize();
         try { Application.Run(new MainWindow(EmbeddedTools.Open())); }
         catch (Exception ex) { MessageBox.Show(ex.Message, "Polaris Flash Tool"); }
@@ -17,6 +17,7 @@ internal static class Program
 internal sealed class MainWindow : Form
 {
     readonly EmbeddedTools assets;
+    readonly ComboBox loaderSelect=new(){DropDownStyle=ComboBoxStyle.DropDownList,Width=340};
     readonly ComboBox modelSelect=new(){DropDownStyle=ComboBoxStyle.DropDownList,Width=170};
     string SelectedModel()=>modelSelect.SelectedItem as string??throw new IOException("Сначала выберите модель Polaris.");
     readonly TextBox image = new() { Width=480 };
@@ -35,7 +36,7 @@ internal sealed class MainWindow : Form
     public MainWindow(EmbeddedTools embedded)
     {
         assets=embedded;
-        Text="Polaris Flash Tool • RK3308 / USB • v0.12";
+        Text="Polaris Flash Tool • RK3308 / USB • v0.12.1";
         MinimumSize=new Size(850,650); Size=new Size(1050,800);
         StartPosition=FormStartPosition.CenterScreen; Font=new Font("Segoe UI",10);
         var root=new TableLayoutPanel { Dock=DockStyle.Fill, ColumnCount=1, RowCount=5, Padding=new Padding(12) };
@@ -45,7 +46,11 @@ internal sealed class MainWindow : Form
         var setup=Flow();
         setup.Controls.Add(new Label{Text="Модель Polaris:",AutoSize=true});
         modelSelect.Items.AddRange(Models.Supported.Cast<object>().ToArray());
-        setup.Controls.Add(modelSelect);setup.SetFlowBreak(modelSelect,true);
+        setup.Controls.Add(modelSelect);
+        setup.Controls.Add(new Label{Text="RAM Loader:",AutoSize=true});
+        loaderSelect.Items.AddRange(LoaderCatalog.Choices.Cast<object>().ToArray());loaderSelect.SelectedIndex=0;
+        loaderSelect.SelectedIndexChanged+=(_,_)=>confirmed.Checked=false;
+        setup.Controls.Add(loaderSelect);setup.SetFlowBreak(loaderSelect,true);
         modelSelect.SelectedIndexChanged+=(_,_)=>{confirmed.Checked=false;image.Clear();capacity.Clear();start.Text="0x0";count.Clear();};
         setup.Controls.Add(new Label{Text="RAW IMG:",AutoSize=true}); setup.Controls.Add(image);
         setup.Controls.Add(Make("Обзор",()=>{using var d=new OpenFileDialog{Filter="RAW images|*.img;*.bin|Все файлы|*.*"}; if(d.ShowDialog(this)==DialogResult.OK) image.Text=d.FileName; return Task.CompletedTask;}));
@@ -107,7 +112,7 @@ internal sealed class MainWindow : Form
             finally{busy=false;EnableInputs(true);}
         };return b;
     }
-    void EnableInputs(bool v){foreach(var b in buttons)b.Enabled=v;foreach(var t in new[]{image,start,count,capacity})t.ReadOnly=!v;confirmed.Enabled=v;modelSelect.Enabled=v;}
+    void EnableInputs(bool v){foreach(var b in buttons)b.Enabled=v;foreach(var t in new[]{image,start,count,capacity})t.ReadOnly=!v;confirmed.Enabled=v;modelSelect.Enabled=v;loaderSelect.Enabled=v;}
     void Append(string text){if(IsDisposed)return;if(InvokeRequired){BeginInvoke(new Action<string>(Append),text);return;}log.AppendText(text);}
     bool Ask(string text)=>MessageBox.Show(this,text,"Подтверждение",MessageBoxButtons.YesNo,MessageBoxIcon.Warning,MessageBoxDefaultButton.Button2)==DialogResult.Yes;
     string[] Target(params string[] args)=>location==null?throw new IOException("Сначала найдите USB."):new[]{"-s",location}.Concat(args).ToArray();
@@ -147,16 +152,32 @@ internal sealed class MainWindow : Form
         Append("DriverAssistant завершён. Код: "+p.ExitCode+"\r\n");
         if(p.ExitCode!=0)throw new IOException("Проверьте установщик.");
     }
+    (LoaderChoice Choice,string Path) SelectedLoader()
+    {
+        var choice=loaderSelect.SelectedItem as LoaderChoice??throw new IOException("Выберите RAM Loader.");
+        if(choice.RejectedOn5003&&modelSelect.SelectedItem as string=="PVCR 5003")
+            throw new IOException("Этот Loader уже не подошёл PVCR 5003. Выберите другой.");
+        return (choice,Path.Combine(assets.Loader,choice.File));
+    }
     async Task Load()
     {
+        var selected=SelectedLoader();
+        var plan=await Task.Run(()=>{using var input=File.OpenRead(selected.Path);return LoaderCatalog.Validate(input,selected.Choice);});
+        Append(plan.Summary()+"\r\n");
         await Identify();
-        if(Ask("Загрузить Loader в RAM? Совместимость DDR/NAND PVCR 5003 не подтверждена."))await Run(Target("db",assets.Loader));
+        if(Ask("Загрузить выбранный Loader в RAM? Совместимость DDR/NAND не подтверждена. "+selected.Choice.Label))
+        {
+            confirmed.Checked=false;capacity.Clear();liveCapacity=0;
+            await Run(Target("db",selected.Path));
+            Append("Передача завершена; проверьте FlashInfo отдельно.\r\n");
+        }
     }
     async Task LoadNative()
     {
-        var plan=await Task.Run(()=>{using var input=File.OpenRead(assets.Loader);return RamBootPlan.Read(input);});
+        var selected=SelectedLoader();
+        var plan=await Task.Run(()=>{using var input=File.OpenRead(selected.Path);return LoaderCatalog.Validate(input,selected.Choice);});
         Append(plan.Summary()+"\r\n");
-        if(!Ask("Экспериментальная передача встроенного RAM Loader через WinUSB. Подключите только один RK3308 в MaskROM. Совместимость DDR/NAND PVCR 5003 не подтверждена. Продолжить?"))return;
+        if(!Ask("Экспериментальная передача встроенного RAM Loader через WinUSB. Подключите только один RK3308 в MaskROM. Совместимость DDR/NAND не подтверждена. Продолжить?"))return;
         confirmed.Checked=false;location=null;liveCapacity=0;capacity.Clear();
         await Task.Run(()=>{
             using var usb=WinUsbTransport.OpenSingle(controlOnly:true);
