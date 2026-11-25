@@ -28,10 +28,10 @@ internal static class DonorHardwareEvidence
         Need((long)page+kernel<=data.Length&&offset+second<=data.Length,"Разделы boot выходят за файл.");
         var resource=data.AsSpan((int)offset,(int)second);
         Need(resource[..4].SequenceEqual("RSCE"u8)&&resource.Slice(512,4).SequenceEqual("ENTR"u8)&&
-            resource.Slice(516,14-1).SequenceEqual("rk-kernel.dtb\0"u8),"Неизвестный формат resource.");
+            resource.Slice(516,14).SequenceEqual("rk-kernel.dtb\0"u8),"Неизвестный формат resource.");
         // Header and entry layout verified on both supplied RSCE v0 images.
-        // Entry starts at sector 1, content sector offset at entry+264, length at +268.
-        uint dtbSector=U32(resource,512+264),dtbLength=U32(resource,512+268);
+        // Entry starts at sector 1, content sector offset at entry+260, length at +264.
+        uint dtbSector=U32(resource,512+260),dtbLength=U32(resource,512+264);
         long dtbOffset=(long)dtbSector*512;
         Need(dtbLength>=40&&dtbOffset>=2048&&dtbOffset+dtbLength<=resource.Length,"Диапазон DTB неверен.");
         var dtb=resource.Slice((int)dtbOffset,(int)dtbLength);
@@ -81,11 +81,11 @@ internal static class DonorHardwareEvidence
         int res=4096;
         "RSCE"u8.CopyTo(boot.AsSpan(res));"ENTR"u8.CopyTo(boot.AsSpan(res+512));
         "rk-kernel.dtb\0"u8.CopyTo(boot.AsSpan(res+516));
-        W(res+512+264,4);W(res+512+268,40);
+        W(res+512+260,4);W(res+512+264,40);
         BinaryPrimitives.WriteUInt32BigEndian(boot.AsSpan(res+2048),0xd00dfeed);
         BinaryPrimitives.WriteUInt32BigEndian(boot.AsSpan(res+2052),40);
         if(InspectBoot(boot).DtbBytes!=40)throw new Exception("Donor boot structure");
-        W(res+512+264,uint.MaxValue);
+        W(res+512+260,uint.MaxValue);
         bool rejected=false;try{InspectBoot(boot);}catch(InvalidDataException){rejected=true;}
         if(!rejected)throw new Exception("Invalid donor FDT accepted");
     }
