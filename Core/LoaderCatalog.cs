@@ -25,7 +25,7 @@ internal static class LoaderCatalog
         using var zip=new ZipArchive(resource,ZipArchiveMode.Read);
         foreach(var choice in Choices)
         {
-            var entry=zip.GetEntry("loaders/"+choice.File)??throw new IOException("Embedded loader absent: "+choice.File);
+            var entry=zip.Entries.SingleOrDefault(e=>e.FullName.Replace('\\','/')=="loaders/"+choice.File)??throw new IOException("Embedded loader absent: "+choice.File);
             using var stream=entry.Open();using var buffer=new MemoryStream();stream.CopyTo(buffer);buffer.Position=0;
             var plan=Validate(buffer,choice);
             if(plan.Parts.Count!=2||plan.Parts[0].Request!=0x471||plan.Parts[1].Request!=0x472)throw new Exception("Unexpected real loader stages.");

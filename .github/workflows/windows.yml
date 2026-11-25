@@ -23,8 +23,12 @@ jobs:
       - name: Run recovery validation self-tests
         shell: powershell
         run: |
-          $p = Start-Process -FilePath (Resolve-Path 'publish/PolarisFlashTool.exe') -ArgumentList '--self-test' -Wait -PassThru
-          if ($p.ExitCode -ne 0) { throw 'Recovery self-test failed' }
+          $report = Join-Path $PWD 'self-test-error.txt'
+          $p = Start-Process -FilePath (Resolve-Path 'publish/PolarisFlashTool.exe') -ArgumentList @('--self-test', ('"' + $report + '"')) -Wait -PassThru
+          if ($p.ExitCode -ne 0) {
+            if (Test-Path $report) { Get-Content $report }
+            throw 'Recovery self-test failed'
+          }
           Get-FileHash 'publish/PolarisFlashTool.exe' -Algorithm SHA256
       - uses: actions/upload-artifact@v4
         with:

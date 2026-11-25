@@ -8,12 +8,13 @@ internal static class Program
 {
     [STAThread] static void Main(string[] args)
     {
-        if(args.SequenceEqual(new[]{"--self-test"})){try{RecoveryPackage.SelfTest();RockUsbProtocol.SelfTest();FlashGeometry.SelfTest();PermanentLoader.SelfTest();PartitionLayout.SelfTest();SparseImage.SelfTest();BootArea.SelfTest();PhysicalNand.SelfTest();RockchipContainer.SelfTest();RecoveryPlan.SelfTest();MaskromBoot.SelfTest();NewIdb.SelfTest();DonorArchive.SelfTest();Models.SelfTest();LoaderCatalog.SelfTest();Environment.ExitCode=0;}catch{Environment.ExitCode=1;}return;}
+        if(args.Length>=1&&args[0]=="--self-test"){try{RecoveryPackage.SelfTest();RockUsbProtocol.SelfTest();FlashGeometry.SelfTest();PermanentLoader.SelfTest();PartitionLayout.SelfTest();SparseImage.SelfTest();BootArea.SelfTest();PhysicalNand.SelfTest();RockchipContainer.SelfTest();RecoveryPlan.SelfTest();MaskromBoot.SelfTest();NewIdb.SelfTest();DonorArchive.SelfTest();Models.SelfTest();LoaderCatalog.SelfTest();Environment.ExitCode=0;}catch(Exception e){if(args.Length==2)File.WriteAllText(args[1],e.ToString());Environment.ExitCode=1;}return;}
         ApplicationConfiguration.Initialize();
         try { Application.Run(new MainWindow(EmbeddedTools.Open())); }
         catch (Exception ex) { MessageBox.Show(ex.Message, "Polaris Flash Tool"); }
     }
 }
+internal sealed record DriverInfo(string Version,string Source,string ArchiveSha256,string InstallerSha256);
 internal sealed class MainWindow : Form
 {
     readonly EmbeddedTools assets;
@@ -36,7 +37,7 @@ internal sealed class MainWindow : Form
     public MainWindow(EmbeddedTools embedded)
     {
         assets=embedded;
-        Text="Polaris Flash Tool • RK3308 / USB • v0.12.1";
+        Text="Polaris Flash Tool • RK3308 / USB • v0.12.2";
         MinimumSize=new Size(850,650); Size=new Size(1050,800);
         StartPosition=FormStartPosition.CenterScreen; Font=new Font("Segoe UI",10);
         var root=new TableLayoutPanel { Dock=DockStyle.Fill, ColumnCount=1, RowCount=5, Padding=new Padding(12) };
@@ -146,10 +147,13 @@ internal sealed class MainWindow : Form
     }
     async Task InstallDriver()
     {
-        if(!Ask("Запустить встроенный DriverAssistant с UAC? Не отключайте проверку подписи Windows."))return;
+        var info=System.Text.Json.JsonSerializer.Deserialize<DriverInfo>(File.ReadAllText(assets.DriverInfo),new System.Text.Json.JsonSerializerOptions{PropertyNameCaseInsensitive=true})??throw new IOException("Нет сведений о драйвере.");
+        if(info.Version!="5.14"||!string.Equals(await Hash(assets.Driver),info.InstallerSha256,StringComparison.OrdinalIgnoreCase))throw new IOException("Встроенный установщик не соответствует ожидаемому SHA256.");
+        Append($"DriverAssistant {info.Version}; {info.Source}\r\nSHA256 archive: {info.ArchiveSha256}\r\n");
+        if(!Ask("Запустить встроенный DriverAssistant 5.14 с UAC? Он использует Rockusb, не WinUSB. Не отключайте проверку подписи Windows."))return;
         using var p=Process.Start(new ProcessStartInfo(assets.Driver){UseShellExecute=true,Verb="runas",WorkingDirectory=Path.GetDirectoryName(assets.Driver)!})??throw new IOException("Не удалось открыть установщик.");
         await p.WaitForExitAsync();
-        Append("DriverAssistant завершён. Код: "+p.ExitCode+"\r\n");
+        Append("DriverAssistant завершён. Код: "+p.ExitCode+"\r\nПроверьте наличие RK3308 через «Найти USB». Код завершения сам по себе не подтверждает установку драйвера.\r\n");
         if(p.ExitCode!=0)throw new IOException("Проверьте установщик.");
     }
     (LoaderChoice Choice,string Path) SelectedLoader()

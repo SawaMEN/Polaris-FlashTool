@@ -1,0 +1,18 @@
+{
+  "schema": 1,
+  "version": "5.14.0000.0",
+  "infDate": "2024-05-20",
+  "hardwareId": "USB\\VID_2207&PID_330E",
+  "service": "Rockusb",
+  "userArchive": {
+    "file": "driver.zip",
+    "bytes": 9818623,
+    "sha256": "0d55274b33d41f08dde050091663e52cf9ba858353febc0c590a9eb71fcb2334",
+    "installerSha256": "ea4e5f9b0e8d3d24c35e3d31c1054ee61a5f29c4dce9e0179dbf23b0014b6381"
+  },
+  "fallbackArchive": {
+    "url": "https://raw.githubusercontent.com/industrialtablet/RockChip-Development-Tools/main/RockChip%20Development%20Tools/DriverAssitant_v5.14.zip",
+    "sha256": "f1d830a22a684694900cc21c6fa810021f9890e8f54cffaa5353862c8786a8cc",
+    "identicalToUserArchive": false
+  }
+}
