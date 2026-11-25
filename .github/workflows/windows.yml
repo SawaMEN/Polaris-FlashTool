@@ -67,19 +67,6 @@ jobs:
           $commit = git rev-parse HEAD
           if ($LASTEXITCODE -ne 0) { throw 'Cannot resolve build commit' }
           @{version=$exe.VersionInfo.ProductVersion; commit=$commit; full=($env:POLARIS_REQUIRE_FULL_ASSETS -eq '1'); bytes=$exe.Length; sha256=$hash; hardwareValidated=$false} | ConvertTo-Json | Set-Content -Encoding UTF8 'publish/build-info.json'
-      - name: Stage individually downloadable verified components
-        shell: powershell
-        run: |
-          New-Item -ItemType Directory -Force 'publish/components' | Out-Null
-          Copy-Item '.cache/payload-stage/loaders/*.bin' 'publish/components'
-          Copy-Item '.cache/upgrade_tool_v2.46.zip' 'publish/components'
-          if (Test-Path 'drivers/driver.zip') { Copy-Item 'drivers/driver.zip' 'publish/components/DriverAssistant-5.14.zip' }
-          else { Copy-Item '.cache/DriverAssitant_v5.13.zip' 'publish/components' }
-          if ($env:POLARIS_REQUIRE_FULL_ASSETS -eq '1') {
-            Copy-Item 'donors/PVCR-5004/PVCR-5004-blocks.zip' 'publish/components'
-            Copy-Item 'donors/PVCR-6001/PVCR-6001-blocks.zip' 'publish/components'
-          }
-          Get-ChildItem 'publish/components' -File | Sort-Object Name | ForEach-Object { (Get-FileHash -LiteralPath $_.FullName -Algorithm SHA256).Hash.ToLowerInvariant()+'  '+$_.Name } | Set-Content -Encoding ascii 'publish/components/COMPONENT-SHA256SUMS.txt'
       - uses: actions/upload-artifact@v4
         with:
           name: PolarisFlashTool-win-x64
@@ -87,11 +74,10 @@ jobs:
             publish/PolarisFlashTool.exe
             publish/SHA256SUMS.txt
             publish/build-info.json
-            publish/components/*
           if-no-files-found: error
   publish:
     needs: build
-    if: github.event_name != 'pull_request' && (github.ref == 'refs/heads/main' || (github.event_name == 'release' && github.event.release.tag_name == 'source-assets'))
+    if: needs.build.outputs.full == 'true' && github.event_name != 'pull_request' && (github.ref == 'refs/heads/main' || (github.event_name == 'release' && github.event.release.tag_name == 'source-assets'))
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:
@@ -111,28 +97,38 @@ jobs:
           set -euo pipefail
           cd release
           sha256sum -c SHA256SUMS.txt
-          (cd components && sha256sum -c COMPONENT-SHA256SUMS.txt)
+          [[ "$FULL" == true ]]
+          # Windows PowerShell emits UTF-8 BOM; normalize before jq validation.
+          sed '1s/^\xEF\xBB\xBF//' build-info.json > checked-build-info.json
+          hash="$(sha256sum PolarisFlashTool.exe | cut -d' ' -f1)"
+          bytes="$(stat -c %s PolarisFlashTool.exe)"
+          jq -e --arg commit "$BUILD_SHA" --arg sha "$hash" --argjson bytes "$bytes" \
+            '.full == true and .commit == $commit and .sha256 == $sha and .bytes == $bytes and .hardwareValidated == false' checked-build-info.json >/dev/null
+          version="$(jq -r .version checked-build-info.json)"
           current="$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq .object.sha)"
           if [[ "$current" != "$BUILD_SHA" ]]; then
             echo "Main advanced; skipping outdated preview publication."
             exit 0
           fi
-          if [[ "$FULL" == true ]]; then
-            tag=windows-full-preview
-            title="Windows full preview"
-            assets="Includes the pinned original DriverAssistant 5.14, both RAM loaders and both unverified donor archives (PVCR 5004 and 6001). PVCR 5003 original firmware is still missing."
-          else
-            tag=windows-preview
-            title="Windows core preview"
-            assets="Includes CLI, DriverAssistant fallback 5.13 (or local verified driver if present), RAM loaders and donor catalogs. Complete donor bundle is not confirmed embedded."
-          fi
-          notes="$assets Hardware recovery is not validated. Donor images are not approved recovery packages. Use read-only diagnostics first. Unsigned preview. Build commit: $BUILD_SHA. See SHA256SUMS.txt."
-          # Separate rolling releases: a core-only build cannot overwrite the full preview.
+          tag=windows-full-preview
+          title="Polaris Flash Tool — Windows x64"
+          printf 'Версия: %s\n\nСкачайте только PolarisFlashTool.exe и запустите. Распаковка и установка .NET не нужны. Встроены DriverAssistant 5.14, Rockchip Upgrade Tool, два RAM Loader и донорские образы PVCR 5004/6001.\n\nТестовая версия: аппаратная совместимость и восстановление не подтверждены. Оригинальная прошивка PVCR 5003 отсутствует. Донорские образы не являются проверенными пакетами восстановления.\n\nSHA-256: %s\n\nКоммит: %s\n' "$version" "$hash" "$BUILD_SHA" > release-notes.txt
           tags="$(gh api --paginate "repos/$GITHUB_REPOSITORY/releases?per_page=100" --jq '.[].tag_name')"
           if grep -Fxq "$tag" <<< "$tags"; then
-            gh release upload "$tag" PolarisFlashTool.exe SHA256SUMS.txt build-info.json components/* --repo "$GITHUB_REPOSITORY" --clobber
-            gh release edit "$tag" --repo "$GITHUB_REPOSITORY" --title "$title" --notes "$notes" --prerelease --latest=false
+            gh release upload "$tag" PolarisFlashTool.exe --repo "$GITHUB_REPOSITORY" --clobber
+            gh release edit "$tag" --repo "$GITHUB_REPOSITORY" --title "$title" --notes-file release-notes.txt --prerelease --latest=false
           else
-            gh release create "$tag" PolarisFlashTool.exe SHA256SUMS.txt build-info.json components/* --repo "$GITHUB_REPOSITORY" --target "$BUILD_SHA" --title "$title" --notes "$notes" --prerelease --latest=false
+            gh release create "$tag" PolarisFlashTool.exe --repo "$GITHUB_REPOSITORY" --target "$BUILD_SHA" --title "$title" --notes-file release-notes.txt --prerelease --latest=false
           fi
-          gh release view "$tag" --repo "$GITHUB_REPOSITORY" --json url,assets
+          # Verify the replacement exists before removing redundant historical
+          # component assets. Do not touch source-assets or unknown assets.
+          gh release view "$tag" --repo "$GITHUB_REPOSITORY" --json assets > uploaded.json
+          jq -e --argjson bytes "$bytes" '[.assets[] | select(.name == "PolarisFlashTool.exe" and .size == $bytes and .state == "uploaded")] | length == 1' uploaded.json >/dev/null
+          for name in build-info.json SHA256SUMS.txt COMPONENT-SHA256SUMS.txt DriverAssistant-5.14.zip DriverAssitant_v5.13.zip PVCR-5004-blocks.zip PVCR-6001-blocks.zip rk3308_loader_ddr589MHz_uart0_m0_v2.06.136sd.bin rk3308_loader_uart0_m0_emmc_port_support_sd_20190717.bin upgrade_tool_v2.46.zip; do
+            if jq -e --arg name "$name" '.assets | any(.name == $name)' uploaded.json >/dev/null; then
+              gh release delete-asset "$tag" "$name" --repo "$GITHUB_REPOSITORY" --yes
+            fi
+          done
+          gh release view "$tag" --repo "$GITHUB_REPOSITORY" --json url,assets > final-release.json
+          cat final-release.json
+          jq -e '.assets | length == 1 and .[0].name == "PolarisFlashTool.exe"' final-release.json >/dev/null

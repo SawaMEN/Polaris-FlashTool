@@ -6,9 +6,9 @@
 
 ## Скачать
 
-[Полная версия для Windows x64](https://github.com/SawaMEN/Polaris-FlashTool/releases/download/windows-full-preview/PolarisFlashTool.exe) · [Все файлы](https://github.com/SawaMEN/Polaris-FlashTool/releases)
+**[Скачать PolarisFlashTool.exe для Windows x64](https://github.com/SawaMEN/Polaris-FlashTool/releases/download/windows-full-preview/PolarisFlashTool.exe)**
 
-Один EXE со встроенными драйвером, загрузчиками и донорскими образами 5004 и 6001. Устанавливать .NET или WSL не нужно.
+Скачайте один EXE и запустите. Драйвер, загрузчики, Upgrade Tool, донорские образы 5004 и 6001 и библиотеки .NET уже встроены. Ручная распаковка и WSL не нужны. Контрольная сумма — в [описании релиза](https://github.com/SawaMEN/Polaris-FlashTool/releases/tag/windows-full-preview).
 
 ## Как пользоваться
 
