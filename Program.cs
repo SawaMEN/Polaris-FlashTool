@@ -9,6 +9,12 @@ internal static class Program
     [STAThread] static void Main(string[] args)
     {
         if(args.Length>=1&&args[0]=="--self-test"){try{RecoveryPackage.SelfTest();RockUsbProtocol.SelfTest();FlashGeometry.SelfTest();PermanentLoader.SelfTest();PartitionLayout.SelfTest();SparseImage.SelfTest();BootArea.SelfTest();PhysicalNand.SelfTest();RockchipContainer.SelfTest();RecoveryPlan.SelfTest();MaskromBoot.SelfTest();NewIdb.SelfTest();DonorArchive.SelfTest();Models.SelfTest();LoaderCatalog.SelfTest();ParameterDump.SelfTest();Environment.ExitCode=0;}catch(Exception e){if(args.Length==2)File.WriteAllText(args[1],e.ToString());Environment.ExitCode=1;}return;}
+        if(args.Length>=1&&args[0]=="--ui-self-test")
+        {
+            try { ApplicationConfiguration.Initialize(); MainWindow.UiSelfTest(); Environment.ExitCode=0; }
+            catch(Exception e){if(args.Length==2)File.WriteAllText(args[1],e.ToString());Environment.ExitCode=1;}
+            return;
+        }
         ApplicationConfiguration.Initialize();
         try { Application.Run(new MainWindow(EmbeddedTools.Open())); }
         catch (Exception ex) { MessageBox.Show(ex.Message, "Polaris Flash Tool"); }
@@ -67,7 +73,7 @@ internal sealed class MainWindow : Form
         };
         root.Controls.Add(setup,0,0);
 
-        var split=new SplitContainer{Dock=DockStyle.Fill,Orientation=Orientation.Horizontal,SplitterWidth=6,Panel1MinSize=180,Panel2MinSize=120,Size=new Size(1000,600),SplitterDistance=350};
+        var split=new SplitContainer{Size=new Size(1000,600),Dock=DockStyle.Fill,Orientation=Orientation.Horizontal,SplitterWidth=6,SplitterDistance=350,Panel1MinSize=180,Panel2MinSize=120};
         split.Panel1.Controls.Add(tabs);
         var journal=new TableLayoutPanel{Dock=DockStyle.Fill,ColumnCount=1,RowCount=2};
         journal.RowStyles.Add(new RowStyle(SizeType.AutoSize));journal.RowStyles.Add(new RowStyle(SizeType.Percent,100));
@@ -131,6 +137,24 @@ internal sealed class MainWindow : Form
         foreach(var t in new[]{image,start,capacity}) t.TextChanged+=(_,_)=>confirmed.Checked=false;
         FormClosing+=(_,e)=>{if(busy){e.Cancel=true;MessageBox.Show("Дождитесь завершения операции. Не отключайте USB.");}};
         Append("Подключите только один Rockchip (2207:330E). Закройте RKDevTool. Адреса Polaris не заданы. Сектор 512 байт.\r\n");
+    }
+    internal static void UiSelfTest()
+    {
+        string absent=Path.Combine(Path.GetTempPath(),"Polaris-ui-"+Guid.NewGuid().ToString("N"));
+        using var window=new MainWindow(new EmbeddedTools(absent,absent,absent,absent,absent,absent));
+        if(window.tabs.TabPages.Count!=7||window.modelSelect.Items.Count!=3||window.loaderSelect.Items.Count!=2)
+            throw new Exception("Unexpected UI sections or model/loader choices.");
+        if(window.modelSelect.SelectedIndex!=-1||window.loaderSelect.SelectedIndex!=0)
+            throw new Exception("Unexpected model/loader defaults.");
+        window.modelSelect.SelectedIndex=0;window.location="test";window.liveCapacity=10;window.confirmed.Checked=true;
+        window.modelSelect.SelectedIndex=1;
+        if(window.location!=null||window.liveCapacity!=0||window.confirmed.Checked)
+            throw new Exception("Model change did not reset state.");
+        window.EnableInputs(false);
+        if(window.buttons.Any(b=>b.Enabled)||window.modelSelect.Enabled||window.loaderSelect.Enabled||window.confirmed.Enabled)
+            throw new Exception("Busy operation input guard.");
+        window.EnableInputs(true);
+        if(window.buttons.Any(b=>!b.Enabled))throw new Exception("Operation controls not restored.");
     }
     FlowLayoutPanel Page(string title,string description)
     {
