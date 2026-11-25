@@ -64,6 +64,7 @@ internal sealed class WinUsbReadTransport: IWriteTransport
     readonly Func<bool> cancelled;
     readonly bool allowWrite;
     NativeFlashIdentity? initial;
+    internal FlashGeometry? Geometry=>initial?.Geometry;
     public ReadBackend Backend=>ReadBackend.WinUsb;
     public string Mode {get;}
     public uint ChunkSectors=>8192;

@@ -232,7 +232,7 @@ internal sealed partial class MainWindow
     }
     void BuildInterface()
     {
-        Text="Polaris Flash Tool — v0.31";
+        Text="Polaris Flash Tool — v0.32";
         MinimumSize=new Size(900,620);Size=new Size(1080,740);StartPosition=FormStartPosition.CenterScreen;
         Font=new Font("Segoe UI",10);AutoScaleMode=AutoScaleMode.Dpi;BackColor=Canvas;ForeColor=Ink;
         var shell=new TableLayoutPanel{Dock=DockStyle.Fill,ColumnCount=2,RowCount=1,Margin=new Padding(0)};
@@ -291,6 +291,8 @@ internal sealed partial class MainWindow
         Group(backup,"Сохранённые копии",("Открыть каталог",ListBackups),("Проверить копию",VerifyBackup),("Сравнить копии",CompareBackups),("Извлечь свои разделы",PrepareOwnBackup));
 
         var recovery=Page("Восстановление","");
+        var review=Card(recovery,"Проверка совместимости","Сопоставьте вашу плату и считанные данные с донорами. Только чтение, без прошивки.");
+        CardActions(review).Controls.Add(ForModel(Primary("Проверить совместимость",CheckCompatibility)));
         var restore=Card(recovery,"Восстановление устройства","Сначала сохраните собственную копию. Запись по имени раздела тоже требует достоверной разметки. Донорские архивы не подтверждены для вашей модели.");
         recoveryAction=ForRecovery(Primary("Начать восстановление",()=>RecoverCore(true)));CardActions(restore).Controls.Add(recoveryAction);
         CardActions(Card(recovery,"Отдельный раздел")).Controls.Add(ForRecovery(Make("Выбрать проверенный раздел",()=>RecoverCore(true,true))));
