@@ -55,7 +55,11 @@ internal sealed partial class MainWindow
         int width=Math.Max(320,parent.ClientSize.Width-parent.Padding.Horizontal-SystemInformation.VerticalScrollBarWidth-8);
         foreach(Control c in parent.Controls)
         {
-            if(c is FlowLayoutPanel card&&Equals(card.Tag,"card")){card.Width=width;card.MaximumSize=new Size(width,0);}
+            if(c is FlowLayoutPanel card&&Equals(card.Tag,"card"))
+            {
+                card.MinimumSize=Size.Empty;card.MaximumSize=new Size(width,0);card.MinimumSize=new Size(width,0);
+                card.Width=width;
+            }
             if(c is Label label)label.MaximumSize=new Size(width,0);
         }
     }
@@ -122,9 +126,7 @@ internal sealed partial class MainWindow
     }
     static string NodeKey(IReadOnlyList<WindowsUsbDevice> nodes)=>string.Join("|",nodes.Select(d=>d.Instance+":"+d.Service+":"+d.Ready).OrderBy(x=>x,StringComparer.OrdinalIgnoreCase));
     Button ForModel(Button b){modelButtons.Add(b);return b;}
-    Button ForRecovery(Button b){recoveryButtons.Add(b);return b;
-
-    }
+    Button ForRecovery(Button b){recoveryButtons.Add(b);return b;}
     async Task PollUsb()
     {
         if(busy||pollRunning||IsDisposed||Disposing)return;
