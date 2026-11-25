@@ -232,7 +232,7 @@ internal sealed partial class MainWindow
     }
     void BuildInterface()
     {
-        Text="Polaris Flash Tool — v0.33";
+        Text="Polaris Flash Tool — v0.34";
         MinimumSize=new Size(900,620);Size=new Size(1080,740);StartPosition=FormStartPosition.CenterScreen;
         Font=new Font("Segoe UI",10);AutoScaleMode=AutoScaleMode.Dpi;BackColor=Canvas;ForeColor=Ink;
         var shell=new TableLayoutPanel{Dock=DockStyle.Fill,ColumnCount=2,RowCount=1,Margin=new Padding(0)};
@@ -300,6 +300,8 @@ internal sealed partial class MainWindow
         var firmware=Page("Прошивки","");
         var browser=Card(firmware,"Файлы прошивок","Просмотр и сравнение rootfs, home и userdata без сторонних утилит.");
         CardActions(browser).Controls.Add(Primary("Просмотреть файлы",BrowseFirmware));
+        var configReview=Card(firmware,"Конфигурация оборудования","Безопасное сравнение параметров PVCR 5004 и 6001. Сетевые данные и ключи не показываются.");
+        CardActions(configReview).Controls.Add(Primary("Сравнить конфигурации",CompareDonorConfigurations));
         Group(firmware,"Доступные образы",("Открыть архив модели",InspectDonor),("Сравнить 5004 и 6001",CompareDonors));
         var library=Card(firmware,"Комплект программы");
         var list=new DataGridView{ReadOnly=true,AllowUserToAddRows=false,AllowUserToDeleteRows=false,AllowUserToResizeRows=false,
