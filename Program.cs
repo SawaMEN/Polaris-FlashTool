@@ -8,7 +8,7 @@ internal static class Program
 {
     [STAThread] static void Main(string[] args)
     {
-        if(args.Length>=1&&args[0]=="--self-test"){try{RecoveryPackage.SelfTest();RockUsbProtocol.SelfTest();FlashGeometry.SelfTest();PermanentLoader.SelfTest();PartitionLayout.SelfTest();SparseImage.SelfTest();BootArea.SelfTest();PhysicalNand.SelfTest();RockchipContainer.SelfTest();RecoveryPlan.SelfTest();MaskromBoot.SelfTest();NewIdb.SelfTest();DonorArchive.SelfTest();Models.SelfTest();LoaderCatalog.SelfTest();ParameterDump.SelfTest();OperationLimits.SelfTest();LegacyIdbReader.SelfTest();DeviceDiagnostic.SelfTest();CaptureComparison.SelfTest();RecoveryDraft.SelfTest();RawImageGuard.SelfTest();BoundedOutput.SelfTest();WindowsUsbInventory.SelfTest();Environment.ExitCode=0;}catch(Exception e){if(args.Length==2)File.WriteAllText(args[1],e.ToString());Environment.ExitCode=1;}return;}
+        if(args.Length>=1&&args[0]=="--self-test"){try{RecoveryPackage.SelfTest();RockUsbProtocol.SelfTest();FlashGeometry.SelfTest();PermanentLoader.SelfTest();PartitionLayout.SelfTest();SparseImage.SelfTest();BootArea.SelfTest();PhysicalNand.SelfTest();RockchipContainer.SelfTest();RecoveryPlan.SelfTest();MaskromBoot.SelfTest();NewIdb.SelfTest();DonorArchive.SelfTest();Models.SelfTest();LoaderCatalog.SelfTest();ParameterDump.SelfTest();OperationLimits.SelfTest();LegacyIdbReader.SelfTest();DeviceDiagnostic.SelfTest();CaptureComparison.SelfTest();RecoveryDraft.SelfTest();RawImageGuard.SelfTest();BoundedOutput.SelfTest();WindowsUsbInventory.SelfTest();NativeCapture.SelfTest();Environment.ExitCode=0;}catch(Exception e){if(args.Length==2)File.WriteAllText(args[1],e.ToString());Environment.ExitCode=1;}return;}
         if(args.Length>=1&&(args[0]=="--asset-test"||args[0]=="--full-asset-test"))
         {
             try{EmbeddedAssetAudit.Check(args[0]=="--full-asset-test");Environment.ExitCode=0;}
@@ -87,7 +87,7 @@ internal sealed class MainWindow : Form
     public MainWindow(EmbeddedTools embedded)
     {
         assets=embedded;
-        Text="Polaris Flash Tool • RK3308 / USB • v0.23";
+        Text="Polaris Flash Tool • RK3308 / USB • v0.24";
         MinimumSize=new Size(920,660); Size=new Size(1120,800);
         StartPosition=FormStartPosition.CenterScreen; Font=new Font("Segoe UI",10);
         AutoScaleMode=AutoScaleMode.Dpi;
@@ -134,6 +134,7 @@ internal sealed class MainWindow : Form
 
         var backup=Page("Резервное копирование","Чтение без записи. Полный логический дамп сохраняется даже при отсутствии GPT.");
         Group(backup,"Получение дампа с устройства",("Получить полный дамп",()=>CaptureDump(false)),("Получить дамп и блоки",()=>CaptureDump(true)));
+        Group(backup,"Собственное ядро RockUSB (WinUSB)",("Полный дамп + двойная проверка",()=>CaptureNative(false)),("Дамп + двойная проверка + блоки",()=>CaptureNative(true)));
         Group(backup,"Извлечение блоков из сохранённого RAW",("Разделить RAW-дамп на блоки",SplitExistingDump),("Parameter: поиск в дампе",FindParameterInDump),("Parameter: извлечь блоки",SplitParameterDump));
         Group(backup,"Сравнение с базой Polaris",("Сравнить RAW-дамп (GPT)",()=>CompareCapture(true)),("Сравнить извлечённые блоки",()=>CompareCapture(false)));
         Hint(backup,"Ручное чтение диапазона LBA доступно на вкладке «LBA». Физический NAND/OOB не равен логическому дампу.");
@@ -1298,6 +1299,49 @@ internal sealed class MainWindow : Form
         DonorCatalog LoadModel(string model)=>DonorArchive.Load(Path.Combine(Models.DirectoryFor(assets.Donors,model),"catalog.json"),model);
         Append(DonorArchive.Compare(LoadModel("PVCR 5004"),LoadModel("PVCR 6001"))+"\r\n");
         return Task.CompletedTask;
+    }
+    async Task CaptureNative(bool split)
+    {
+        string model=SelectedModel();
+        var devices=await Task.Run(WindowsUsbInventory.Scan);
+        if(devices.Count!=1||!devices[0].Ready||!devices[0].Service.Equals("WinUSB",StringComparison.OrdinalIgnoreCase))
+            throw new IOException("Для собственного ядра нужен один RK3308 с работающим WinUSB. При Rockusb используйте CLI. Драйвер не заменяется.");
+        using var folder=new FolderBrowserDialog{Description="Локальная папка для логического дампа"};
+        if(folder.ShowDialog(this)!=DialogResult.OK)return;
+        if(!Ask(model+": выполнить два полных чтения логической памяти через WinUSB и сравнить их с файлом? Это не физический NAND/OOB. Запись не выполняется; не отключайте USB."))return;
+        string dir=Path.Combine(folder.SelectedPath,Models.DirectoryName(model)+"-native-capture-"+Guid.NewGuid().ToString("N"));
+        confirmed.Checked=false;InvalidateUsb();stopRead.Enabled=true;
+        string journal=Path.Combine(dir,"capture.txt");
+        try
+        {
+            var result=await Task.Run(()=>{
+                using var transport=WinUsbTransport.OpenSingle();
+                if(transport.IsMaskrom)throw new IOException("Сначала нужен рабочий Loader, не MaskROM.");
+                var usb=new RockUsbProtocol(transport);
+                var initial=NativeFlashIdentity.Read(usb);
+                long bytes=(long)initial.Geometry.Sectors*512;
+                long required=checked(bytes*(split?2:1)+1024*1024);
+                if(new DriveInfo(Path.GetPathRoot(dir)!).AvailableFreeSpace<required)throw new IOException("Недостаточно места для дампа.");
+                Directory.CreateDirectory(dir);
+                File.WriteAllText(journal,"Model (operator-selected): "+model+"\r\n"+initial.Summary()+"\r\nNative RockUSB WinUSB; logical LBA 0; no physical NAND/OOB.\r\nCAPTURE START\r\n");
+                Append(initial.Summary()+"\r\n");
+                void Check(){if(NativeFlashIdentity.Read(usb)!=initial)throw new IOException("Геометрия или идентификаторы изменились.");}
+                void Progress(int phase,uint done,uint total)=>ReportRead(done,total,phase==1?"секторов (проход 1/2)":"секторов (проверка 2/2)");
+                return NativeCapture.Run(dir,initial.Geometry.Sectors,usb.ReadLba,Check,()=>readStopRequested,Progress,s=>File.AppendAllText(journal,s+"\r\n"));
+            });
+            Append($"Два прохода и файл совпадают. SHA256: {result.Sha256}\r\nРазмер: {result.Bytes:N0} байт.\r\nЧтение: {result.ReadSeconds:F1} с; повторная проверка: {result.VerifySeconds:F1} с.\r\nДамп: {dir}\r\n");
+        }
+        finally{stopRead.Enabled=false;InvalidateUsb();}
+        operationProgress.Style=ProgressBarStyle.Marquee;
+        if(split)
+        {
+            try{Append(await Task.Run(()=>DumpExport.Split(Path.Combine(dir,"full-dump.img"),Path.Combine(dir,"blocks"),s=>Append(s+"\r\n")))+"\r\n");}
+            catch(InvalidDataException e){Append("GPT не подтверждена: "+e.Message+"\r\nПолный дамп сохранён; для Parameter используйте отдельные функции.\r\n");}
+        }
+        if(Ask("Создать локальный ZIP? Дамп может содержать уникальные данные устройства."))
+        {
+            string zip=dir+".zip";await Task.Run(()=>DumpExport.Archive(dir,zip));Append("ZIP: "+zip+"\r\n");
+        }
     }
     async Task CaptureDump(bool split)
     {

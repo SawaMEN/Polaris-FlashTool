@@ -1,0 +1,148 @@
+using System.Diagnostics;
+using System.Security.Cryptography;
+
+namespace PolarisFlashTool;
+
+internal sealed record NativeFlashIdentity(FlashGeometry Geometry,string ChipInfo,string Capability)
+{
+    public static NativeFlashIdentity Read(RockUsbProtocol usb)
+    {
+        var g=FlashGeometry.Parse(usb.FlashInfo(),usb.FlashId());
+        byte[] chip=usb.ChipInfo(),cap=usb.Capability();
+        if(chip.Length!=16||chip.All(b=>b==0)||chip.All(b=>b==255)||cap.Length!=8)
+            throw new IOException("Недостоверный ChipInfo / Capability.");
+        var c=new LoaderCapabilities(cap);
+        if(!c.DirectLba||!c.ReadLba||!c.First4MiB)
+            throw new IOException("Loader не подтвердил прямое чтение всей логической области.");
+        return new(g,Convert.ToHexString(chip),Convert.ToHexString(cap));
+    }
+    public string Summary()=>Geometry.Summary()+"\r\nChipInfo: "+ChipInfo+"\r\nCapability: "+Capability;
+}
+internal sealed record NativeCaptureResult(string Sha256,long Bytes,double ReadSeconds,double VerifySeconds);
+internal static class NativeCapture
+{
+    // A single exclusive USB handle is owned by the caller. Never reopen or retry.
+    const uint Checkpoint=32768;
+    const ushort Chunk=128;
+    public static NativeCaptureResult Run(string directory,uint capacity,Func<uint,ushort,byte[]> read,
+        Action checkIdentity,Func<bool> cancelled,Action<int,uint,uint> progress,Action<string> journal)
+    {
+        if(capacity==0)throw new IOException("Неизвестная ёмкость.");
+        long total=(long)capacity*512;
+        string partial=Path.Combine(directory,"full-dump.img.partial"),final=Path.Combine(directory,"full-dump.img");
+        if(File.Exists(partial)||File.Exists(final))throw new IOException("Файл дампа уже существует.");
+        uint readDone=0,verifyDone=0;
+        void Stop(){if(cancelled())throw new OperationCanceledException();}
+        byte[] Read(uint address,ushort count)
+        {
+            Stop();byte[] data=read(address,count);
+            if(data.Length!=count*512)throw new IOException($"Неполное чтение LBA {address}.");
+            return data;
+        }
+        // Bound commands to 64 KiB, avoid allocating a whole image in memory.
+        string firstHash;
+        var timer=Stopwatch.StartNew();
+        double readSeconds=0,verifySeconds=0;
+        try
+        {
+            Stop();checkIdentity();
+            using(var output=new FileStream(partial,FileMode.CreateNew,FileAccess.Write,FileShare.None,1024*1024,FileOptions.SequentialScan))
+            using(var hash=IncrementalHash.CreateHash(HashAlgorithmName.SHA256))
+            {
+                progress(1,0,capacity);
+                while(readDone<capacity)
+                {
+                    ushort n=(ushort)Math.Min((uint)Chunk,capacity-readDone);
+                    byte[] data=Read(readDone,n);
+                    output.Write(data);hash.AppendData(data);readDone+=n;
+                    if(readDone%Checkpoint==0||readDone==capacity)
+                    {
+                        output.Flush(true);checkIdentity();
+                        journal($"PASS 1 {readDone}/{capacity}");
+                    }
+                    if(readDone%8192==0||readDone==capacity)progress(1,readDone,capacity);
+                }
+                output.Flush(true);
+                if(output.Length!=total)throw new IOException("Неполный файл.");
+                firstHash=Convert.ToHexString(hash.GetHashAndReset());
+            }
+            readSeconds=timer.Elapsed.TotalSeconds;
+            journal("PASS 1 SHA256 "+firstHash);
+            Stop();checkIdentity();timer.Restart();
+            // Independent second USB read, compared byte-for-byte against disk.
+            // Also hash disk bytes and second USB stream independently.
+            string diskHash,secondHash;
+            using(var input=new FileStream(partial,FileMode.Open,FileAccess.Read,FileShare.Read,1024*1024,FileOptions.SequentialScan))
+            using(var disk=IncrementalHash.CreateHash(HashAlgorithmName.SHA256))
+            using(var second=IncrementalHash.CreateHash(HashAlgorithmName.SHA256))
+            {
+                if(input.Length!=total)throw new IOException("Размер файла изменился.");
+                byte[] saved=new byte[Chunk*512];
+                progress(2,0,capacity);
+                while(verifyDone<capacity)
+                {
+                    ushort n=(ushort)Math.Min((uint)Chunk,capacity-verifyDone);
+                    byte[] data=Read(verifyDone,n);
+                    var span=saved.AsSpan(0,n*512);input.ReadExactly(span);
+                    if(!span.SequenceEqual(data))throw new IOException($"Повторное чтение отличается, диапазон LBA {verifyDone}–{(ulong)verifyDone+n-1}. Дамп не подтверждён.");
+                    disk.AppendData(span);second.AppendData(data);verifyDone+=n;
+                    if(verifyDone%Checkpoint==0||verifyDone==capacity)
+                    {
+                        checkIdentity();journal($"PASS 2 {verifyDone}/{capacity}");
+                    }
+                    if(verifyDone%8192==0||verifyDone==capacity)progress(2,verifyDone,capacity);
+                }
+                if(input.ReadByte()!=-1)throw new IOException("Лишние данные в файле.");
+                diskHash=Convert.ToHexString(disk.GetHashAndReset());secondHash=Convert.ToHexString(second.GetHashAndReset());
+            }
+            Stop();checkIdentity();
+            if(firstHash!=diskHash||firstHash!=secondHash)throw new IOException("SHA256 проходов не совпадают.");
+            verifySeconds=timer.Elapsed.TotalSeconds;
+            journal("PASS 2 SHA256 "+secondHash+"\r\nDISK SHA256 "+diskHash);
+            File.Move(partial,final);
+        }
+        catch
+        {
+            journal($"CAPTURE INCOMPLETE OR UNVERIFIED; first {readDone}/{capacity}; second {verifyDone}/{capacity}; no automatic retry");
+            throw;
+        }
+        journal("CAPTURE COMPLETE; two USB passes and disk SHA256 match "+firstHash);
+        return new(firstHash,total,readSeconds,verifySeconds);
+    }
+    public static void SelfTest()
+    {
+        string root=Path.Combine(Path.GetTempPath(),"Polaris-native-capture-test-"+Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(root);
+        try
+        {
+            const uint cap=257;
+            byte[] Read(uint lba,ushort n)
+            {
+                byte[] bytes=new byte[n*512];
+                for(int i=0;i<n;i++)bytes.AsSpan(i*512,512).Fill((byte)((lba+(uint)i)%251));
+                return bytes;
+            }
+            string Dir(string name){string p=Path.Combine(root,name);Directory.CreateDirectory(p);return p;}
+            void NoJournal(string s){}
+            void NoProgress(int p,uint n,uint t){}
+            string good=Dir("good");int calls=0,checks=0;
+            var r=Run(good,cap,(a,n)=>{calls++;return Read(a,n);},()=>checks++,()=>false,NoProgress,NoJournal);
+            using(var file=File.OpenRead(Path.Combine(good,"full-dump.img")))
+                if(file.Length!=cap*512L||Convert.ToHexString(SHA256.HashData(file))!=r.Sha256||calls!=6||checks<4)throw new Exception("Native capture");
+            void Reject(string name,Func<uint,ushort,byte[]> read,Action check,Func<bool> stop)
+            {
+                string dir=Dir(name);bool rejected=false;
+                try{Run(dir,cap,read,check,stop,NoProgress,NoJournal);}
+                catch(IOException){rejected=true;}
+                catch(OperationCanceledException){rejected=true;}
+                if(!rejected||File.Exists(Path.Combine(dir,"full-dump.img")))throw new Exception("Unverified capture published.");
+            }
+            calls=0;
+            Reject("mismatch",(a,n)=>{var b=Read(a,n);if(++calls==4)b[0]^=1;return b;},()=>{},()=>false);
+            Reject("short",(a,n)=>new byte[1],()=>{},()=>false);
+            checks=0;Reject("identity",Read,()=>{if(++checks==2)throw new IOException("changed");},()=>false);
+            calls=0;Reject("stop",(a,n)=>{calls++;return Read(a,n);},()=>{},()=>calls>0);
+        }
+        finally{Directory.Delete(root,true);}
+    }
+}
