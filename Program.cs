@@ -8,7 +8,7 @@ internal static class Program
 {
     [STAThread] static void Main(string[] args)
     {
-        if(args.Length>=1&&args[0]=="--self-test"){try{RecoveryPackage.SelfTest();RockUsbProtocol.SelfTest();FlashGeometry.SelfTest();PermanentLoader.SelfTest();PartitionLayout.SelfTest();SparseImage.SelfTest();BootArea.SelfTest();PhysicalNand.SelfTest();RockchipContainer.SelfTest();RecoveryPlan.SelfTest();MaskromBoot.SelfTest();NewIdb.SelfTest();DonorArchive.SelfTest();Models.SelfTest();LoaderCatalog.SelfTest();ParameterDump.SelfTest();OperationLimits.SelfTest();LegacyIdbReader.SelfTest();DeviceDiagnostic.SelfTest();CaptureComparison.SelfTest();RecoveryDraft.SelfTest();RawImageGuard.SelfTest();BoundedOutput.SelfTest();WindowsUsbInventory.SelfTest();NativeCapture.SelfTest();ReadTransportSelector.SelfTest();VerifiedWrite.SelfTest();Environment.ExitCode=0;}catch(Exception e){if(args.Length==2)File.WriteAllText(args[1],e.ToString());Environment.ExitCode=1;}return;}
+        if(args.Length>=1&&args[0]=="--self-test"){try{RecoveryPackage.SelfTest();RockUsbProtocol.SelfTest();FlashGeometry.SelfTest();PermanentLoader.SelfTest();PartitionLayout.SelfTest();SparseImage.SelfTest();BootArea.SelfTest();PhysicalNand.SelfTest();RockchipContainer.SelfTest();RecoveryPlan.SelfTest();MaskromBoot.SelfTest();NewIdb.SelfTest();DonorArchive.SelfTest();Models.SelfTest();LoaderCatalog.SelfTest();ParameterDump.SelfTest();OperationLimits.SelfTest();LegacyIdbReader.SelfTest();DeviceDiagnostic.SelfTest();CaptureComparison.SelfTest();RecoveryDraft.SelfTest();RawImageGuard.SelfTest();BoundedOutput.SelfTest();WindowsUsbInventory.SelfTest();NativeCapture.SelfTest();ReadTransportSelector.SelfTest();VerifiedWrite.SelfTest();BackupRecord.SelfTest();Environment.ExitCode=0;}catch(Exception e){if(args.Length==2)File.WriteAllText(args[1],e.ToString());Environment.ExitCode=1;}return;}
         if(args.Length>=1&&(args[0]=="--asset-test"||args[0]=="--full-asset-test"))
         {
             try{EmbeddedAssetAudit.Check(args[0]=="--full-asset-test");Environment.ExitCode=0;}
@@ -87,7 +87,7 @@ internal sealed class MainWindow : Form
     public MainWindow(EmbeddedTools embedded)
     {
         assets=embedded;
-        Text="Polaris Flash Tool • RK3308 / USB • v0.26";
+        Text="Polaris Flash Tool • RK3308 / USB • v0.27";
         MinimumSize=new Size(920,660); Size=new Size(1120,800);
         StartPosition=FormStartPosition.CenterScreen; Font=new Font("Segoe UI",10);
         AutoScaleMode=AutoScaleMode.Dpi;
@@ -136,6 +136,7 @@ internal sealed class MainWindow : Form
         Group(backup,"Автоматический транспорт (двойная проверка)",("Авто: полный дамп",()=>CaptureUnified(false)),("Авто: дамп и блоки",()=>CaptureUnified(true)));
         Group(backup,"Rockchip CLI (один проход)",("Получить полный дамп",()=>CaptureDump(false)),("Получить дамп и блоки",()=>CaptureDump(true)));
         Group(backup,"Собственное ядро RockUSB (WinUSB)",("Полный дамп + двойная проверка",()=>CaptureNative(false)),("Дамп + двойная проверка + блоки",()=>CaptureNative(true)));
+        Group(backup,"Менеджер резервных копий",("Каталог дампов",ListBackups),("Проверить резервную копию",VerifyBackup),("Сравнить две резервные копии",CompareBackups),("Подготовить свои блоки",PrepareOwnBackup));
         Group(backup,"Извлечение блоков из сохранённого RAW",("Разделить RAW-дамп на блоки",SplitExistingDump),("Parameter: поиск в дампе",FindParameterInDump),("Parameter: извлечь блоки",SplitParameterDump));
         Group(backup,"Сравнение с базой Polaris",("Сравнить RAW-дамп (GPT)",()=>CompareCapture(true)),("Сравнить извлечённые блоки",()=>CompareCapture(false)));
         Hint(backup,"Ручное чтение диапазона LBA доступно на вкладке «LBA». Физический NAND/OOB не равен логическому дампу.");
@@ -884,6 +885,7 @@ internal sealed class MainWindow : Form
             stopRead.Enabled=true;
             var backup=await NativeCapture.RunAsync(dir,identity.Capacity,session.ChunkSectors,session.Read,Check,()=>readStopRequested,
                 (phase,done,total)=>ReportRead(done,total,phase==1?"секторов (бэкап 1/2)":"секторов (бэкап 2/2)"),Journal);
+            BackupRecord.Create(dir,model,identity,session.Backend,backup);
             stopRead.Enabled=false;
             if(readStopRequested)throw new OperationCanceledException();
             Append("Полная двойная резервная копия: "+dir+"\r\nSHA256 "+backup.Sha256+"\r\n");
@@ -1293,6 +1295,44 @@ internal sealed class MainWindow : Form
         Append(DonorArchive.Compare(LoadModel("PVCR 5004"),LoadModel("PVCR 6001"))+"\r\n");
         return Task.CompletedTask;
     }
+    string? SelectBackupFolder(string title)
+    {
+        using var d=new FolderBrowserDialog{Description=title};
+        return d.ShowDialog(this)==DialogResult.OK?d.SelectedPath:null;
+    }
+    async Task ListBackups()
+    {
+        string? root=SelectBackupFolder("Папка с резервными копиями");
+        if(root!=null)Append(await Task.Run(()=>BackupRecord.List(root))+"\r\n");
+    }
+    async Task VerifyBackup()
+    {
+        string? root=SelectBackupFolder("Папка резервной копии с backup-info.json");
+        if(root==null)return;
+        var r=await Task.Run(()=>BackupRecord.Open(root));
+        await Task.Run(()=>r.Verify(root));
+        Append($"{r.Model}; {r.CreatedUtc:O}; SHA256 {r.Sha256}\r\nРазмер и SHA256 совпадают. Происхождение и уникальность устройства не подтверждены.\r\n");
+    }
+    async Task CompareBackups()
+    {
+        string? a=SelectBackupFolder("Первый дамп");if(a==null)return;
+        string? b=SelectBackupFolder("Второй дамп");if(b==null)return;
+        if(Path.GetFullPath(a).Equals(Path.GetFullPath(b),StringComparison.OrdinalIgnoreCase))throw new IOException("Выберите две разные копии.");
+        Append(await Task.Run(()=>BackupRecord.Compare(a,b,s=>Append(s+"\r\n")))+"\r\n");
+    }
+    async Task PrepareOwnBackup()
+    {
+        string model=SelectedModel();
+        string? root=SelectBackupFolder("Собственная резервная копия с backup-info.json");
+        if(root==null)return;
+        var r=await Task.Run(()=>BackupRecord.Open(root));
+        if(r.Model!=model)throw new IOException("Модель копии не совпадает.");
+        await Task.Run(()=>r.Verify(root));
+        if(!Ask("Извлечь разделы из проверенного файла по согласованной GPT? Это только подготовка, не запись. Для Parameter используйте ручное извлечение."))return;
+        string dir=Path.Combine(root,"own-blocks-"+Guid.NewGuid().ToString("N"));
+        Append(await Task.Run(()=>DumpExport.Split(Path.Combine(root,"full-dump.img"),dir,s=>Append(s+"\r\n")))+"\r\n");
+        Append("Блоки сохранены: "+dir+"\r\nМожно подготовить черновик. Для записи требуется проверенный RecoveryPlan; метаданные копии не дают автоматического разрешения.\r\n");
+    }
     Task CaptureNative(bool split)=>CaptureUnified(split,ReadBackend.WinUsb);
     async Task CaptureUnified(bool split,ReadBackend? required=null)
     {
@@ -1320,6 +1360,7 @@ internal sealed class MainWindow : Form
             void Progress(int phase,uint done,uint total)=>ReportRead(done,total,phase==1?"секторов (проход 1/2)":"секторов (проверка 2/2)");
             // CLI needs UI-context callbacks, WinUSB reads are dispatched by its adapter.
             var result=await NativeCapture.RunAsync(dir,initial.Capacity,session.ChunkSectors,session.Read,Check,()=>readStopRequested,Progress,s=>File.AppendAllText(journal,s+"\r\n"));
+            BackupRecord.Create(dir,model,initial,session.Backend,result);
             Append($"Два прохода и файл совпадают. SHA256: {result.Sha256}\r\nРазмер: {result.Bytes:N0} байт.\r\nЧтение: {result.ReadSeconds:F1} с; повторная проверка: {result.VerifySeconds:F1} с.\r\nДамп: {dir}\r\n");
         }
         finally

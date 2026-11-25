@@ -67,6 +67,19 @@ jobs:
           $commit = git rev-parse HEAD
           if ($LASTEXITCODE -ne 0) { throw 'Cannot resolve build commit' }
           @{version=$exe.VersionInfo.ProductVersion; commit=$commit; full=($env:POLARIS_REQUIRE_FULL_ASSETS -eq '1'); bytes=$exe.Length; sha256=$hash; hardwareValidated=$false} | ConvertTo-Json | Set-Content -Encoding UTF8 'publish/build-info.json'
+      - name: Stage individually downloadable verified components
+        shell: powershell
+        run: |
+          New-Item -ItemType Directory -Force 'publish/components' | Out-Null
+          Copy-Item '.cache/payload-stage/loaders/*.bin' 'publish/components'
+          Copy-Item '.cache/upgrade_tool_v2.46.zip' 'publish/components'
+          if (Test-Path 'drivers/driver.zip') { Copy-Item 'drivers/driver.zip' 'publish/components/DriverAssistant-5.14.zip' }
+          else { Copy-Item '.cache/DriverAssitant_v5.13.zip' 'publish/components' }
+          if ($env:POLARIS_REQUIRE_FULL_ASSETS -eq '1') {
+            Copy-Item 'donors/PVCR-5004/PVCR-5004-blocks.zip' 'publish/components'
+            Copy-Item 'donors/PVCR-6001/PVCR-6001-blocks.zip' 'publish/components'
+          }
+          Get-ChildItem 'publish/components' -File | Sort-Object Name | ForEach-Object { (Get-FileHash -LiteralPath $_.FullName -Algorithm SHA256).Hash.ToLowerInvariant()+'  '+$_.Name } | Set-Content -Encoding ascii 'publish/components/COMPONENT-SHA256SUMS.txt'
       - uses: actions/upload-artifact@v4
         with:
           name: PolarisFlashTool-win-x64
@@ -74,6 +87,7 @@ jobs:
             publish/PolarisFlashTool.exe
             publish/SHA256SUMS.txt
             publish/build-info.json
+            publish/components/*
           if-no-files-found: error
   publish:
     needs: build
@@ -97,6 +111,7 @@ jobs:
           set -euo pipefail
           cd release
           sha256sum -c SHA256SUMS.txt
+          (cd components && sha256sum -c COMPONENT-SHA256SUMS.txt)
           current="$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq .object.sha)"
           if [[ "$current" != "$BUILD_SHA" ]]; then
             echo "Main advanced; skipping outdated preview publication."
@@ -115,9 +130,9 @@ jobs:
           # Separate rolling releases: a core-only build cannot overwrite the full preview.
           tags="$(gh api --paginate "repos/$GITHUB_REPOSITORY/releases?per_page=100" --jq '.[].tag_name')"
           if grep -Fxq "$tag" <<< "$tags"; then
-            gh release upload "$tag" PolarisFlashTool.exe SHA256SUMS.txt build-info.json --repo "$GITHUB_REPOSITORY" --clobber
+            gh release upload "$tag" PolarisFlashTool.exe SHA256SUMS.txt build-info.json components/* --repo "$GITHUB_REPOSITORY" --clobber
             gh release edit "$tag" --repo "$GITHUB_REPOSITORY" --title "$title" --notes "$notes" --prerelease --latest=false
           else
-            gh release create "$tag" PolarisFlashTool.exe SHA256SUMS.txt build-info.json --repo "$GITHUB_REPOSITORY" --target "$BUILD_SHA" --title "$title" --notes "$notes" --prerelease --latest=false
+            gh release create "$tag" PolarisFlashTool.exe SHA256SUMS.txt build-info.json components/* --repo "$GITHUB_REPOSITORY" --target "$BUILD_SHA" --title "$title" --notes "$notes" --prerelease --latest=false
           fi
           gh release view "$tag" --repo "$GITHUB_REPOSITORY" --json url,assets

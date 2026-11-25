@@ -1,0 +1,115 @@
+using System.Security.Cryptography;
+using System.Text.Json;
+using System.Text.RegularExpressions;
+
+namespace PolarisFlashTool;
+
+internal sealed record BackupRecord(int Schema,string Model,DateTimeOffset CreatedUtc,string Transport,uint CapacitySectors,string FlashId,string ChipInfo,string Capability,string Sha256)
+{
+    public const string Manifest="backup-info.json";
+    static readonly JsonSerializerOptions Json=new(){WriteIndented=true,PropertyNameCaseInsensitive=true};
+    static bool Hex(string? s,int n)=>s!=null&&s.Length==n&&Regex.IsMatch(s,@"\A[0-9a-fA-F]+\z");
+    public void Validate()
+    {
+        if(Schema!=1||!Models.Supported.Contains(Model,StringComparer.Ordinal)||CreatedUtc==default||
+            Transport is not ("WinUsb" or "RockchipCli")||CapacitySectors==0||!Hex(FlashId,10)||!Hex(ChipInfo,32)||!Hex(Capability,16)||!Hex(Sha256,64))
+            throw new InvalidDataException("Некорректные метаданные резервной копии.");
+    }
+    internal static BackupRecord Create(string dir,string model,RecoveryIdentity id,ReadBackend backend,NativeCaptureResult result)
+    {
+        var record=new BackupRecord(1,model,DateTimeOffset.UtcNow,backend.ToString(),id.Capacity,id.FlashId,id.ChipInfo,Convert.ToHexString(id.Capabilities.Raw),result.Sha256);
+        record.Validate();
+        if(result.Bytes!=(long)id.Capacity*512||new FileInfo(Path.Combine(dir,"full-dump.img")).Length!=result.Bytes)throw new IOException("Размер дампа не совпадает.");
+        string dest=Path.Combine(dir,Manifest);
+        using(var output=new FileStream(dest+".partial",FileMode.CreateNew,FileAccess.Write,FileShare.None))
+        {
+            JsonSerializer.Serialize(output,record,Json);output.Flush(true);
+        }
+        File.Move(dest+".partial",dest);return record;
+    }
+    public static BackupRecord Open(string dir)
+    {
+        string path=Path.Combine(dir,Manifest);
+        if((File.GetAttributes(dir)&FileAttributes.ReparsePoint)!=0||(File.GetAttributes(path)&FileAttributes.ReparsePoint)!=0||
+            new FileInfo(path).Length>16384)throw new IOException("Неверный файл метаданных.");
+        var record=JsonSerializer.Deserialize<BackupRecord>(File.ReadAllText(path),Json)??throw new InvalidDataException("Пустой каталог.");
+        record.Validate();return record;
+    }
+    public async Task Verify(string dir)
+    {
+        string file=Path.Combine(dir,"full-dump.img");
+        if((File.GetAttributes(file)&FileAttributes.ReparsePoint)!=0)throw new IOException("Ссылка вместо дампа.");
+        using var input=new FileStream(file,FileMode.Open,FileAccess.Read,FileShare.Read,1024*1024,FileOptions.SequentialScan);
+        if(input.Length!=(long)CapacitySectors*512||!Convert.ToHexString(await SHA256.HashDataAsync(input)).Equals(Sha256,StringComparison.OrdinalIgnoreCase))
+            throw new IOException("Размер или SHA256 резервной копии не совпадает.");
+    }
+    public bool Matches(RecoveryIdentity id,string model)=>Model==model&&CapacitySectors==id.Capacity&&
+        FlashId.Equals(id.FlashId,StringComparison.OrdinalIgnoreCase)&&ChipInfo.Equals(id.ChipInfo,StringComparison.OrdinalIgnoreCase);
+    public static string List(string root)
+    {
+        var lines=new List<string>();int total=0,known=0,unknown=0;
+        foreach(string dir in new[]{root}.Concat(Directory.EnumerateDirectories(root).Take(1000)))
+        {
+            if((File.GetAttributes(dir)&FileAttributes.ReparsePoint)!=0)continue;
+            if(!File.Exists(Path.Combine(dir,Manifest))&&!File.Exists(Path.Combine(dir,"full-dump.img"))&&!File.Exists(Path.Combine(dir,"full-dump.img.partial")))continue;
+            total++;
+            try
+            {
+                var r=Open(dir);known++;
+                lines.Add($"{Path.GetFileName(dir)} | {r.Model} | {r.CreatedUtc:O} | {(long)r.CapacitySectors*512:N0} байт | требуется проверка SHA256");
+            }
+            catch(Exception e){unknown++;lines.Add(Path.GetFileName(dir)+" | старый, незавершённый или неизвестный захват: "+e.Message);}
+        }
+        return $"Найдено: {total}; с метаданными: {known}; без подтверждённых метаданных: {unknown}. Проверка содержимого отдельно. До 1000 подпапок, без рекурсии.\r\n"+string.Join("\r\n",lines);
+    }
+    public static async Task<string> Compare(string first,string second,Action<string>? progress=null)
+    {
+        var a=Open(first);var b=Open(second);
+        await a.Verify(first);await b.Verify(second);
+        if(a.Model!=b.Model||a.CapacitySectors!=b.CapacitySectors||
+            !a.FlashId.Equals(b.FlashId,StringComparison.OrdinalIgnoreCase)||!a.ChipInfo.Equals(b.ChipInfo,StringComparison.OrdinalIgnoreCase))
+            throw new IOException("Модель, ёмкость или идентификаторы Flash различаются.");
+        using var x=File.OpenRead(Path.Combine(first,"full-dump.img"));using var y=File.OpenRead(Path.Combine(second,"full-dump.img"));
+        byte[] left=new byte[1024*1024],right=new byte[left.Length];uint done=0;long changed=0,ranges=0;
+        using var hx=IncrementalHash.CreateHash(HashAlgorithmName.SHA256);using var hy=IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
+        var details=new List<string>();
+        while(done<a.CapacitySectors)
+        {
+            uint n=Math.Min(2048u,a.CapacitySectors-done);int size=(int)n*512;
+            await x.ReadExactlyAsync(left.AsMemory(0,size));await y.ReadExactlyAsync(right.AsMemory(0,size));
+            hx.AppendData(left,0,size);hy.AppendData(right,0,size);
+            if(!left.AsSpan(0,size).SequenceEqual(right.AsSpan(0,size)))
+            {
+                ranges++;
+                for(int i=0;i<size;i+=512)if(!left.AsSpan(i,512).SequenceEqual(right.AsSpan(i,512)))changed++;
+                if(details.Count<128)details.Add($"Отличия в диапазоне LBA {done}–{(ulong)done+n-1}");
+            }
+            done+=n;if(done%65536==0||done==a.CapacitySectors)progress?.Invoke($"Сравнение: {done}/{a.CapacitySectors}; осталось {a.CapacitySectors-done}");
+        }
+        if(!Convert.ToHexString(hx.GetHashAndReset()).Equals(a.Sha256,StringComparison.OrdinalIgnoreCase)||
+            !Convert.ToHexString(hy.GetHashAndReset()).Equals(b.Sha256,StringComparison.OrdinalIgnoreCase))throw new IOException("Дамп изменился во время сравнения.");
+        return $"Проверено {done}/{a.CapacitySectors}; изменённых секторов: {changed}; диапазонов по 1 МиБ с отличиями: {ranges}.\r\n"+
+            string.Join("\r\n",details)+"\r\nОтличия не доказывают повреждение; идентификаторы не уникальны. Метаданные локальные, не подписаны.";
+    }
+    public static void SelfTest()
+    {
+        string root=Path.Combine(Path.GetTempPath(),"Polaris-backup-test-"+Guid.NewGuid().ToString("N"));Directory.CreateDirectory(root);
+        try
+        {
+            var id=new RecoveryIdentity("test",2,"1234567890",new string('A',32),new LoaderCapabilities(new byte[]{13,0,0,0,0,0,0,0}));
+            string Make(string name,byte[] bytes)
+            {
+                string dir=Path.Combine(root,name);Directory.CreateDirectory(dir);File.WriteAllBytes(Path.Combine(dir,"full-dump.img"),bytes);
+                Create(dir,"PVCR 5003",id,ReadBackend.WinUsb,new NativeCaptureResult(Convert.ToHexString(SHA256.HashData(bytes)),bytes.Length,0,0));return dir;
+            }
+            byte[] first=new byte[1024],second=new byte[1024];second[512]=1;
+            string a=Make("a",first),b=Make("b",second);
+            var r=Open(a);r.Verify(a).GetAwaiter().GetResult();
+            if(!r.Matches(id,"PVCR 5003")||r.Matches(id,"PVCR 5004")||!Compare(a,b).GetAwaiter().GetResult().Contains("изменённых секторов: 1"))throw new Exception("Backup catalog");
+            File.WriteAllBytes(Path.Combine(a,"full-dump.img"),second);
+            bool rejected=false;try{r.Verify(a).GetAwaiter().GetResult();}catch(IOException){rejected=true;}
+            if(!rejected)throw new Exception("Changed backup accepted");
+        }
+        finally{Directory.Delete(root,true);}
+    }
+}
