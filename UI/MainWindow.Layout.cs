@@ -17,6 +17,8 @@ internal sealed partial class MainWindow
     readonly System.Windows.Forms.Timer usbTimer=new(){Interval=3000};
     SplitContainer? workspace;
     Button? journalToggle,recoveryAction;
+    readonly List<Button> recoveryButtons=new(),modelButtons=new();
+    bool connectionReady;
     string? nodeSnapshot;
     bool pollRunning,uiReady;
     int pageIndex;
@@ -111,9 +113,17 @@ internal sealed partial class MainWindow
             File.Exists(Path.Combine(Models.DirectoryFor(assets.Firmware,model),"loader-profile.json"));
         modelStatus.Text=model==null?"Выберите модель":has?"Пакет требует проверки":"Нет проверенной прошивки";
         modelStatus.ForeColor=has?Ink:Muted;
-        if(recoveryAction!=null)recoveryAction.Enabled=!busy&&has;
-        nextStep.Text=model==null?"Выберите модель пылесоса. USB не позволяет различить модели Polaris.":
-            "Подключите пылесос по USB и нажмите «Подготовить подключение». Затем сохраните резервную копию.";
+        foreach(var button in modelButtons)button.Enabled=!busy&&model!=null;
+        foreach(var button in recoveryButtons)button.Enabled=!busy&&has;
+        nextStep.Text=model==null?"Выберите модель пылесоса. USB не позволяет различить модели Polaris.":connectionReady?
+            "Память доступна для чтения. Сохраните резервную копию перед восстановлением.":usbMode=="MaskROM"?
+            "Устройство в MaskROM. Доступ к памяти пока не подтверждён.":
+            "Подключите пылесос по USB и нажмите «Подготовить подключение».";
+    }
+    static string NodeKey(IReadOnlyList<WindowsUsbDevice> nodes)=>string.Join("|",nodes.Select(d=>d.Instance+":"+d.Service+":"+d.Ready).OrderBy(x=>x,StringComparer.OrdinalIgnoreCase));
+    Button ForModel(Button b){modelButtons.Add(b);return b;}
+    Button ForRecovery(Button b){recoveryButtons.Add(b);return b;
+
     }
     async Task PollUsb()
     {
@@ -123,10 +133,10 @@ internal sealed partial class MainWindow
         {
             var nodes=await Task.Run(WindowsUsbInventory.Scan);
             if(busy||IsDisposed||Disposing)return;
-            string key=string.Join("|",nodes.Select(d=>d.Instance+":"+d.Service+":"+d.Ready).OrderBy(x=>x,StringComparer.OrdinalIgnoreCase));
+            string key=NodeKey(nodes);
             if(nodeSnapshot!=key)
             {
-                nodeSnapshot=key;InvalidateUsb();confirmed.Checked=false;
+                nodeSnapshot=key;InvalidateUsb();confirmed.Checked=false;RefreshActionState();
             }
             connection.Text=nodes.Count==0?"Устройство не подключено":nodes.Count>1?"Подключено несколько устройств":
                 !nodes[0].Ready?"Нужен USB-драйвер":"Устройство подключено • "+nodes[0].Service;
@@ -168,6 +178,14 @@ internal sealed partial class MainWindow
             if(session.Mode!="Loader")throw new IOException("Рабочий Loader не подтверждён.");
             var identity=await session.Identity();
             if(!DeviceDiagnostic.CanRead(identity))throw new IOException("Loader не подтвердил чтение LBA.");
+            uint sectors=Math.Min(64u,identity.Capacity);
+            byte[] first=await session.Read(0,sectors),second=await session.Read(0,sectors);
+            if(first.Length!=sectors*512L||!first.AsSpan().SequenceEqual(second)||!DeviceDiagnostic.Same(identity,await session.Identity()))
+                throw new IOException("Повторное чтение памяти не совпало.");
+            var current=await Task.Run(WindowsUsbInventory.Scan);
+            if(ReadTransportSelector.Select(current)!=backend)throw new IOException("Транспорт изменился.");
+            nodeSnapshot=NodeKey(current);
+            connectionReady=true;
             capacity.Text=N(identity.Capacity);
             usbStatus.Text=$"Loader • {(double)identity.Capacity*512/1048576:F0} МиБ";
             usbMode="Loader";
@@ -221,26 +239,26 @@ internal sealed partial class MainWindow
         journal.Controls.Add(tools,0,0);log.BorderStyle=BorderStyle.FixedSingle;log.BackColor=Color.White;journal.Controls.Add(log,0,1);workspace.Panel2.Controls.Add(journal);
         var footer=Flow();footer.BackColor=Color.White;footer.Margin=new Padding(0);footer.Padding=new Padding(12,4,12,4);
         journalToggle=StyledButton("Журнал");journalToggle.Click+=(_,_)=>ShowJournal(workspace.Panel2Collapsed);
-        status.ForeColor=Muted;status.MaximumSize=new Size(520,0);footer.Controls.Add(journalToggle);footer.Controls.Add(status);footer.Controls.Add(operationProgress);footer.Controls.Add(stopRead);content.Controls.Add(footer,0,2);
+        status.ForeColor=Muted;status.MaximumSize=new Size(520,0);footer.Controls.Add(journalToggle);footer.Controls.Add(status);footer.Controls.Add(operationProgress);footer.Controls.Add(stopRead);stopRead.Visible=false;stopRead.EnabledChanged+=(_,_)=>stopRead.Visible=stopRead.Enabled||busy;content.Controls.Add(footer,0,2);
         stopRead.Click+=(_,_)=>{readStopRequested=true;stopRead.Enabled=false;status.Text="Остановка после текущего диапазона…";};
 
         var home=Page("Устройство","");var connect=Card(home,"Подключение");
         nextStep.ForeColor=Muted;connect.Controls.Add(nextStep);
-        var main=CardActions(connect);main.Controls.Add(Primary("Подготовить подключение",PrepareConnection));main.Controls.Add(Make("Установить драйвер",InstallDriver));
+        var main=CardActions(connect);main.Controls.Add(ForModel(Primary("Подготовить подключение",PrepareConnection)));main.Controls.Add(Make("Установить драйвер",InstallDriver));
         var c=Card(home,"Диагностика","Проверка USB, памяти и разделов. Только чтение.");
-        CardActions(c).Controls.Add(Primary("Проверить устройство",DiagnoseDevice));
+        CardActions(c).Controls.Add(ForModel(Primary("Проверить устройство",DiagnoseDevice)));
         var quick=Card(home,"Следующий шаг","Сохраните данные до восстановления.");
-        CardActions(quick).Controls.Add(Primary("Создать резервную копию",()=>CaptureUnified(true)));
+        CardActions(quick).Controls.Add(ForModel(Primary("Создать резервную копию",()=>CaptureUnified(true))));
 
         var backup=Page("Резервные копии","");
         var save=Card(backup,"Новая резервная копия","Два чтения всей логической памяти, проверка SHA-256 и автоматическое извлечение разделов при наличии GPT.");
-        CardActions(save).Controls.Add(Primary("Создать копию",()=>CaptureUnified(true)));
+        CardActions(save).Controls.Add(ForModel(Primary("Создать копию",()=>CaptureUnified(true))));
         Group(backup,"Сохранённые копии",("Открыть каталог",ListBackups),("Проверить копию",VerifyBackup),("Сравнить копии",CompareBackups),("Извлечь свои разделы",PrepareOwnBackup));
 
         var recovery=Page("Восстановление","");
         var restore=Card(recovery,"Восстановление устройства","Для записи необходим проверенный пакет именно вашей модели. Донорские архивы не подходят для автоматической прошивки.");
-        recoveryAction=Primary("Начать восстановление",()=>RecoverCore(true));CardActions(restore).Controls.Add(recoveryAction);
-        Group(recovery,"Отдельный раздел",("Выбрать проверенный раздел",()=>RecoverCore(true,true)));
+        recoveryAction=ForRecovery(Primary("Начать восстановление",()=>RecoverCore(true)));CardActions(restore).Controls.Add(recoveryAction);
+        CardActions(Card(recovery,"Отдельный раздел")).Controls.Add(ForRecovery(Make("Выбрать проверенный раздел",()=>RecoverCore(true,true))));
 
         var firmware=Page("Прошивки","");
         Group(firmware,"Доступные образы",("Открыть архив модели",InspectDonor),("Сравнить 5004 и 6001",CompareDonors));
@@ -280,7 +298,7 @@ internal sealed partial class MainWindow
             ("Разделить data/OOB",()=>InspectPhysicalNand(false,true)),("Legacy BCH",InspectLegacyEcc),("IDB: читать 528 байт",CaptureLegacyIdb));
         Group(advanced,"Загрузочная область",("IDB: USB",InspectBootUsb),("IDB: анализ",InspectBootDump),("IDB: legacy IMG",ExportLegacyIdb),("IDB: новый IMG",ExportNewIdb));
         var guarded=Card(advanced,"Проверенные операции записи","Требуется аппаратный профиль. Без него запись заблокирована.");
-        guarded.Controls.Add(confirmed);var writes=CardActions(guarded);writes.Controls.Add(Make("Раздел (CLI)",Write));writes.Controls.Add(Make("Раздел (WinUSB)",NativeWrite));writes.Controls.Add(Make("Постоянный Loader",InstallPermanentLoader));
+        guarded.Controls.Add(confirmed);var writes=CardActions(guarded);writes.Controls.Add(ForRecovery(Make("Раздел (CLI)",Write)));writes.Controls.Add(ForRecovery(Make("Раздел (WinUSB)",NativeWrite)));writes.Controls.Add(ForRecovery(Make("Постоянный Loader",InstallPermanentLoader)));
         // No redundant arbitrary image input: writes use reviewed packages only.
         loaderSelect.SelectedIndexChanged+=(_,_)=>{confirmed.Checked=false;InvalidateUsb();};
         modelSelect.SelectedIndexChanged+=(_,_)=>{confirmed.Checked=false;image.Clear();capacity.Clear();start.Text="0x0";count.Clear();InvalidateUsb();RefreshActionState();};
@@ -302,7 +320,7 @@ internal sealed partial class MainWindow
         string absent=Path.Combine(Path.GetTempPath(),"Polaris-ui-"+Guid.NewGuid().ToString("N"));
         using var window=new MainWindow(new EmbeddedTools(absent,absent,absent,absent,absent,absent));
         window.VerifyConstructedUi();
-        if(window.modelSelect.SelectedIndex!=-1||window.loaderSelect.SelectedIndex!=0||window.recoveryAction!.Enabled)
+        if(window.modelSelect.SelectedIndex!=-1||window.loaderSelect.SelectedIndex!=0||window.recoveryButtons.Any(b=>b.Enabled)||window.modelButtons.Any(b=>b.Enabled))
             throw new Exception("Unsafe defaults.");
         window.ShowPage(4);window.ShowJournal(true);
         if(window.pageIndex!=4||window.workspace!.Panel2Collapsed)throw new Exception("Navigation/journal.");
@@ -314,7 +332,7 @@ internal sealed partial class MainWindow
         if(window.buttons.Any(b=>b.Enabled)||window.navigation.Any(b=>b.Enabled)||window.modelSelect.Enabled||window.loaderSelect.Enabled||window.confirmed.Enabled)
             throw new Exception("Busy operation input guard.");
         window.EnableInputs(true);
-        if(window.buttons.Any(b=>b!=window.recoveryAction&&!b.Enabled)||window.navigation.Any(b=>!b.Enabled)||window.recoveryAction.Enabled)
+        if(window.buttons.Any(b=>!window.recoveryButtons.Contains(b)&&!b.Enabled)||window.navigation.Any(b=>!b.Enabled)||window.recoveryButtons.Any(b=>b.Enabled))
             throw new Exception("Operation controls not restored safely.");
     }
 }

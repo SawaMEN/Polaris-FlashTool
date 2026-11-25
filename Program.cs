@@ -218,7 +218,7 @@ internal sealed partial class MainWindow : Form
         if(d.ShowDialog(this)==DialogResult.OK)File.WriteAllText(d.FileName,log.Text);
         return Task.CompletedTask;
     }
-    void InvalidateUsb(){location=null;usbMode=null;liveCapacity=0;usbStatus.Text="Режим не проверен";}
+    void InvalidateUsb(){location=null;usbMode=null;liveCapacity=0;connectionReady=false;usbStatus.Text="Режим не проверен";if(!busy)RefreshActionState();}
     protected override void WndProc(ref Message m)
     {
         base.WndProc(ref m);
