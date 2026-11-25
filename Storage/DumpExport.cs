@@ -52,7 +52,11 @@ internal static class DumpExport
     {
         // Capture directories are private and may contain identity/token data. No upload.
         if(File.Exists(path))throw new IOException("ZIP уже существует.");
+        long bytes=Directory.EnumerateFiles(folder,"*",SearchOption.AllDirectories).Sum(p=>new FileInfo(p).Length);
+        long reserve=checked(bytes+bytes/50+16*1024*1024);
+        if(new DriveInfo(Path.GetPathRoot(Path.GetFullPath(path))!).AvailableFreeSpace<reserve)throw new IOException("Недостаточно места для ZIP; исходный дамп сохранён.");
         string partial=path+".partial";
+        if(File.Exists(partial))throw new IOException("Незавершённый ZIP уже существует.");
         ZipFile.CreateFromDirectory(folder,partial,CompressionLevel.Optimal,false);
         File.Move(partial,path);
     }

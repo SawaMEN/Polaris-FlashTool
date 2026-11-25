@@ -8,7 +8,7 @@ internal static class Program
 {
     [STAThread] static void Main(string[] args)
     {
-        if(args.Length>=1&&args[0]=="--self-test"){try{RecoveryPackage.SelfTest();RockUsbProtocol.SelfTest();FlashGeometry.SelfTest();PermanentLoader.SelfTest();PartitionLayout.SelfTest();SparseImage.SelfTest();BootArea.SelfTest();PhysicalNand.SelfTest();RockchipContainer.SelfTest();RecoveryPlan.SelfTest();MaskromBoot.SelfTest();NewIdb.SelfTest();DonorArchive.SelfTest();Models.SelfTest();LoaderCatalog.SelfTest();ParameterDump.SelfTest();Environment.ExitCode=0;}catch(Exception e){if(args.Length==2)File.WriteAllText(args[1],e.ToString());Environment.ExitCode=1;}return;}
+        if(args.Length>=1&&args[0]=="--self-test"){try{RecoveryPackage.SelfTest();RockUsbProtocol.SelfTest();FlashGeometry.SelfTest();PermanentLoader.SelfTest();PartitionLayout.SelfTest();SparseImage.SelfTest();BootArea.SelfTest();PhysicalNand.SelfTest();RockchipContainer.SelfTest();RecoveryPlan.SelfTest();MaskromBoot.SelfTest();NewIdb.SelfTest();DonorArchive.SelfTest();Models.SelfTest();LoaderCatalog.SelfTest();ParameterDump.SelfTest();OperationLimits.SelfTest();Environment.ExitCode=0;}catch(Exception e){if(args.Length==2)File.WriteAllText(args[1],e.ToString());Environment.ExitCode=1;}return;}
         if(args.Length>=1&&args[0]=="--ui-self-test")
         {
             try { ApplicationConfiguration.Initialize(); MainWindow.UiSelfTest(); Environment.ExitCode=0; }
@@ -43,11 +43,14 @@ internal sealed class MainWindow : Form
     uint liveCapacity;
     bool permanentAttempted;
     bool busy;
+    bool cliQuarantined;
+    volatile bool readStopRequested;
+    readonly Button stopRead=new(){Text="Остановить чтение",AutoSize=true,Enabled=false};
     const uint Sector=512;
     public MainWindow(EmbeddedTools embedded)
     {
         assets=embedded;
-        Text="Polaris Flash Tool • RK3308 / USB • v0.14";
+        Text="Polaris Flash Tool • RK3308 / USB • v0.15";
         MinimumSize=new Size(920,660); Size=new Size(1120,800);
         StartPosition=FormStartPosition.CenterScreen; Font=new Font("Segoe UI",10);
         AutoScaleMode=AutoScaleMode.Dpi;
@@ -84,7 +87,8 @@ internal sealed class MainWindow : Form
         logTools.Controls.Add(Make("Очистить",()=>{if(Ask("Очистить текущий журнал?"))log.Clear();return Task.CompletedTask;}));
         journal.Controls.Add(logTools,0,0);journal.Controls.Add(log,0,1);split.Panel2.Controls.Add(journal);
         root.Controls.Add(split,0,1);
-        var footer=Flow();footer.Controls.Add(status);footer.Controls.Add(operationProgress);root.Controls.Add(footer,0,2);
+        var footer=Flow();footer.Controls.Add(status);footer.Controls.Add(operationProgress);footer.Controls.Add(stopRead);root.Controls.Add(footer,0,2);
+        stopRead.Click+=(_,_)=>{readStopRequested=true;stopRead.Enabled=false;status.Text="Остановка после текущего диапазона...";};
 
         var connect=Page("Подключение","Подключите один RK3308 в MaskROM или Loader. Начните с установки драйвера и обнаружения USB.");
         Group(connect,"USB и драйвер",("Установить драйвер",InstallDriver),("Найти USB",Identify),("Чип / Flash",DiagnoseFlash),("RockUSB: диагностика",NativeDiagnostics));
@@ -182,16 +186,35 @@ internal sealed class MainWindow : Form
         return Task.CompletedTask;
     }
     void InvalidateUsb(){location=null;liveCapacity=0;usbStatus.Text="USB: не проверено";}
+    protected override void WndProc(ref Message m)
+    {
+        base.WndProc(ref m);
+        // WM_DEVICECHANGE / DBT_DEVNODES_CHANGED: Windows does not identify
+        // the relevant device in this event. Invalidate the idle snapshot,
+        // never launch a concurrent CLI or interrupt an active flash write.
+        if(m.Msg==0x0219&&(m.WParam.ToInt64() is 7 or 0x8000 or 0x8004)&&!busy&&usbStatus!=null)
+        {
+            if(location!=null){InvalidateUsb();confirmed.Checked=false;Append("USB-конфигурация изменилась. Повторите обнаружение устройства.\r\n");}
+        }
+    }
+    void ReportRead(uint done,uint total)
+    {
+        if(InvokeRequired){BeginInvoke(new Action<uint,uint>(ReportRead),done,total);return;}
+        operationProgress.Style=ProgressBarStyle.Continuous;
+        operationProgress.Value=OperationLimits.Percent(done,total);
+        if(!readStopRequested)status.Text=$"Чтение: {done:N0} / {total:N0} секторов; осталось {total-done:N0}";
+    }
     static FlowLayoutPanel Flow()=>new(){Dock=DockStyle.Top,AutoSize=true,WrapContents=true,Padding=new Padding(0,5,0,5)};
     static void Field(FlowLayoutPanel p,string name,TextBox t){p.Controls.Add(new Label{Text=name,AutoSize=true});p.Controls.Add(t);}
     Button Make(string title,Func<Task> action)
     {
         var b=new Button{Text=title,AutoSize=true,MinimumSize=new Size(0,34),Padding=new Padding(6,2,6,2)};buttons.Add(b);
         b.Click+=async(_,_)=>{
-            if(busy)return;busy=true;EnableInputs(false);operationProgress.Visible=true;status.Text=title+"...";
+            if(busy)return;busy=true;readStopRequested=false;EnableInputs(false);operationProgress.Style=ProgressBarStyle.Marquee;operationProgress.Visible=true;status.Text=title+"...";
             try{await action();status.Text="Завершено. Проверьте журнал.";}
-            catch(Exception e){status.Text="Остановлено";Append("ОШИБКА: "+e.Message+"\r\n");MessageBox.Show(this,e.Message,"Операция остановлена");}
-            finally{busy=false;operationProgress.Visible=false;EnableInputs(true);}
+            catch(OperationCanceledException){status.Text="Чтение остановлено";Append("Чтение остановлено оператором. Незавершённые файлы не являются полным дампом.\r\n");}
+            catch(Exception e){InvalidateUsb();confirmed.Checked=false;status.Text="Остановлено";Append("ОШИБКА: "+e.Message+"\r\n");MessageBox.Show(this,e.Message,"Операция остановлена");}
+            finally{busy=false;stopRead.Enabled=false;operationProgress.Visible=false;EnableInputs(true);}
         };return b;
     }
     void EnableInputs(bool v){foreach(var b in buttons)b.Enabled=v;foreach(var t in new[]{image,start,count,capacity})t.ReadOnly=!v;confirmed.Enabled=v;modelSelect.Enabled=v;loaderSelect.Enabled=v;}
@@ -200,6 +223,8 @@ internal sealed class MainWindow : Form
     string[] Target(params string[] args)=>location==null?throw new IOException("Сначала найдите USB."):new[]{"-s",location}.Concat(args).ToArray();
     async Task<string> Run(string[] args,bool check=true)
     {
+        if(cliQuarantined)throw new IOException("Предыдущий процесс CLI не подтвердил завершение. Закройте программу, проверьте USB и процессы Rockchip.");
+        var timeout=OperationLimits.ForCommand(args);
         var psi=new ProcessStartInfo(assets.Cli){WorkingDirectory=Path.GetDirectoryName(assets.Cli)!,UseShellExecute=false,RedirectStandardOutput=true,RedirectStandardError=true,CreateNoWindow=true};
         foreach(var a in args)psi.ArgumentList.Add(a);
         Append("> "+string.Join(" ",args)+"\r\n");
@@ -208,10 +233,27 @@ internal sealed class MainWindow : Form
         void Capture(string? line){if(line==null)return;lock(gate)output.AppendLine(line);Append(line+"\r\n");}
         p.OutputDataReceived+=(_,e)=>Capture(e.Data);p.ErrorDataReceived+=(_,e)=>Capture(e.Data);
         if(!p.Start())throw new IOException("CLI не запущен.");
-        p.BeginOutputReadLine();p.BeginErrorReadLine();await p.WaitForExitAsync();p.WaitForExit();
+        p.BeginOutputReadLine();p.BeginErrorReadLine();
+        var exited=p.WaitForExitAsync();
+        try{await exited.WaitAsync(timeout);}
+        catch(TimeoutException)
+        {
+            InvalidateUsb();confirmed.Checked=false;
+            Append($"Таймаут CLI ({timeout.TotalSeconds:F0} сек.). Автоматического повтора нет.\r\n");
+            try
+            {
+                if(!p.HasExited)p.Kill(entireProcessTree:true);
+                await exited.WaitAsync(TimeSpan.FromSeconds(5));
+            }
+            catch{cliQuarantined=true;}
+            throw new IOException("CLI превысил таймаут. Результат операции неизвестен; не перезагружайте устройство после незавершённой записи.");
+        }
         string result;lock(gate)result=output.ToString();
         Append("ExitCode: "+p.ExitCode+"\r\n");
-        if(check&&(p.ExitCode!=0||Regex.IsMatch(result,@"(?im)\b(fail(?:ed|ure)?|error|unsuccessful|invalid|not found|no devices?)\b|\bno rockusb\b")))throw new IOException("CLI сообщил об ошибке. Продолжение остановлено.");
+        if(check&&(p.ExitCode!=0||Regex.IsMatch(result,@"(?im)\b(fail(?:ed|ure)?|error|unsuccessful|invalid|not found|no devices?)\b|\bno rockusb\b")))
+        {
+            InvalidateUsb();confirmed.Checked=false;throw new IOException("CLI сообщил об ошибке. Продолжение остановлено.");
+        }
         return result;
     }
     async Task Identify()
@@ -359,8 +401,12 @@ internal sealed class MainWindow : Form
         long expected=(long)sectors*Sector;
         if(File.Exists(path))throw new IOException("Файл уже существует.");
         if(new DriveInfo(Path.GetPathRoot(path)!).AvailableFreeSpace<expected)throw new IOException("Недостаточно места.");
-        await Run(Target("rl",N(lba),N(sectors),path));
-        if(!File.Exists(path)||new FileInfo(path).Length!=expected)throw new IOException("Неверный размер прочитанного дампа.");
+        string partial=path+".partial";
+        if(File.Exists(partial))throw new IOException("Существует незавершённый файл: "+partial);
+        await Run(Target("rl",N(lba),N(sectors),partial));
+        if(!File.Exists(partial)||new FileInfo(partial).Length!=expected)throw new IOException("Неверный размер прочитанного дампа. Незавершённый файл: "+partial);
+        using(var stream=new FileStream(partial,FileMode.Open,FileAccess.ReadWrite,FileShare.None))stream.Flush(true);
+        File.Move(partial,path);
     }
     static Task<string> Hash(string path)=>Task.Run(()=>{using var f=File.OpenRead(path);return Convert.ToHexString(SHA256.HashData(f));});
     async Task Read()
@@ -831,7 +877,7 @@ internal sealed class MainWindow : Form
         capacity.Text=N(initial.Capacity);
         string dir=Path.Combine(folder.SelectedPath,Models.DirectoryName(model)+"-capture-"+Guid.NewGuid().ToString("N"));
         long total=(long)initial.Capacity*512;
-        if(new DriveInfo(Path.GetPathRoot(dir)!).AvailableFreeSpace<total*(split?2:1))throw new IOException("Недостаточно места для дампа и блоков.");
+        if(new DriveInfo(Path.GetPathRoot(dir)!).AvailableFreeSpace<OperationLimits.CaptureSpace(total,split))throw new IOException("Недостаточно места для дампа и блоков.");
         if(!Ask(model+": считать "+total+" байт логической памяти? Модель выбрана вручную. Никаких команд записи/стирания. Не отключайте USB."))return;
         Directory.CreateDirectory(dir);
         string partial=Path.Combine(dir,"full-dump.img.partial"),dump=Path.Combine(dir,"full-dump.img");
@@ -844,6 +890,8 @@ internal sealed class MainWindow : Form
                 !current.Capabilities.Raw.SequenceEqual(initial.Capabilities.Raw))
                 throw new IOException("Устройство изменилось во время чтения.");
         }
+        stopRead.Enabled=true;ReportRead(0,initial.Capacity);
+        uint completed=0;
         try
         {
             // One CLI read per bounded range, checking identity between ranges.
@@ -851,13 +899,17 @@ internal sealed class MainWindow : Form
             {
                 for(uint done=0;done<initial.Capacity;)
                 {
-                    uint n=Math.Min(32768u,initial.Capacity-done);
+                    if(readStopRequested)throw new OperationCanceledException();
+                    uint n=Math.Min(OperationLimits.ChunkSectors,initial.Capacity-done);
                     Check(await ReadRecoveryIdentity());
                     string chunk=Path.Combine(dir,"chunk.partial");
                     await ReadRaw(done,n,chunk);
                     Check(await ReadRecoveryIdentity());
                     using(var input=File.OpenRead(chunk))await input.CopyToAsync(output);
-                    File.Delete(chunk);done+=n;
+                    File.Delete(chunk);done+=n;completed=done;
+                    output.Flush(true);
+                    ReportRead(done,initial.Capacity);
+                    await File.AppendAllTextAsync(journal,$"CAPTURE PROGRESS {done}/{initial.Capacity}\r\n");
                     Append($"Дамп: {done}/{initial.Capacity} секторов, осталось {initial.Capacity-done}\r\n");
                 }
                 output.Flush(true);
@@ -868,7 +920,9 @@ internal sealed class MainWindow : Form
             await File.AppendAllTextAsync(journal,"CAPTURE COMPLETE SHA256 "+sha+"\r\n");
             Append("Полный логический дамп: "+dump+"\r\nSHA256: "+sha+"\r\n");
         }
-        catch{await File.AppendAllTextAsync(journal,"CAPTURE INCOMPLETE; partial files are not valid backups\r\n");throw;}
+        catch{await File.AppendAllTextAsync(journal,$"CAPTURE INCOMPLETE; {completed}/{initial.Capacity} sectors appended; partial files are not valid backups\r\n");throw;}
+        finally{stopRead.Enabled=false;}
+        operationProgress.Style=ProgressBarStyle.Marquee;
         if(split)
         {
             try{string report=await Task.Run(()=>DumpExport.Split(dump,Path.Combine(dir,"blocks"),x=>Append(x+"\r\n")));Append(report+"\r\n");}
