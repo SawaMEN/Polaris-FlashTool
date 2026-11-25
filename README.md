@@ -1,4 +1,4 @@
-# Polaris Flash Tool v0.7
+# Polaris Flash Tool v0.8
 
 Windows x64, C# / WinForms / .NET 8, без WSL.
 
@@ -33,3 +33,7 @@ GPT через USB или полный логический RAW-дамп: про
 ## v0.7
 
 Генерация файлов ремонта GPT из полного логического дампа при ровно одной корректной копии; массив затем заголовок, SHA256 и LBA в plan.txt. Никакой автоматической записи GPT, PMBR или IDB. Конвертация Android Sparse v1.0 (RAW/FILL/DONT_CARE/CRC32) в RAW на ПК, DONT_CARE заполняется нулями. Экспериментальная собственная запись LBA (0x15) через WinUSB: один открытый дескриптор, проверка живой ёмкости, бэкап диапазона, контроль CSW, SHA256 обратного чтения, запрет автоматического повтора. Физический IDB/bad blocks и аппаратная проверка не выполнены. Дамп PVCR 5003 отсутствует. Синтетические тесты включены в CI.
+
+## v0.8 — IDB / NAND (диагностика)
+
+Анализ 4 МиБ логических секторов с LBA 0 из RAW или USB (только при подтверждённых Direct LBA / First 4 MiB / Read LBA). Декодирование старого IDB, RC4, CRC16 заголовков и CRC32 загрузочного кода, обнаружение кандидатов; новый формат IDB не декодируется. Анализ физического NAND dump с OOB (данные + OOB каждой страницы, начиная с блока 0) по явно подтверждённой геометрии и расположению BBM; CSV-карта маркеров. Не выполняет ECC, BBT, физическое чтение/запись через USB или установку IDB собственным ядром. FF-маркер не доказывает исправность блока. Синтетические тесты включены в CI. Источники: https://github.com/rockchip-linux/rkdeveloptool/blob/master/DefineHeader.h ; https://github.com/rockchip-linux/rkdeveloptool/blob/master/main.cpp ; https://github.com/rockchip-linux/rkdeveloptool/blob/master/crc.cpp .

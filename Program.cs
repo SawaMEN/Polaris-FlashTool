@@ -8,7 +8,7 @@ internal static class Program
 {
     [STAThread] static void Main(string[] args)
     {
-        if(args.SequenceEqual(new[]{"--self-test"})){try{RecoveryPackage.SelfTest();RockUsbProtocol.SelfTest();FlashGeometry.SelfTest();PermanentLoader.SelfTest();PartitionLayout.SelfTest();SparseImage.SelfTest();Environment.ExitCode=0;}catch{Environment.ExitCode=1;}return;}
+        if(args.SequenceEqual(new[]{"--self-test"})){try{RecoveryPackage.SelfTest();RockUsbProtocol.SelfTest();FlashGeometry.SelfTest();PermanentLoader.SelfTest();PartitionLayout.SelfTest();SparseImage.SelfTest();BootArea.SelfTest();PhysicalNand.SelfTest();Environment.ExitCode=0;}catch{Environment.ExitCode=1;}return;}
         ApplicationConfiguration.Initialize();
         try { Application.Run(new MainWindow(EmbeddedTools.Open())); }
         catch (Exception ex) { MessageBox.Show(ex.Message, "Polaris Flash Tool"); }
@@ -33,7 +33,7 @@ internal sealed class MainWindow : Form
     public MainWindow(EmbeddedTools embedded)
     {
         assets=embedded;
-        Text="Polaris Flash Tool • RK3308 / USB • v0.7";
+        Text="Polaris Flash Tool • RK3308 / USB • v0.8";
         MinimumSize=new Size(850,650); Size=new Size(1050,800);
         StartPosition=FormStartPosition.CenterScreen; Font=new Font("Segoe UI",10);
         var root=new TableLayoutPanel { Dock=DockStyle.Fill, ColumnCount=1, RowCount=5, Padding=new Padding(12) };
@@ -61,6 +61,9 @@ internal sealed class MainWindow : Form
         diag.Controls.Add(Make("Parameter: анализ файла",InspectParameter));
         diag.Controls.Add(Make("GPT: создать файлы ремонта",ExportGptRepair));
         diag.Controls.Add(Make("Sparse IMG → RAW",ConvertSparse));
+        diag.Controls.Add(Make("IDB: диагностика USB",InspectBootUsb));
+        diag.Controls.Add(Make("IDB: анализ дампа",InspectBootDump));
+        diag.Controls.Add(Make("NAND/OOB: карта маркеров",InspectPhysicalNand));
         root.Controls.Add(diag,0,1);
         var rw=Flow();
         Field(rw,"Начальный LBA",start);Field(rw,"Секторов чтения",count);Field(rw,"Ёмкость, секторов",capacity);
@@ -494,6 +497,81 @@ internal sealed class MainWindow : Form
             }
             catch{File.AppendAllText(journal,"WRITE RESULT UNCERTAIN; NO AUTOMATIC RETRY\r\n");throw;}
         });
+    }
+    async Task InspectBootUsb()
+    {
+        uint cap=await ProbeFlash();
+        capacity.Text=N(cap);
+        var caps=BootArea.ParseCliCapability(await Run(Target("rcb")));
+        Append(caps.Summary()+"\r\n");
+        if(!caps.First4MiB||!caps.ReadLba||!caps.DirectLba)
+            throw new IOException("Loader не подтвердил прямое чтение первых 4 МиБ; анализ IDB через USB не запускается.");
+        uint sectors=Math.Min(cap,8192u);
+        string dir=Path.Combine(Path.GetTempPath(),"Polaris-IDB-"+Guid.NewGuid().ToString("N"));Directory.CreateDirectory(dir);
+        try
+        {
+            string file=Path.Combine(dir,"boot.img");await ReadRaw(0,sectors,file);
+            byte[] bytes=await File.ReadAllBytesAsync(file);
+            Append(await Task.Run(()=>BootArea.Inspect(bytes))+"\r\n");
+        }
+        finally{Directory.Delete(dir,true);}
+    }
+    async Task InspectBootDump()
+    {
+        using var d=new OpenFileDialog{Filter="Логический RAW с LBA 0|*.img;*.bin;*.raw|Все файлы|*.*"};
+        if(d.ShowDialog(this)!=DialogResult.OK)return;
+        string path=d.FileName;
+        string report=await Task.Run(()=>{
+            using var file=File.OpenRead(path);
+            if(file.Length<2048||file.Length%512!=0)throw new IOException("Требуется непрерывный логический RAW с LBA 0, без OOB.");
+            byte[] bytes=new byte[(int)Math.Min(file.Length,4*1024*1024)];
+            file.ReadExactly(bytes);return BootArea.Inspect(bytes);
+        });
+        Append(report+"\r\n");
+    }
+    async Task InspectPhysicalNand()
+    {
+        using var d=new OpenFileDialog{Filter="Физический NAND dump с OOB|*.bin;*.raw;*.img|Все файлы|*.*"};
+        if(d.ShowDialog(this)!=DialogResult.OK)return;
+        using var form=new Form{Text="Подтверждённая геометрия NAND",Size=new Size(580,420),StartPosition=FormStartPosition.CenterParent,MinimizeBox=false,MaximizeBox=false,FormBorderStyle=FormBorderStyle.FixedDialog};
+        var grid=new TableLayoutPanel{Dock=DockStyle.Fill,ColumnCount=2,Padding=new Padding(12),AutoScroll=true};
+        grid.ColumnStyles.Add(new ColumnStyle(SizeType.Percent,68));grid.ColumnStyles.Add(new ColumnStyle(SizeType.Percent,32));form.Controls.Add(grid);
+        TextBox Add(string label)
+        {
+            var box=new TextBox{Dock=DockStyle.Top};
+            int row=grid.RowCount++;grid.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+            grid.Controls.Add(new Label{Text=label,AutoSize=true},0,row);grid.Controls.Add(box,1,row);return box;
+        }
+        var page=Add("Байт данных на страницу");
+        var oob=Add("Байт OOB на страницу");
+        var pages=Add("Страниц на erase-блок");
+        var offset=Add("Смещение BBM внутри OOB (байт)");
+        var width=Add("Длина BBM (байт)");
+        var marker=Add("Номера страниц BBM через запятую (с 0)");
+        int row=grid.RowCount++;grid.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+        var agree=new CheckBox{Text="Формат dump = данные + OOB каждой страницы, начиная с физического блока 0. Маркер и геометрия проверены по документации именно моей NAND.",AutoSize=true,MaximumSize=new Size(500,0)};
+        grid.Controls.Add(agree,0,row);grid.SetColumnSpan(agree,2);
+        var go=new Button{Text="Анализировать (только чтение)",AutoSize=true,DialogResult=DialogResult.OK};
+        row=grid.RowCount++;grid.RowStyles.Add(new RowStyle(SizeType.AutoSize));grid.Controls.Add(go,0,row);form.AcceptButton=go;
+        if(form.ShowDialog(this)!=DialogResult.OK)return;
+        if(!agree.Checked)throw new IOException("Нужна подтверждённая геометрия и формат OOB.");
+        int Num(TextBox b)=>checked((int)Number(b.Text));
+        var layout=new NandDumpLayout(Num(page),Num(oob),Num(pages),Num(offset),Num(width),
+            marker.Text.Split(',').Select(x=>checked((int)Number(x))).ToArray());
+        string path=d.FileName;
+        using var save=new SaveFileDialog{Filter="CSV|*.csv",FileName="nand-markers.csv"};
+        if(save.ShowDialog(this)!=DialogResult.OK)return;
+        string csv=save.FileName;
+        if(File.Exists(csv))throw new IOException("Выберите новый CSV.");
+        string summary=await Task.Run(()=>{
+            using var input=File.OpenRead(path);
+            using var output=new FileStream(csv+".partial",FileMode.CreateNew,FileAccess.Write,FileShare.None);
+            using var writer=new StreamWriter(output);
+            var result=PhysicalNand.Scan(input,layout,writer,(n,total)=>Append($"NAND: {n}/{total} блоков\r\n"));
+            writer.Flush();output.Flush(true);writer.Dispose();output.Dispose();File.Move(csv+".partial",csv);
+            return result;
+        });
+        Append(summary+"\r\nCSV: "+csv+"\r\n");
     }
     async Task Write()
     {
