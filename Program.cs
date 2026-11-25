@@ -8,7 +8,7 @@ internal static class Program
 {
     [STAThread] static void Main(string[] args)
     {
-        if(args.Length>=1&&args[0]=="--self-test"){try{RecoveryPackage.SelfTest();RockUsbProtocol.SelfTest();FlashGeometry.SelfTest();PermanentLoader.SelfTest();PartitionLayout.SelfTest();SparseImage.SelfTest();BootArea.SelfTest();PhysicalNand.SelfTest();RockchipContainer.SelfTest();RecoveryPlan.SelfTest();MaskromBoot.SelfTest();NewIdb.SelfTest();DonorArchive.SelfTest();Models.SelfTest();LoaderCatalog.SelfTest();ParameterDump.SelfTest();OperationLimits.SelfTest();LegacyIdbReader.SelfTest();DeviceDiagnostic.SelfTest();CaptureComparison.SelfTest();RecoveryDraft.SelfTest();RawImageGuard.SelfTest();BoundedOutput.SelfTest();WindowsUsbInventory.SelfTest();NativeCapture.SelfTest();ReadTransportSelector.SelfTest();Environment.ExitCode=0;}catch(Exception e){if(args.Length==2)File.WriteAllText(args[1],e.ToString());Environment.ExitCode=1;}return;}
+        if(args.Length>=1&&args[0]=="--self-test"){try{RecoveryPackage.SelfTest();RockUsbProtocol.SelfTest();FlashGeometry.SelfTest();PermanentLoader.SelfTest();PartitionLayout.SelfTest();SparseImage.SelfTest();BootArea.SelfTest();PhysicalNand.SelfTest();RockchipContainer.SelfTest();RecoveryPlan.SelfTest();MaskromBoot.SelfTest();NewIdb.SelfTest();DonorArchive.SelfTest();Models.SelfTest();LoaderCatalog.SelfTest();ParameterDump.SelfTest();OperationLimits.SelfTest();LegacyIdbReader.SelfTest();DeviceDiagnostic.SelfTest();CaptureComparison.SelfTest();RecoveryDraft.SelfTest();RawImageGuard.SelfTest();BoundedOutput.SelfTest();WindowsUsbInventory.SelfTest();NativeCapture.SelfTest();ReadTransportSelector.SelfTest();VerifiedWrite.SelfTest();Environment.ExitCode=0;}catch(Exception e){if(args.Length==2)File.WriteAllText(args[1],e.ToString());Environment.ExitCode=1;}return;}
         if(args.Length>=1&&(args[0]=="--asset-test"||args[0]=="--full-asset-test"))
         {
             try{EmbeddedAssetAudit.Check(args[0]=="--full-asset-test");Environment.ExitCode=0;}
@@ -87,7 +87,7 @@ internal sealed class MainWindow : Form
     public MainWindow(EmbeddedTools embedded)
     {
         assets=embedded;
-        Text="Polaris Flash Tool • RK3308 / USB • v0.25";
+        Text="Polaris Flash Tool • RK3308 / USB • v0.26";
         MinimumSize=new Size(920,660); Size=new Size(1120,800);
         StartPosition=FormStartPosition.CenterScreen; Font=new Font("Segoe UI",10);
         AutoScaleMode=AutoScaleMode.Dpi;
@@ -142,7 +142,7 @@ internal sealed class MainWindow : Form
 
         var firmware=Page("Восстановление","Только отдельный проверенный пакет выбранной модели. Донорские ZIP не являются готовой прошивкой.");
         Group(firmware,"Подготовка плана (без записи)",("План проверки по захвату",()=>CompareCapture(false)),("Редактор черновика пакета",EditDraft),("Проверить черновик с USB",CheckDraft));
-        Group(firmware,"Проверка и восстановление",("Встроенная прошивка: проверка",InspectPackage),("Мастер восстановления",()=>RecoverCore(true)),("Восстановить из пакета",Recover));
+        Group(firmware,"Проверка и восстановление",("Встроенная прошивка: проверка",InspectPackage),("Мастер восстановления",()=>RecoverCore(true)),("Восстановить из пакета",Recover),("Восстановить отдельный раздел",()=>RecoverCore(true,true)));
         Hint(firmware,"Перед записью требуется подтверждение платы, FlashID, ChipInfo, ёмкости и полный логический бэкап.");
         var manual=Page("LBA","Ручные операции с логическими секторами по 512 байт. Не используйте неподтверждённые адреса.");
         var rw=Flow();
@@ -153,7 +153,7 @@ internal sealed class MainWindow : Form
         rw.Controls.Add(browse);rw.SetFlowBreak(browse,true);
         manual.Controls.Add(rw);
         Group(manual,"Чтение",("Считать в файл",Read),("RockUSB: чтение LBA",NativeRead));
-        Group(manual,"Запись (с бэкапом и проверкой)",("Записать + проверить",Write),("RockUSB: запись + проверка",NativeWrite));
+        Group(manual,"Запись только из проверенного пакета",("CLI: проверенный раздел",Write),("WinUSB: проверенный раздел",NativeWrite));
 
         var loaders=Page("Загрузчики","Временный RAM Loader выбирается в верхней панели. Постоянный IDB — отдельная операция.");
         Group(loaders,"RAM / MaskROM",("Загрузить Loader (CLI)",LoadRam),("MaskROM: Loader через WinUSB",LoadNative));
@@ -458,7 +458,7 @@ internal sealed class MainWindow : Form
         if(!m.Success)throw new IOException("Нет LocationID; безопасный выбор невозможен.");
         location=m.Groups[1].Value.TrimEnd(',');usbMode=Regex.IsMatch(d,@"(?i)\bMaskrom\b")?"MaskROM":"Loader";usbStatus.Text="USB: RK3308 / "+usbMode;Append("Цель: "+d.Trim()+"\r\n");
     }
-    async Task<IReadTransport> OpenReadTransport(string temp,ReadBackend? required=null)
+    async Task<IReadTransport> OpenReadTransport(string temp,ReadBackend? required=null,bool allowWrite=false)
     {
         var devices=await Task.Run(WindowsUsbInventory.Scan);
         var backend=ReadTransportSelector.Select(devices);
@@ -466,7 +466,7 @@ internal sealed class MainWindow : Form
         var node=devices[0];
         Append("Транспорт зафиксирован: "+backend+". Автоматического переключения нет.\r\n");
         if(backend==ReadBackend.WinUsb)
-            return await Task.Run(()=>new WinUsbReadTransport(node,()=>readStopRequested));
+            return await Task.Run(()=>new WinUsbReadTransport(node,()=>readStopRequested,allowWrite));
         await Identify();
         string mode=usbMode??throw new IOException("Не определён режим.");
         string loc=location??throw new IOException("Нет LocationID.");
@@ -492,7 +492,22 @@ internal sealed class MainWindow : Form
             return bytes;
         }
         await CheckNode();
-        return new CliReadTransport(mode,Identity,ReadRange);
+        async Task WriteRange(uint lba,byte[] data)
+        {
+            if(!allowWrite||data.Length==0||data.Length%512!=0||data.Length/512>32768)throw new IOException("Запись CLI запрещена или размер неверен.");
+            var current=await Identity();uint sectors=(uint)(data.Length/512);
+            if((ulong)lba+sectors>current.Capacity)throw new IOException("Диапазон записи не подтверждён.");
+            string path=Path.Combine(temp,$"write-{index++}.img");
+            using(var file=new FileStream(path,FileMode.CreateNew,FileAccess.Write,FileShare.None)){await file.WriteAsync(data);file.Flush(true);}
+            using(var source=new FileStream(path,FileMode.Open,FileAccess.Read,FileShare.Read))
+            {
+                await Identity();LiveRange(lba,sectors);
+                await Run(Target("wl",N(lba),path));
+                await Identity();
+            }
+            File.Delete(path);
+        }
+        return new CliReadTransport(mode,Identity,ReadRange,allowWrite?WriteRange:null);
     }
     async Task DiagnoseDevice()
     {
@@ -829,57 +844,65 @@ internal sealed class MainWindow : Form
         return new(loc,cap,id,chip,caps);
     }
     Task Recover()=>RecoverCore(false);
-    async Task RecoverCore(bool guided)
+    async Task RecoverCore(bool guided,bool single=false,ReadBackend? required=null)
     {
         string model=SelectedModel(),packageDir=Models.DirectoryFor(assets.Firmware,model);
         if(!guided&&!confirmed.Checked)throw new IOException("Подтвердите проверенную ревизию платы, тип памяти и ёмкость.");
-        Append("Этап 1/4: диагностика USB (без записи). Если FlashInfo недоступен в MaskROM, загрузите подходящий RAM Loader отдельно.\r\n");
-        var identity=await ReadRecoveryIdentity();
-        Append(identity.Summary()+"\r\n");
-        uint cap=identity.Capacity;
-        if(!guided&&Number(capacity.Text)!=cap)throw new IOException("Указанная ёмкость не соответствует FlashInfo.");
-        capacity.Text=N(cap);
-        Append("Этап 2/4: встроенный пакет и аппаратный профиль.\r\n");
+        // Clear consent even on a rejected or cancelled operation.
+        confirmed.Checked=false;
         var plan=await Task.Run(()=>RecoveryPlan.Open(packageDir,model));
         var package=plan.Package;
-        plan.Check(identity);
-        Append(plan.Summary()+"\r\n");
-        if(!Ask("Модель: "+model+"\nСверьте физическую маркировку платы: "+package.Manifest.Board+"\nТип Flash: "+package.Manifest.Flash+"\nПрофиль и контрольные суммы не доказывают совместимость. Продолжить только при полном совпадении?"))return;
-        string loc=identity.Location;
-        if(!Ask("Считать всю доступную логическую память перед восстановлением? Это не физический NAND-дамп с OOB."))return;
-        string dir=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments),"PolarisFlashTool","Package_"+Guid.NewGuid().ToString("N"));
-        Directory.CreateDirectory(dir);
-        if(new DriveInfo(Path.GetPathRoot(dir)!).AvailableFreeSpace<(long)cap*Sector*2)throw new IOException("Недостаточно места для копии и проверки.");
-        Append("Этап 3/4: полный логический бэкап.\r\n");
-        plan.Check(await ReadRecoveryIdentity(),identity);
-        await ReadRaw(0,cap,Path.Combine(dir,"before-full.img"));
-        plan.Check(await ReadRecoveryIdentity(),identity);
-        string backupHash=await Hash(Path.Combine(dir,"before-full.img"));
-        string journal=Path.Combine(dir,"operation.txt");
-        await File.WriteAllTextAsync(journal,package.Summary()+"\r\nBackup SHA256: "+backupHash+"\r\nLocation: "+loc+"\r\n");
-        Append("Полная логическая копия: "+dir+"\r\n");
-        if(!Ask("Копия сохранена. Записать все образы из проверенного пакета?"))return;
-        confirmed.Checked=false;
-        Append("Этап 4/4: запись и контроль каждого диапазона.\r\n");
-        int done=0;
-        foreach(var part in package.Parts)
+        IReadOnlyList<RecoveryPart> parts=package.Parts;
+        if(single)
         {
-            using var source=new FileStream(part.Path,FileMode.Open,FileAccess.Read,FileShare.Read);
-            if(!string.Equals(await Hash(part.Path),part.Entry.Sha256,StringComparison.OrdinalIgnoreCase))throw new IOException("Изменился образ: "+part.Entry.File);
-            plan.Check(await ReadRecoveryIdentity(),identity);
-            LiveRange(part.Entry.Lba,part.Entry.Sectors);
-            await File.AppendAllTextAsync(journal,"START "+part.Entry.File+"\r\n");
-            await Run(Target("wl",N(part.Entry.Lba),part.Path));
-            plan.Check(await ReadRecoveryIdentity(),identity);
-            string check=Path.Combine(dir,$"verify-{done:D3}.img");
-            await ReadRaw(part.Entry.Lba,part.Entry.Sectors,check);
-            plan.Check(await ReadRecoveryIdentity(),identity);
-            if(!string.Equals(await Hash(check),part.Entry.Sha256,StringComparison.OrdinalIgnoreCase))throw new IOException("Проверка SHA256 не прошла. Не перезагружайте. Копия: "+dir);
-            await File.AppendAllTextAsync(journal,"VERIFIED "+part.Entry.File+"\r\n");
-            done++;Append($"Проверено {done}/{package.Parts.Count}, осталось {package.Parts.Count-done}\r\n");
+            using var select=new Form{Text="Проверенный раздел — "+model,Size=new Size(560,200),StartPosition=FormStartPosition.CenterParent};
+            var flow=Flow();select.Controls.Add(flow);
+            var list=new ComboBox{DropDownStyle=ComboBoxStyle.DropDownList,Width=510};
+            foreach(var part in package.Parts)list.Items.Add($"{part.Entry.File} — LBA 0x{part.Entry.Lba:X}, {part.Entry.Sectors} сект.");
+            flow.Controls.Add(list);var ok=new Button{Text="Выбрать",DialogResult=DialogResult.OK,AutoSize=true};flow.Controls.Add(ok);
+            if(select.ShowDialog(this)!=DialogResult.OK||list.SelectedIndex<0)return;
+            parts=new[]{package.Parts[list.SelectedIndex]};
         }
-        confirmed.Checked=false;
-        Append("Запись пакета проверена. Перезагрузка только вручную. Работоспособность не подтверждена.\r\n");
+        string dir=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments),"PolarisFlashTool","VerifiedWrite_"+Guid.NewGuid().ToString("N"));
+        string temp=Path.Combine(dir,"transport-temp"),journal=Path.Combine(dir,"operation.txt");
+        Directory.CreateDirectory(temp);
+        bool writing=false;
+        try
+        {
+            using var read=await OpenReadTransport(temp,required,allowWrite:true);
+            if(read is not IWriteTransport session||session.Mode!="Loader")throw new IOException("Нужен рабочий Loader.");
+            var identity=await session.Identity();plan.Check(identity);
+            if(!guided&&Number(capacity.Text)!=identity.Capacity)throw new IOException("Указанная ёмкость не совпадает.");
+            capacity.Text=N(identity.Capacity);
+            Append(plan.Summary()+"\r\n"+identity.Summary()+"\r\n");
+            if(!Ask("Модель: "+model+"\nПлата: "+package.Manifest.Board+"\nFlash: "+package.Manifest.Flash+"\nТранспорт: "+session.Backend+"\nПроверьте физическую маркировку. Разделов: "+parts.Count+". Считать полный логический бэкап дважды?"))return;
+            long bytes=(long)identity.Capacity*512;
+            if(new DriveInfo(Path.GetPathRoot(dir)!).AvailableFreeSpace<OperationLimits.CaptureSpace(bytes,false)+16L*1024*1024)throw new IOException("Недостаточно места для резервной копии.");
+            void Journal(string line){using var file=new FileStream(journal,FileMode.Append,FileAccess.Write,FileShare.Read);byte[] data=System.Text.Encoding.UTF8.GetBytes(line+"\r\n");file.Write(data);file.Flush(true);}
+            Journal(package.Summary()+"\r\n"+identity.Summary()+"\r\nTransport: "+session.Backend);
+            async Task Check(){plan.Check(await session.Identity(),identity);}
+            stopRead.Enabled=true;
+            var backup=await NativeCapture.RunAsync(dir,identity.Capacity,session.ChunkSectors,session.Read,Check,()=>readStopRequested,
+                (phase,done,total)=>ReportRead(done,total,phase==1?"секторов (бэкап 1/2)":"секторов (бэкап 2/2)"),Journal);
+            stopRead.Enabled=false;
+            if(readStopRequested)throw new OperationCanceledException();
+            Append("Полная двойная резервная копия: "+dir+"\r\nSHA256 "+backup.Sha256+"\r\n");
+            if(!Ask("Резервная копия подтверждена двумя чтениями. Начать запись "+parts.Count+" проверенных разделов? Не отключайте питание."))return;
+            writing=true;operationProgress.Style=ProgressBarStyle.Marquee;
+            await VerifiedWrite.Run(session,identity,parts,Path.Combine(dir,"full-dump.img"),backup.Sha256,Check,Journal,s=>Append(s+"\r\n"));
+            Append("Запись и обратное чтение проверены. Загрузка не проверена. Автоматического reboot нет.\r\n");
+        }
+        catch
+        {
+            if(writing)Append("Запись могла начаться. Не повторяйте операцию и не перезагружайте до проверки журнала: "+journal+"\r\n");
+            throw;
+        }
+        finally
+        {
+            stopRead.Enabled=false;InvalidateUsb();
+            if(Directory.Exists(temp)&&!Directory.EnumerateFileSystemEntries(temp).Any())Directory.Delete(temp);
+            if(Directory.Exists(dir)&&!Directory.EnumerateFileSystemEntries(dir).Any())Directory.Delete(dir);
+        }
     }
     async Task NativeDiagnostics()
     {
@@ -1040,72 +1063,7 @@ internal sealed class MainWindow : Form
         });
         Append("RAW: "+dst+"\r\nSHA256: "+await Hash(dst)+"\r\n");
     }
-    async Task NativeWrite()
-    {
-        if(!confirmed.Checked)throw new IOException("Подтвердите разметку, ревизию и совместимость.");
-        uint lba=Number(start.Text),cap=Number(capacity.Text);
-        string path=Path.GetFullPath(image.Text.Trim());
-        if(!Ask("Экспериментальная запись WinUSB. Будет сохранён и проверен исходный диапазон, затем выполнена запись с проверкой. Не отключайте питание. Продолжить?"))return;
-        confirmed.Checked=false;
-        await Task.Run(()=>{
-            using var source=new FileStream(path,FileMode.Open,FileAccess.Read,FileShare.Read);
-            uint sectors=RawImageGuard.Check(source);
-            long size=source.Length;
-            using var transport=WinUsbTransport.OpenSingle();
-            var usb=new RockUsbProtocol(transport);
-            if(transport.IsMaskrom)throw new IOException("Для LBA требуется режим Loader.");
-            var g=FlashGeometry.Parse(usb.FlashInfo(),usb.FlashId());
-            var capabilities=new LoaderCapabilities(usb.Capability());
-            if(!capabilities.DirectLba||!capabilities.ReadLba||!capabilities.First4MiB)throw new IOException("Loader не подтвердил необходимые возможности LBA.");
-            if(g.Sectors!=cap||(ulong)lba+sectors>g.Sectors)throw new IOException("Ёмкость или диапазон не совпадает.");
-            string dir=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments),"PolarisFlashTool","Native_"+Guid.NewGuid().ToString("N"));
-            Directory.CreateDirectory(dir);
-            if(new DriveInfo(Path.GetPathRoot(dir)!).AvailableFreeSpace<size)throw new IOException("Недостаточно места для копии.");
-            string backup=Path.Combine(dir,"before.img"),journal=Path.Combine(dir,"operation.txt");
-            string expected=Convert.ToHexString(SHA256.HashData(source));source.Position=0;
-            File.WriteAllText(journal,$"Source: {path}\r\nLBA: {lba}\r\nSectors: {sectors}\r\n{g.Summary()}\r\nSource SHA256: {expected}\r\n");
-            // Same exclusive USB handle across backup, write and readback; no reconnect/retry.
-            using(var b=new FileStream(backup,FileMode.CreateNew,FileAccess.Write,FileShare.None))
-            {
-                for(uint done=0;done<sectors;)
-                {
-                    ushort n=(ushort)Math.Min(128u,sectors-done);
-                    b.Write(usb.ReadLba(checked(lba+done),n));done+=n;
-                    if(done==sectors||done%8192==0)Append($"Бэкап: {done}/{sectors}\r\n");
-                }
-                b.Flush(true);
-            }
-            using(var b=File.OpenRead(backup))
-            {
-                if(b.Length!=size)throw new IOException("Неполный бэкап.");
-                File.AppendAllText(journal,"Backup SHA256: "+Convert.ToHexString(SHA256.HashData(b))+"\r\n");
-            }
-            Append("Бэкап сохранён: "+backup+"\r\n");
-            File.AppendAllText(journal,"WRITE START\r\n");
-            try
-            {
-                for(uint done=0;done<sectors;)
-                {
-                    ushort n=(ushort)Math.Min(128u,sectors-done);
-                    byte[] block=new byte[n*512];source.ReadExactly(block);
-                    usb.WriteLba(checked(lba+done),block);done+=n;
-                    if(done==sectors||done%8192==0)Append($"Запись: {done}/{sectors}\r\n");
-                }
-                using var hash=IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
-                for(uint done=0;done<sectors;)
-                {
-                    ushort n=(ushort)Math.Min(128u,sectors-done);
-                    hash.AppendData(usb.ReadLba(checked(lba+done),n));done+=n;
-                    if(done==sectors||done%8192==0)Append($"Проверка: {done}/{sectors}\r\n");
-                }
-                string actual=Convert.ToHexString(hash.GetHashAndReset());
-                File.AppendAllText(journal,"Readback SHA256: "+actual+"\r\n");
-                if(actual!=expected)throw new IOException("SHA256 не совпал. Не перезагружайте.");
-                File.AppendAllText(journal,"VERIFIED\r\n");Append("SHA256 совпал. Загрузка устройства не проверена.\r\n");
-            }
-            catch{File.AppendAllText(journal,"WRITE RESULT UNCERTAIN; NO AUTOMATIC RETRY\r\n");throw;}
-        });
-    }
+    Task NativeWrite()=>RecoverCore(false,true,ReadBackend.WinUsb);
     async Task InspectBootUsb()
     {
         uint cap=await ProbeFlash();
@@ -1502,43 +1460,6 @@ internal sealed class MainWindow : Form
         string dir=Path.Combine(folder.SelectedPath,"parameter-blocks-"+Guid.NewGuid().ToString("N")),path=d.FileName;
         Append(await Task.Run(()=>DumpExport.Split(path,dir,x=>Append(x+"\r\n"),parameter,baseLba))+"\r\n"+dir+"\r\n");
     }
-    async Task Write()
-    {
-        if(!confirmed.Checked)throw new IOException("Подтвердите проверенную разметку и совместимость.");
-        string file=Path.GetFullPath(image.Text.Trim());uint lba=Number(start.Text);
-        using var source=new FileStream(file,FileMode.Open,FileAccess.Read,FileShare.Read);
-        uint sectors=RawImageGuard.Check(source);
-        long size=source.Length;Range(lba,sectors);
-        uint declared=Number(capacity.Text);
-        var initial=await ReadRecoveryIdentity();
-        if(initial.Capacity!=declared||!DeviceDiagnostic.CanRead(initial))throw new IOException("Не подтверждена ёмкость или возможности Loader.");
-        async Task VerifyIdentity()
-        {
-            if(!DeviceDiagnostic.Same(initial,await ReadRecoveryIdentity()))throw new IOException("USB-цель изменилась; запись/проверка остановлена.");
-        }
-        string dir=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments),"PolarisFlashTool","Recovery_"+Guid.NewGuid().ToString("N"));Directory.CreateDirectory(dir);
-        if(new DriveInfo(Path.GetPathRoot(dir)!).AvailableFreeSpace<size*2)throw new IOException("Недостаточно места для копии и проверки.");
-        string before=Path.Combine(dir,"before.img"),after=Path.Combine(dir,"verify.img");
-        string hash=await Hash(file);string? loc=location;
-        if(!Ask($"RAW: {file}\nLBA: 0x{lba:X}, секторов: {sectors}\nСначала сохранить прежнее содержимое?"))return;
-        await VerifyIdentity();await ReadRaw(lba,sectors,before);await VerifyIdentity();string oldHash=await Hash(before);
-        await File.WriteAllTextAsync(Path.Combine(dir,"operation.txt"),$"Source: {file}\r\nLBA: {lba}\r\nCount: {sectors}\r\nSource SHA256: {hash}\r\nBackup SHA256: {oldHash}\r\nLocation: {loc}");
-        Append("Резервная копия: "+before+"\r\n");
-        if(!Ask("Копия сохранена. Начать необратимую запись?"))return;
-        await VerifyIdentity();
-        LiveRange(lba,sectors);confirmed.Checked=false;
-        string journal=Path.Combine(dir,"operation.txt");
-        await File.AppendAllTextAsync(journal,"\r\nWRITE START\r\n");
-        try
-        {
-            await Run(Target("wl",N(lba),file));
-            await VerifyIdentity();
-            await ReadRaw(lba,sectors,after);await VerifyIdentity();string actual=await Hash(after);
-            await File.AppendAllTextAsync(journal,"Readback SHA256: "+actual+"\r\n");
-            if(actual!=hash)throw new IOException("SHA256 не совпал. Не перезагружайте. Копия: "+before);
-            await File.AppendAllTextAsync(journal,"VERIFIED\r\n");
-        }
-        catch{await File.AppendAllTextAsync(journal,"WRITE RESULT UNCERTAIN; NO AUTOMATIC RETRY\r\n");throw;}
-        Append("SHA256 совпадает. Совместимость прошивки этим не подтверждается.\r\n");confirmed.Checked=false;
-    }
+    Task Write()=>RecoverCore(false,true,ReadBackend.RockchipCli);
+
 }

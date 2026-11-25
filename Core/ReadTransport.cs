@@ -41,28 +41,35 @@ internal interface IReadTransport:IDisposable
     Task<RecoveryIdentity> Identity();
     Task<byte[]> Read(uint lba,uint sectors);
 }
-internal sealed class CliReadTransport(string mode,Func<Task<RecoveryIdentity>> identity,Func<uint,uint,Task<byte[]>> read):IReadTransport
+// Write capability is explicitly enabled only for a reviewed recovery session.
+internal interface IWriteTransport:IReadTransport
+{
+    Task Write(uint lba,byte[] data);
+}
+internal sealed class CliReadTransport(string mode,Func<Task<RecoveryIdentity>> identity,Func<uint,uint,Task<byte[]>> read,Func<uint,byte[],Task>? write=null):IWriteTransport
 {
     public ReadBackend Backend=>ReadBackend.RockchipCli;
     public string Mode=>mode;
     public uint ChunkSectors=>32768;
     public Task<RecoveryIdentity> Identity()=>identity();
     public Task<byte[]> Read(uint lba,uint sectors)=>read(lba,sectors);
+    public Task Write(uint lba,byte[] data)=>write==null?throw new IOException("Сеанс только для чтения."):write(lba,data);
     public void Dispose(){}
 }
-internal sealed class WinUsbReadTransport: IReadTransport
+internal sealed class WinUsbReadTransport: IWriteTransport
 {
     readonly WinUsbTransport transport;
     readonly RockUsbProtocol usb;
     readonly WindowsUsbDevice node;
     readonly Func<bool> cancelled;
+    readonly bool allowWrite;
     NativeFlashIdentity? initial;
     public ReadBackend Backend=>ReadBackend.WinUsb;
     public string Mode {get;}
     public uint ChunkSectors=>8192;
-    public WinUsbReadTransport(WindowsUsbDevice node,Func<bool> cancelled)
+    public WinUsbReadTransport(WindowsUsbDevice node,Func<bool> cancelled,bool allowWrite=false)
     {
-        this.node=node;this.cancelled=cancelled;
+        this.node=node;this.cancelled=cancelled;this.allowWrite=allowWrite;
         ReadTransportSelector.CheckNode(node,WindowsUsbInventory.Scan());
         // Descriptor-only probe is needed in MaskROM where bulk endpoints may
         // not exist. Open one bulk session only if Loader is confirmed.
@@ -99,6 +106,19 @@ internal sealed class WinUsbReadTransport: IReadTransport
             part.CopyTo(result,checked((int)done*512));done+=n;
         }
         return result;
+    });
+    public Task Write(uint lba,byte[] data)=>Task.Run(()=>{
+        if(!allowWrite||Mode!="Loader"||initial==null||data.Length==0||data.Length%512!=0||
+            data.Length/512>ChunkSectors||(ulong)lba+(uint)(data.Length/512)>initial.Geometry.Sectors)
+            throw new IOException("Запись WinUSB не разрешена или диапазон неверен.");
+        ReadTransportSelector.CheckNode(node,WindowsUsbInventory.Scan());
+        uint sectors=(uint)(data.Length/512);
+        for(uint done=0;done<sectors;)
+        {
+            uint n=Math.Min(128u,sectors-done);
+            usb.WriteLba(checked(lba+done),data.AsSpan(checked((int)done*512),checked((int)n*512)).ToArray());
+            done+=n;
+        }
     });
     public void Dispose()=>transport.Dispose();
 }
