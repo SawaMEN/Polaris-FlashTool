@@ -4,13 +4,16 @@ using System.Text.RegularExpressions;
 
 namespace PolarisFlashTool;
 
+internal sealed record NavigationConfiguration(IReadOnlyDictionary<string,string> Hashes,string Use2D,string Use3D,string Threads,string HitProbability2D,string LaserMinRange,string LaserMaxRange,string LaserOffsetX,string LaserYaw);
+
 internal sealed record FirmwareConfiguration(
     string Model,
     IReadOnlyDictionary<string,string> Values,
     IReadOnlyList<string> Modules,
     IReadOnlyList<string> Services,
     bool CallsPasswordHelper,
-    IReadOnlyList<string> BackupDifferences)
+    IReadOnlyList<string> BackupDifferences,
+    NavigationConfiguration Navigation)
 {
     static readonly (string Key,string Title)[] Fields=
     [
@@ -33,6 +36,13 @@ internal sealed record FirmwareConfiguration(
     static readonly Regex ServiceLine=new(@"^\s*(?:/home/robot/program/bin/)?(?<name>[A-Za-z0-9_.+-]+\.svc)(?:\s|&|$)",RegexOptions.Compiled|RegexOptions.CultureInvariant);
     static readonly Regex PasswordLine=new(@"^\s*/home/robot/program/bin/yx_passwd\s*$",RegexOptions.Compiled|RegexOptions.CultureInvariant);
     static void Need(bool valid,string message){if(!valid)throw new InvalidDataException(message);}
+    static string LuaValue(byte[] bytes,string key)
+    {
+        string text=new UTF8Encoding(false,true).GetString(bytes);
+        var match=Regex.Match(text,@"^\s*"+Regex.Escape(key)+@"\s*=\s*(?<value>[^,\s]+)",RegexOptions.Multiline|RegexOptions.CultureInvariant);
+        Need(match.Success,"В Lua-конфигурации отсутствует параметр "+key);
+        return match.Groups["value"].Value.Trim('"');
+    }
     static string Value(JsonElement e)
     {
         string s=e.ValueKind switch
@@ -85,6 +95,20 @@ internal sealed record FirmwareConfiguration(
             ??throw new InvalidDataException("В донорском образе отсутствует обычный файл "+path);
         var active=ParseSafeValues(fs.Read(Required("/robot/config/run/.sys.conf")));
         var startup=ParseStartup(fs.Read(Required("/robot/program/bin/start.sh")));
+        var navigationPaths=new Dictionary<string,string>(StringComparer.Ordinal)
+        {
+            ["backpack_2d.lua"]="/robot/config/run/configuration_files/backpack_2d.lua",
+            ["trajectory_builder_3d.lua"]="/robot/config/run/configuration_files/trajectory_builder_3d.lua",
+            ["trajectory_builder_2d.lua"]="/robot/config/run/configuration_files/trajectory_builder_2d.lua",
+            ["sparse_pose_graph.lua"]="/robot/config/run/configuration_files/sparse_pose_graph.lua",
+            ["map_builder.lua"]="/robot/config/run/configuration_files/map_builder.lua"
+        };
+        var navigationBytes=navigationPaths.ToDictionary(x=>x.Key,x=>fs.Read(Required(x.Value)),StringComparer.Ordinal);
+        var map=navigationBytes["map_builder.lua"];var trajectory2d=navigationBytes["trajectory_builder_2d.lua"];var backpack=navigationBytes["backpack_2d.lua"];
+        var navigation=new NavigationConfiguration(navigationBytes.ToDictionary(x=>x.Key,x=>FirmwareImage.Digest(x.Value),StringComparer.Ordinal),
+            LuaValue(map,"use_trajectory_builder_2d"),LuaValue(map,"use_trajectory_builder_3d"),LuaValue(map,"num_background_threads"),
+            LuaValue(trajectory2d,"hit_probability"),LuaValue(backpack,"horizontal_laser_min_range"),LuaValue(backpack,"horizontal_laser_max_range"),
+            LuaValue(backpack,"laser_to_base_trans_x"),LuaValue(backpack,"laser_to_base_yaw"));
         var backup=files.SingleOrDefault(x=>x.Path=="/robot/config/run/.sys_backup.conf"&&x.Kind=="Файл");
         var differences=new List<string>();
         if(backup!=null)
@@ -99,7 +123,7 @@ internal sealed record FirmwareConfiguration(
             catch(JsonException){differences.Add("резервный файл не распознан");}
         }
         return new(model,new Dictionary<string,string>(active,StringComparer.Ordinal),
-            startup.Modules.AsReadOnly(),startup.Services.AsReadOnly(),startup.Password,differences.AsReadOnly());
+            startup.Modules.AsReadOnly(),startup.Services.AsReadOnly(),startup.Password,differences.AsReadOnly(),navigation);
     }
     public static string Compare(FirmwareConfiguration a,FirmwareConfiguration b)
     {
@@ -139,6 +163,20 @@ internal sealed record FirmwareConfiguration(
         output.AppendLine("ProductKey и Robot_type — идентификаторы программной конфигурации доноров, а не доказательство аппаратной совместимости.");
         output.AppendLine("Общие имена драйверов не подтверждают одинаковые датчики, ревизии плат или распиновку.");
         output.AppendLine("Данные PVCR 5003 в эталонных архивах отсутствуют. Не копируйте конфигурацию, home или userdata до получения дампа своего устройства.");
+        output.AppendLine();
+        output.AppendLine("НАВИГАЦИЯ / CARTOGRAPHER");
+        foreach(var item in a.Navigation.Hashes.OrderBy(x=>x.Key,StringComparer.Ordinal))
+        {
+            string other=b.Navigation.Hashes.GetValueOrDefault(item.Key,"нет файла");
+            output.AppendLine(item.Key+": SHA256 "+item.Value+" / "+other+" — "+(item.Value==other?"идентичен":"РАЗЛИЧАЕТСЯ"));
+        }
+        output.AppendLine("Map builder: 2D="+a.Navigation.Use2D+" / "+b.Navigation.Use2D+"; 3D="+a.Navigation.Use3D+" / "+b.Navigation.Use3D+"; фоновых потоков="+a.Navigation.Threads+" / "+b.Navigation.Threads);
+        output.AppendLine("trajectory_builder_2d hit_probability="+a.Navigation.HitProbability2D+" / "+b.Navigation.HitProbability2D);
+        output.AppendLine("backpack_2d: horizontal_laser_min_range="+a.Navigation.LaserMinRange+" / "+b.Navigation.LaserMinRange+
+            "; horizontal_laser_max_range="+a.Navigation.LaserMaxRange+" / "+b.Navigation.LaserMaxRange+
+            "; laser_to_base_trans_x="+a.Navigation.LaserOffsetX+" / "+b.Navigation.LaserOffsetX+
+            "; laser_to_base_yaw="+a.Navigation.LaserYaw+" / "+b.Navigation.LaserYaw);
+        output.AppendLine("Это значения программной конфигурации. Они не подтверждают модель, тип или физическое положение датчика.");
         output.AppendLine("Никакие файлы не изменяются и команды из start.sh не выполняются.");
         return output.ToString();
     }
@@ -162,6 +200,17 @@ internal sealed record FirmwareConfiguration(
             Need(c5004.Modules.Contains(name,StringComparer.OrdinalIgnoreCase)&&c6001.Modules.Contains(name,StringComparer.OrdinalIgnoreCase),
                 "В сценарии запуска не найден ожидаемый драйвер "+name);
         Need(c5004.CallsPasswordHelper&&!c6001.CallsPasswordHelper,"Изменился сценарий yx_passwd.");
+        Need(c5004.Navigation.Use2D=="true"&&c6001.Navigation.Use2D=="true"&&c5004.Navigation.Use3D=="false"&&c6001.Navigation.Use3D=="false"&&
+            c5004.Navigation.Threads=="8"&&c6001.Navigation.Threads=="8","Изменился map_builder.");
+        Need(c5004.Navigation.HitProbability2D=="0.60"&&c6001.Navigation.HitProbability2D=="0.55","Изменился параметр hit_probability.");
+        Need(c5004.Navigation.LaserMinRange=="0.15"&&c6001.Navigation.LaserMinRange=="0.15"&&
+            c5004.Navigation.LaserMaxRange=="6.0"&&c6001.Navigation.LaserMaxRange=="6.0"&&
+            c5004.Navigation.LaserOffsetX=="0.02703"&&c6001.Navigation.LaserOffsetX=="0.02703"&&
+            c5004.Navigation.LaserYaw=="1.5708"&&c6001.Navigation.LaserYaw=="1.5708","Изменились параметры backpack_2d.");
+        string[] identical=["backpack_2d.lua","trajectory_builder_3d.lua","sparse_pose_graph.lua","map_builder.lua"];
+        foreach(string name in identical)Need(c5004.Navigation.Hashes[name]==c6001.Navigation.Hashes[name],"Изменился файл навигации "+name);
+        Need(c5004.Navigation.Hashes["trajectory_builder_2d.lua"]=="2445aec211677a705c166049e49aa45e54ce380a0bcfd6b16f753666fd49d8af"&&
+            c6001.Navigation.Hashes["trajectory_builder_2d.lua"]=="a44255a59d72aa2042d6c032af74b271e30692cf35713153f74d4cb6a30a55b0","Неожиданный SHA trajectory_builder_2d.");
     }
     public static void FullTest(EmbeddedTools assets)
     {
@@ -185,8 +234,9 @@ internal sealed record FirmwareConfiguration(
         var parsed=ParseStartup(script);
         if(parsed.Modules.Count!=2||!parsed.Modules.Contains("real.ko")||!parsed.Modules.Contains("conditional.ko")||
             !parsed.Password||parsed.Services.Count!=1||parsed.Services[0]!="robot.svc")throw new Exception("Startup parser");
-        var a=new FirmwareConfiguration("A",values,parsed.Modules,parsed.Services,parsed.Password,Array.Empty<string>());
-        var b=new FirmwareConfiguration("B",values,parsed.Modules,parsed.Services,false,Array.Empty<string>());
+        var nav=new NavigationConfiguration(new Dictionary<string,string>(),"true","false","8","0.60","0.15","6.0","0.02703","1.5708");
+        var a=new FirmwareConfiguration("A",values,parsed.Modules,parsed.Services,parsed.Password,Array.Empty<string>(),nav);
+        var b=new FirmwareConfiguration("B",values,parsed.Modules,parsed.Services,false,Array.Empty<string>(),nav);
         string report=Compare(a,b);
         if(report.Contains("do-not-show")||report.Contains("private")||report.Contains("secret")||!report.Contains("yx_passwd"))throw new Exception("Configuration report disclosure");
         try{ParseSafeValues(Encoding.UTF8.GetBytes("{broken"));throw new Exception("Malformed JSON accepted");}catch(JsonException){}
