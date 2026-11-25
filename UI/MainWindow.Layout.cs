@@ -19,6 +19,8 @@ internal sealed partial class MainWindow
     Button? journalToggle,recoveryAction;
     readonly List<Button> recoveryButtons=new(),modelButtons=new();
     bool connectionReady;
+    RecoveryHints.UsbState usbState=RecoveryHints.UsbState.Unknown;
+    string? lastAdvice;
     string? nodeSnapshot;
     bool pollRunning,uiReady;
     int pageIndex;
@@ -119,10 +121,7 @@ internal sealed partial class MainWindow
         modelStatus.ForeColor=has?Ink:Muted;
         foreach(var button in modelButtons)button.Enabled=!busy&&model!=null;
         foreach(var button in recoveryButtons)button.Enabled=!busy&&has;
-        nextStep.Text=model==null?"Выберите модель пылесоса. USB не позволяет различить модели Polaris.":connectionReady?
-            "Память доступна для чтения. Сохраните резервную копию перед восстановлением.":usbMode=="MaskROM"?
-            "Устройство в MaskROM. Доступ к памяти пока не подтверждён.":
-            "Подключите пылесос по USB и нажмите «Подготовить подключение».";
+        nextStep.Text=RecoveryHints.Next(model,usbState,usbMode,connectionReady,lastAdvice);
     }
     static string NodeKey(IReadOnlyList<WindowsUsbDevice> nodes)=>string.Join("|",nodes.Select(d=>d.Instance+":"+d.Service+":"+d.Ready).OrderBy(x=>x,StringComparer.OrdinalIgnoreCase));
     Button ForModel(Button b){modelButtons.Add(b);return b;}
@@ -138,19 +137,23 @@ internal sealed partial class MainWindow
             string key=NodeKey(nodes);
             if(nodeSnapshot!=key)
             {
-                nodeSnapshot=key;InvalidateUsb();confirmed.Checked=false;RefreshActionState();
+                nodeSnapshot=key;lastAdvice=null;InvalidateUsb();confirmed.Checked=false;
             }
+            usbState=RecoveryHints.Classify(nodes);
+            RefreshActionState();
             connection.Text=nodes.Count==0?"Устройство не подключено":nodes.Count>1?"Подключено несколько устройств":
                 !nodes[0].Ready?"Нужен USB-драйвер":"Устройство подключено • "+nodes[0].Service;
             connection.ForeColor=nodes.Count==1&&nodes[0].Ready?Color.FromArgb(20,117,84):Muted;
         }
-        catch{if(!IsDisposed&&!Disposing&&!busy){connection.Text="Не удалось проверить USB";connection.ForeColor=Muted;InvalidateUsb();confirmed.Checked=false;nodeSnapshot=null;}}
+        catch{if(!IsDisposed&&!Disposing&&!busy){connection.Text="Не удалось проверить USB";connection.ForeColor=Muted;usbState=RecoveryHints.UsbState.Unknown;lastAdvice="Не удалось прочитать состояние USB. Откройте проверку драйвера.";InvalidateUsb();confirmed.Checked=false;nodeSnapshot=null;}}
         finally{pollRunning=false;}
     }
     async Task PrepareConnection()
     {
         string model=SelectedModel();
+        lastAdvice=null;
         var nodes=await Task.Run(WindowsUsbInventory.Scan);
+        usbState=RecoveryHints.Classify(nodes);
         if(nodes.Count==1&&!nodes[0].Ready&&nodes[0].Problem==28)
         {
             Append("Драйвер не установлен. Используйте кнопку «Установить драйвер».\r\n");
@@ -161,13 +164,15 @@ internal sealed partial class MainWindow
         await DetectUsbMode();
         if(usbMode=="MaskROM")
         {
+            lastAdvice=RecoveryHints.AfterLoaderFailure;
             Append("MaskROM: для доступа к памяти требуется временный Loader.\r\n");
             if(backend==ReadBackend.WinUsb)await LoadNative();else await LoadRam();
             // No automatic retry or transport change. A cancelled loader stays MaskROM.
             await DetectUsbMode();
             if(usbMode!="Loader")
             {
-                nextStep.Text="Устройство остаётся в MaskROM. Доступ к памяти не подтверждён.";
+                lastAdvice=RecoveryHints.AfterLoaderFailure;
+                nextStep.Text=lastAdvice;
                 MessageBox.Show(this,"Устройство остаётся в MaskROM. Проверьте журнал и совместимость загрузчика. Не стирайте память.","Подключение");
                 return;
             }
@@ -187,19 +192,47 @@ internal sealed partial class MainWindow
             var current=await Task.Run(WindowsUsbInventory.Scan);
             if(ReadTransportSelector.Select(current)!=backend)throw new IOException("Транспорт изменился.");
             nodeSnapshot=NodeKey(current);
-            connectionReady=true;
+            connectionReady=true;lastAdvice=null;usbState=RecoveryHints.UsbState.Ready;
             capacity.Text=N(identity.Capacity);
             usbStatus.Text=$"Loader • {(double)identity.Capacity*512/1048576:F0} МиБ";
             usbMode="Loader";
             Append(identity.Summary()+"\r\n");
-            nextStep.Text="Память доступна для чтения. Сохраните резервную копию перед восстановлением.";
-            MessageBox.Show(this,"Доступ к логической памяти подтверждён. Теперь можно создать резервную копию.","Подключение");
+            nextStep.Text=RecoveryHints.Next(model,usbState,usbMode,true,null);
+            MessageBox.Show(this,"Короткие выборки совпали. Теперь создайте полный резервный дамп.","Подключение");
         }
         finally{try{Directory.Delete(temp,true);}catch(IOException){}catch(UnauthorizedAccessException){}}
     }
+    Task ConnectionHelp()
+    {
+        using var dialog=new Form{Text="Помощь с подключением",Size=new Size(640,410),MinimumSize=new Size(540,350),
+            StartPosition=FormStartPosition.CenterParent,Font=new Font("Segoe UI",10),BackColor=Canvas,FormBorderStyle=FormBorderStyle.Sizable};
+        var root=new TableLayoutPanel{Dock=DockStyle.Fill,ColumnCount=1,RowCount=4,Padding=new Padding(18)};
+        root.RowStyles.Add(new RowStyle(SizeType.AutoSize));root.RowStyles.Add(new RowStyle(SizeType.AutoSize));root.RowStyles.Add(new RowStyle(SizeType.Percent,100));root.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+        dialog.Controls.Add(root);
+        root.Controls.Add(TextLabel("Что происходит с пылесосом?",14,true),0,0);
+        var select=new ComboBox{DropDownStyle=ComboBoxStyle.DropDownList,Dock=DockStyle.Top};
+        string[] options={"Не определяется по USB","Горят или мигают индикаторы, робот не запускается","Loader передан, но остался MaskROM","Не читается таблица разделов","Прошивка записана, но робот не запускается","Робот работает, но неверно паркуется или не подключается к Wi-Fi"};
+        string[] answers={
+            "1. Проверьте питание, кабель передачи данных и один USB-порт.\r\n2. Установите драйвер, если Windows его не нашла.\r\n3. На некоторых платах 5001/6001 вход в MaskROM описан через SW3 при включении. Это не обычный сброс. Не нажимайте неизвестные кнопки и не замыкайте контакты; сверяйте маркировку вашей платы.",
+            "Цвет индикаторов сам по себе не устанавливает причину. Форум описывает похожие симптомы после сбоя ПО, но неисправность питания, платы или памяти не исключена. Проверьте USB, затем временный Loader и чтение. Не стирайте память.",
+            RecoveryHints.AfterLoaderFailure+"\r\nПроверьте, что выбран совместимый Loader. В форуме есть случай успешного восстановления 5001 с Loader 2.06.136sd, но это не доказательство для 5003.",
+            "Не создавайте GPT автоматически. Если доступны чтения, сохраните полный дамп и выполните диагностику GPT/Parameter. Команда wlx ищет раздел по существующей разметке, а не восстанавливает её. Адреса на скриншотах другой платы не являются эталоном.",
+            "Успешное сообщение инструмента не означает, что система загрузится. На форуме описан такой случай. Не повторяйте запись; сохраните журнал, проверьте исходные данные, совместимость платы и целостность обратного чтения.",
+            "Не прошивайте весь NAND ради Wi-Fi или парковки. На 5001 после замены платы описана проблема Robot_type в /home/robot/config/run/.sys.conf. Сначала сохраните собственные настройки и выясните тип корпуса/станции. Не переносите чужие home/userdata; неверная конфигурация может повлиять на движение и зарядку."
+        };
+        select.Items.AddRange(options.Cast<object>().ToArray());root.Controls.Add(select,0,1);
+        var answer=new TextBox{Multiline=true,ReadOnly=true,Dock=DockStyle.Fill,ScrollBars=ScrollBars.Vertical,BackColor=Color.White,BorderStyle=BorderStyle.FixedSingle};
+        root.Controls.Add(answer,0,2);
+        select.SelectedIndexChanged+=(_,_)=>answer.Text=answers[select.SelectedIndex];
+        select.SelectedIndex=usbMode=="MaskROM"?2:usbState==RecoveryHints.UsbState.Missing?0:1;
+        var bottom=Flow();var source=StyledButton("Тема 4PDA");
+        source.Click+=(_,_)=>{try{System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("https://4pda.to/forum/index.php?showtopic=1085961"){UseShellExecute=true});}catch(Exception e){MessageBox.Show(dialog,e.Message,"Ссылка");}};
+        var close=StyledButton("Закрыть");close.DialogResult=DialogResult.OK;bottom.Controls.Add(source);bottom.Controls.Add(close);root.Controls.Add(bottom,0,3);
+        dialog.AcceptButton=close;dialog.ShowDialog(this);return Task.CompletedTask;
+    }
     void BuildInterface()
     {
-        Text="Polaris Flash Tool — v0.30";
+        Text="Polaris Flash Tool — v0.31";
         MinimumSize=new Size(900,620);Size=new Size(1080,740);StartPosition=FormStartPosition.CenterScreen;
         Font=new Font("Segoe UI",10);AutoScaleMode=AutoScaleMode.Dpi;BackColor=Canvas;ForeColor=Ink;
         var shell=new TableLayoutPanel{Dock=DockStyle.Fill,ColumnCount=2,RowCount=1,Margin=new Padding(0)};
@@ -246,7 +279,7 @@ internal sealed partial class MainWindow
 
         var home=Page("Устройство","");var connect=Card(home,"Подключение");
         nextStep.ForeColor=Muted;connect.Controls.Add(nextStep);
-        var main=CardActions(connect);main.Controls.Add(ForModel(Primary("Подготовить подключение",PrepareConnection)));main.Controls.Add(Make("Установить драйвер",InstallDriver));
+        var main=CardActions(connect);main.Controls.Add(ForModel(Primary("Подготовить подключение",PrepareConnection)));main.Controls.Add(Make("Установить драйвер",InstallDriver));main.Controls.Add(Make("Как подключить",ConnectionHelp));
         var c=Card(home,"Диагностика","Проверка USB, памяти и разделов. Только чтение.");
         CardActions(c).Controls.Add(ForModel(Primary("Проверить устройство",DiagnoseDevice)));
         var quick=Card(home,"Следующий шаг","Сохраните данные до восстановления.");
@@ -258,7 +291,7 @@ internal sealed partial class MainWindow
         Group(backup,"Сохранённые копии",("Открыть каталог",ListBackups),("Проверить копию",VerifyBackup),("Сравнить копии",CompareBackups),("Извлечь свои разделы",PrepareOwnBackup));
 
         var recovery=Page("Восстановление","");
-        var restore=Card(recovery,"Восстановление устройства","Для записи необходим проверенный пакет именно вашей модели. Донорские архивы не подходят для автоматической прошивки.");
+        var restore=Card(recovery,"Восстановление устройства","Сначала сохраните собственную копию. Запись по имени раздела тоже требует достоверной разметки. Донорские архивы не подтверждены для вашей модели.");
         recoveryAction=ForRecovery(Primary("Начать восстановление",()=>RecoverCore(true)));CardActions(restore).Controls.Add(recoveryAction);
         CardActions(Card(recovery,"Отдельный раздел")).Controls.Add(ForRecovery(Make("Выбрать проверенный раздел",()=>RecoverCore(true,true))));
 
@@ -303,7 +336,7 @@ internal sealed partial class MainWindow
         guarded.Controls.Add(confirmed);var writes=CardActions(guarded);writes.Controls.Add(ForRecovery(Make("Раздел (CLI)",Write)));writes.Controls.Add(ForRecovery(Make("Раздел (WinUSB)",NativeWrite)));writes.Controls.Add(ForRecovery(Make("Постоянный Loader",InstallPermanentLoader)));
         // No redundant arbitrary image input: writes use reviewed packages only.
         loaderSelect.SelectedIndexChanged+=(_,_)=>{confirmed.Checked=false;InvalidateUsb();};
-        modelSelect.SelectedIndexChanged+=(_,_)=>{confirmed.Checked=false;image.Clear();capacity.Clear();start.Text="0x0";count.Clear();InvalidateUsb();RefreshActionState();};
+        modelSelect.SelectedIndexChanged+=(_,_)=>{lastAdvice=null;confirmed.Checked=false;image.Clear();capacity.Clear();start.Text="0x0";count.Clear();InvalidateUsb();RefreshActionState();};
         foreach(var t in new[]{image,start,capacity})t.TextChanged+=(_,_)=>confirmed.Checked=false;
         FormClosing+=(_,e)=>{if(busy){e.Cancel=true;MessageBox.Show("Дождитесь завершения операции. Не отключайте USB.");}};
         Shown+=async(_,_)=>{usbTimer.Start();await PollUsb();};

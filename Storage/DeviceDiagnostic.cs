@@ -21,13 +21,14 @@ internal sealed class DeviceDiagnosticReport(string model)
     }
     public string Render()
     {
-        var b=new StringBuilder($"Polaris Flash Tool — диагностика v0.17\r\nUTC: {DateTime.UtcNow:O}\r\nМодель (выбрана оператором): {model}\r\nТолько чтение. Без RAM Loader, записи, erase, reboot.\r\n");
+        var b=new StringBuilder($"Polaris Flash Tool — диагностика\r\nUTC: {DateTime.UtcNow:O}\r\nМодель (выбрана оператором): {model}\r\nТолько чтение. Без RAM Loader, записи, erase, reboot.\r\n");
         b.AppendLine($"Этапов: {Total}; обработано: {checks.Count}; подтверждено: {checks.Count(c=>c.State==DiagnosticState.Confirmed)}; предупреждений: {checks.Count(c=>c.State==DiagnosticState.Warning)}; ошибок: {checks.Count(c=>c.State==DiagnosticState.Failed)}; пропущено: {checks.Count(c=>c.State==DiagnosticState.Skipped)}; осталось: {Total-checks.Count}.");
         foreach(var c in checks)
         {
             string state=c.State switch{DiagnosticState.Confirmed=>"ПОДТВЕРЖДЕНО",DiagnosticState.Warning=>"ПРЕДУПРЕЖДЕНИЕ",DiagnosticState.Failed=>"ОШИБКА",_=>"НЕ ПРОВЕРЕНО"};
             b.AppendLine($"\r\n[{state}] {c.Name}\r\n{c.Detail}");
         }
+        b.AppendLine("\r\nСледующий шаг: "+RecoveryHints.Diagnostic(checks));
         b.AppendLine("\r\nРекомендации:");
         if(checks.Count>0&&checks[0].State!=DiagnosticState.Confirmed)b.AppendLine("Проверьте USB-кабель, питание, драйвер и наличие ровно одного RK3308. Не стирайте Flash.");
         else if(checks.Count>1&&checks[1].State!=DiagnosticState.Confirmed)b.AppendLine("Проверьте режим Loader и совместимость временного загрузчика. Успешная передача RAM Loader не подтверждает доступ к Flash.");

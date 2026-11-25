@@ -8,7 +8,7 @@ internal static class Program
 {
     [STAThread] static void Main(string[] args)
     {
-        if(args.Length>=1&&args[0]=="--self-test"){try{RecoveryPackage.SelfTest();RockUsbProtocol.SelfTest();FlashGeometry.SelfTest();PermanentLoader.SelfTest();PartitionLayout.SelfTest();SparseImage.SelfTest();BootArea.SelfTest();PhysicalNand.SelfTest();RockchipContainer.SelfTest();RecoveryPlan.SelfTest();MaskromBoot.SelfTest();NewIdb.SelfTest();DonorArchive.SelfTest();Models.SelfTest();LoaderCatalog.SelfTest();ParameterDump.SelfTest();OperationLimits.SelfTest();LegacyIdbReader.SelfTest();DeviceDiagnostic.SelfTest();CaptureComparison.SelfTest();RecoveryDraft.SelfTest();RawImageGuard.SelfTest();BoundedOutput.SelfTest();WindowsUsbInventory.SelfTest();NativeCapture.SelfTest();ReadTransportSelector.SelfTest();VerifiedWrite.SelfTest();BackupRecord.SelfTest();LegacyIdbEcc.SelfTest();DonorHardwareEvidence.SelfTest();Environment.ExitCode=0;}catch(Exception e){if(args.Length==2)File.WriteAllText(args[1],e.ToString());Environment.ExitCode=1;}return;}
+        if(args.Length>=1&&args[0]=="--self-test"){try{RecoveryPackage.SelfTest();RockUsbProtocol.SelfTest();FlashGeometry.SelfTest();PermanentLoader.SelfTest();PartitionLayout.SelfTest();SparseImage.SelfTest();BootArea.SelfTest();PhysicalNand.SelfTest();RockchipContainer.SelfTest();RecoveryPlan.SelfTest();MaskromBoot.SelfTest();NewIdb.SelfTest();DonorArchive.SelfTest();Models.SelfTest();LoaderCatalog.SelfTest();ParameterDump.SelfTest();OperationLimits.SelfTest();LegacyIdbReader.SelfTest();DeviceDiagnostic.SelfTest();CaptureComparison.SelfTest();RecoveryDraft.SelfTest();RawImageGuard.SelfTest();BoundedOutput.SelfTest();WindowsUsbInventory.SelfTest();NativeCapture.SelfTest();ReadTransportSelector.SelfTest();VerifiedWrite.SelfTest();BackupRecord.SelfTest();LegacyIdbEcc.SelfTest();DonorHardwareEvidence.SelfTest();RecoveryHints.SelfTest();Environment.ExitCode=0;}catch(Exception e){if(args.Length==2)File.WriteAllText(args[1],e.ToString());Environment.ExitCode=1;}return;}
         if(args.Length>=1&&(args[0]=="--asset-test"||args[0]=="--full-asset-test"))
         {
             try{EmbeddedAssetAudit.Check(args[0]=="--full-asset-test");Environment.ExitCode=0;}
@@ -458,7 +458,17 @@ internal sealed partial class MainWindow : Form
                         return await ReadChecked(lba,n);
                     }
                     var gpt=await PartitionLayout.AssessGpt(identity.Capacity,GptRead);
-                    Add(gpt.State==GptState.Agreed?DiagnosticState.Confirmed:DiagnosticState.Warning,gpt.Detail);
+                    string detail=gpt.Detail;
+                    if(gpt.State==GptState.Agreed)
+                    {
+                        var layout=await PartitionLayout.ReadConfirmedGpt(identity.Capacity,GptRead);
+                        foreach(string donor in new[]{"PVCR 5004","PVCR 6001"})
+                        {
+                            string path=Path.Combine(Models.DirectoryFor(assets.Donors,donor),"catalog.json");
+                            if(File.Exists(path))detail+="\r\n"+RecoveryHints.CompareNames(layout,DonorArchive.Load(path,donor));
+                        }
+                    }
+                    Add(gpt.State==GptState.Agreed?DiagnosticState.Confirmed:DiagnosticState.Warning,detail);
                 }
                 catch(Exception e){usbSafe=false;Add(DiagnosticState.Failed,e.Message);}
             }
@@ -509,12 +519,15 @@ internal sealed partial class MainWindow : Form
             session?.Dispose();
             report.SkipUntil(DeviceDiagnosticReport.Total,"Диагностика завершена досрочно.");
             string text=report.Render();
+            lastAdvice=RecoveryHints.Diagnostic(report.Checks);
             using(var file=new FileStream(dest+".partial",FileMode.CreateNew,FileAccess.Write,FileShare.None))
             {
                 byte[] bytes=System.Text.Encoding.UTF8.GetBytes(text);file.Write(bytes);file.Flush(true);
             }
             File.Move(dest+".partial",dest);
             Append("\r\n"+text+"\r\nОтчёт: "+dest+"\r\n");
+            ShowJournal(true);
+            MessageBox.Show(this,lastAdvice+"\r\n\r\nОтчёт: "+dest,"Что делать дальше",MessageBoxButtons.OK,MessageBoxIcon.Information);
             try{Directory.Delete(temp,true);}catch(Exception e){Append("Не удалось удалить временные файлы диагностики: "+e.Message+"\r\n");}
             InvalidateUsb();
         }
