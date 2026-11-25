@@ -27,37 +27,43 @@ internal static class NativeCapture
     public static NativeCaptureResult Run(string directory,uint capacity,Func<uint,ushort,byte[]> read,
         Action checkIdentity,Func<bool> cancelled,Action<int,uint,uint> progress,Action<string> journal)
     {
-        if(capacity==0)throw new IOException("Неизвестная ёмкость.");
+        return RunAsync(directory,capacity,Chunk,(a,n)=>Task.FromResult(read(a,checked((ushort)n))),
+            ()=>{checkIdentity();return Task.CompletedTask;},cancelled,progress,journal).GetAwaiter().GetResult();
+    }
+    public static async Task<NativeCaptureResult> RunAsync(string directory,uint capacity,uint chunk,Func<uint,uint,Task<byte[]>> read,
+        Func<Task> checkIdentity,Func<bool> cancelled,Action<int,uint,uint> progress,Action<string> journal)
+    {
+        if(capacity==0||chunk==0||chunk>Checkpoint||Checkpoint%chunk!=0)throw new IOException("Неизвестная ёмкость или размер диапазона.");
         long total=(long)capacity*512;
         string partial=Path.Combine(directory,"full-dump.img.partial"),final=Path.Combine(directory,"full-dump.img");
         if(File.Exists(partial)||File.Exists(final))throw new IOException("Файл дампа уже существует.");
         uint readDone=0,verifyDone=0;
         void Stop(){if(cancelled())throw new OperationCanceledException();}
-        byte[] Read(uint address,ushort count)
+        async Task<byte[]> Read(uint address,uint count)
         {
-            Stop();byte[] data=read(address,count);
+            Stop();byte[] data=await read(address,count);
             if(data.Length!=count*512)throw new IOException($"Неполное чтение LBA {address}.");
             return data;
         }
-        // Bound commands to 64 KiB, avoid allocating a whole image in memory.
+        // Each transport bounds its own commands; engine buffers at most one range.
         string firstHash;
         var timer=Stopwatch.StartNew();
         double readSeconds=0,verifySeconds=0;
         try
         {
-            Stop();checkIdentity();
+            Stop();await checkIdentity();
             using(var output=new FileStream(partial,FileMode.CreateNew,FileAccess.Write,FileShare.None,1024*1024,FileOptions.SequentialScan))
             using(var hash=IncrementalHash.CreateHash(HashAlgorithmName.SHA256))
             {
                 progress(1,0,capacity);
                 while(readDone<capacity)
                 {
-                    ushort n=(ushort)Math.Min((uint)Chunk,capacity-readDone);
-                    byte[] data=Read(readDone,n);
+                    uint n=Math.Min(chunk,capacity-readDone);
+                    byte[] data=await Read(readDone,n);
                     output.Write(data);hash.AppendData(data);readDone+=n;
                     if(readDone%Checkpoint==0||readDone==capacity)
                     {
-                        output.Flush(true);checkIdentity();
+                        output.Flush(true);await checkIdentity();
                         journal($"PASS 1 {readDone}/{capacity}");
                     }
                     if(readDone%8192==0||readDone==capacity)progress(1,readDone,capacity);
@@ -68,7 +74,7 @@ internal static class NativeCapture
             }
             readSeconds=timer.Elapsed.TotalSeconds;
             journal("PASS 1 SHA256 "+firstHash);
-            Stop();checkIdentity();timer.Restart();
+            Stop();await checkIdentity();timer.Restart();
             // Independent second USB read, compared byte-for-byte against disk.
             // Also hash disk bytes and second USB stream independently.
             string diskHash,secondHash;
@@ -77,25 +83,25 @@ internal static class NativeCapture
             using(var second=IncrementalHash.CreateHash(HashAlgorithmName.SHA256))
             {
                 if(input.Length!=total)throw new IOException("Размер файла изменился.");
-                byte[] saved=new byte[Chunk*512];
+                byte[] saved=new byte[checked((int)chunk*512)];
                 progress(2,0,capacity);
                 while(verifyDone<capacity)
                 {
-                    ushort n=(ushort)Math.Min((uint)Chunk,capacity-verifyDone);
-                    byte[] data=Read(verifyDone,n);
-                    var span=saved.AsSpan(0,n*512);input.ReadExactly(span);
-                    if(!span.SequenceEqual(data))throw new IOException($"Повторное чтение отличается, диапазон LBA {verifyDone}–{(ulong)verifyDone+n-1}. Дамп не подтверждён.");
-                    disk.AppendData(span);second.AppendData(data);verifyDone+=n;
+                    uint n=Math.Min(chunk,capacity-verifyDone);
+                    byte[] data=await Read(verifyDone,n);
+                    int length=checked((int)n*512);input.ReadExactly(saved.AsSpan(0,length));
+                    if(!saved.AsSpan(0,length).SequenceEqual(data))throw new IOException($"Повторное чтение отличается, диапазон LBA {verifyDone}–{(ulong)verifyDone+n-1}. Дамп не подтверждён.");
+                    disk.AppendData(saved,0,length);second.AppendData(data);verifyDone+=n;
                     if(verifyDone%Checkpoint==0||verifyDone==capacity)
                     {
-                        checkIdentity();journal($"PASS 2 {verifyDone}/{capacity}");
+                        await checkIdentity();journal($"PASS 2 {verifyDone}/{capacity}");
                     }
                     if(verifyDone%8192==0||verifyDone==capacity)progress(2,verifyDone,capacity);
                 }
                 if(input.ReadByte()!=-1)throw new IOException("Лишние данные в файле.");
                 diskHash=Convert.ToHexString(disk.GetHashAndReset());secondHash=Convert.ToHexString(second.GetHashAndReset());
             }
-            Stop();checkIdentity();
+            Stop();await checkIdentity();
             if(firstHash!=diskHash||firstHash!=secondHash)throw new IOException("SHA256 проходов не совпадают.");
             verifySeconds=timer.Elapsed.TotalSeconds;
             journal("PASS 2 SHA256 "+secondHash+"\r\nDISK SHA256 "+diskHash);

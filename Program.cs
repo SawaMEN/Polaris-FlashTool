@@ -8,7 +8,7 @@ internal static class Program
 {
     [STAThread] static void Main(string[] args)
     {
-        if(args.Length>=1&&args[0]=="--self-test"){try{RecoveryPackage.SelfTest();RockUsbProtocol.SelfTest();FlashGeometry.SelfTest();PermanentLoader.SelfTest();PartitionLayout.SelfTest();SparseImage.SelfTest();BootArea.SelfTest();PhysicalNand.SelfTest();RockchipContainer.SelfTest();RecoveryPlan.SelfTest();MaskromBoot.SelfTest();NewIdb.SelfTest();DonorArchive.SelfTest();Models.SelfTest();LoaderCatalog.SelfTest();ParameterDump.SelfTest();OperationLimits.SelfTest();LegacyIdbReader.SelfTest();DeviceDiagnostic.SelfTest();CaptureComparison.SelfTest();RecoveryDraft.SelfTest();RawImageGuard.SelfTest();BoundedOutput.SelfTest();WindowsUsbInventory.SelfTest();NativeCapture.SelfTest();Environment.ExitCode=0;}catch(Exception e){if(args.Length==2)File.WriteAllText(args[1],e.ToString());Environment.ExitCode=1;}return;}
+        if(args.Length>=1&&args[0]=="--self-test"){try{RecoveryPackage.SelfTest();RockUsbProtocol.SelfTest();FlashGeometry.SelfTest();PermanentLoader.SelfTest();PartitionLayout.SelfTest();SparseImage.SelfTest();BootArea.SelfTest();PhysicalNand.SelfTest();RockchipContainer.SelfTest();RecoveryPlan.SelfTest();MaskromBoot.SelfTest();NewIdb.SelfTest();DonorArchive.SelfTest();Models.SelfTest();LoaderCatalog.SelfTest();ParameterDump.SelfTest();OperationLimits.SelfTest();LegacyIdbReader.SelfTest();DeviceDiagnostic.SelfTest();CaptureComparison.SelfTest();RecoveryDraft.SelfTest();RawImageGuard.SelfTest();BoundedOutput.SelfTest();WindowsUsbInventory.SelfTest();NativeCapture.SelfTest();ReadTransportSelector.SelfTest();Environment.ExitCode=0;}catch(Exception e){if(args.Length==2)File.WriteAllText(args[1],e.ToString());Environment.ExitCode=1;}return;}
         if(args.Length>=1&&(args[0]=="--asset-test"||args[0]=="--full-asset-test"))
         {
             try{EmbeddedAssetAudit.Check(args[0]=="--full-asset-test");Environment.ExitCode=0;}
@@ -87,7 +87,7 @@ internal sealed class MainWindow : Form
     public MainWindow(EmbeddedTools embedded)
     {
         assets=embedded;
-        Text="Polaris Flash Tool • RK3308 / USB • v0.24";
+        Text="Polaris Flash Tool • RK3308 / USB • v0.25";
         MinimumSize=new Size(920,660); Size=new Size(1120,800);
         StartPosition=FormStartPosition.CenterScreen; Font=new Font("Segoe UI",10);
         AutoScaleMode=AutoScaleMode.Dpi;
@@ -133,7 +133,8 @@ internal sealed class MainWindow : Form
         Group(connect,"Служебные команды",("Разделы (PL)",async()=>{await Identify();await Run(Target("pl"));}),("Справка CLI",async()=>{await Run(new[]{"-h"},false);}),("Перезагрузка",async()=>{await Identify();if(Ask("Перезагрузить устройство?")){try{await Run(Target("rd"));}finally{InvalidateUsb();}}}));
 
         var backup=Page("Резервное копирование","Чтение без записи. Полный логический дамп сохраняется даже при отсутствии GPT.");
-        Group(backup,"Получение дампа с устройства",("Получить полный дамп",()=>CaptureDump(false)),("Получить дамп и блоки",()=>CaptureDump(true)));
+        Group(backup,"Автоматический транспорт (двойная проверка)",("Авто: полный дамп",()=>CaptureUnified(false)),("Авто: дамп и блоки",()=>CaptureUnified(true)));
+        Group(backup,"Rockchip CLI (один проход)",("Получить полный дамп",()=>CaptureDump(false)),("Получить дамп и блоки",()=>CaptureDump(true)));
         Group(backup,"Собственное ядро RockUSB (WinUSB)",("Полный дамп + двойная проверка",()=>CaptureNative(false)),("Дамп + двойная проверка + блоки",()=>CaptureNative(true)));
         Group(backup,"Извлечение блоков из сохранённого RAW",("Разделить RAW-дамп на блоки",SplitExistingDump),("Parameter: поиск в дампе",FindParameterInDump),("Parameter: извлечь блоки",SplitParameterDump));
         Group(backup,"Сравнение с базой Polaris",("Сравнить RAW-дамп (GPT)",()=>CompareCapture(true)),("Сравнить извлечённые блоки",()=>CompareCapture(false)));
@@ -457,6 +458,42 @@ internal sealed class MainWindow : Form
         if(!m.Success)throw new IOException("Нет LocationID; безопасный выбор невозможен.");
         location=m.Groups[1].Value.TrimEnd(',');usbMode=Regex.IsMatch(d,@"(?i)\bMaskrom\b")?"MaskROM":"Loader";usbStatus.Text="USB: RK3308 / "+usbMode;Append("Цель: "+d.Trim()+"\r\n");
     }
+    async Task<IReadTransport> OpenReadTransport(string temp,ReadBackend? required=null)
+    {
+        var devices=await Task.Run(WindowsUsbInventory.Scan);
+        var backend=ReadTransportSelector.Select(devices);
+        if(required.HasValue&&required.Value!=backend)throw new IOException("Выбранный транспорт не соответствует установленному драйверу.");
+        var node=devices[0];
+        Append("Транспорт зафиксирован: "+backend+". Автоматического переключения нет.\r\n");
+        if(backend==ReadBackend.WinUsb)
+            return await Task.Run(()=>new WinUsbReadTransport(node,()=>readStopRequested));
+        await Identify();
+        string mode=usbMode??throw new IOException("Не определён режим.");
+        string loc=location??throw new IOException("Нет LocationID.");
+        int index=0;RecoveryIdentity? first=null;
+        async Task CheckNode()=>ReadTransportSelector.CheckNode(node,await Task.Run(WindowsUsbInventory.Scan));
+        async Task<RecoveryIdentity> Identity()
+        {
+            await CheckNode();
+            var current=await ReadRecoveryIdentity();
+            await CheckNode();
+            if(current.Location!=loc||(first!=null&&!DeviceDiagnostic.Same(first,current)))throw new IOException("USB-цель изменилась.");
+            first=current;return current;
+        }
+        async Task<byte[]> ReadRange(uint lba,uint sectors)
+        {
+            if(readStopRequested)throw new OperationCanceledException();
+            if(sectors==0||sectors>65536)throw new IOException("Диапазон чтения превышает лимит.");
+            await Identity();
+            string path=Path.Combine(temp,$"range-{index++}.img");
+            await ReadRaw(lba,sectors,path);
+            await Identity();
+            byte[] bytes=await File.ReadAllBytesAsync(path);File.Delete(path);
+            return bytes;
+        }
+        await CheckNode();
+        return new CliReadTransport(mode,Identity,ReadRange);
+    }
     async Task DiagnoseDevice()
     {
         string model=SelectedModel();
@@ -464,7 +501,7 @@ internal sealed class MainWindow : Form
         if(save.ShowDialog(this)!=DialogResult.OK)return;
         string dest=Path.GetFullPath(save.FileName);
         if(File.Exists(dest)||File.Exists(dest+".partial"))throw new IOException("Выберите новое имя отчёта.");
-        if(!Ask("Диагностика только читает память через Rockchip CLI (до 32 МиБ начальной области, небольшие повторные выборки и GPT). Не выполняет загрузку Loader, запись, стирание или reboot. Сохранить локальный отчёт?"))return;
+        if(!Ask("Диагностика только читает память через выбранный WinUSB или Rockchip CLI (до 32 МиБ начальной области, небольшие повторные выборки и GPT). Не выполняет загрузку Loader, запись, стирание или reboot. Сохранить локальный отчёт?"))return;
         confirmed.Checked=false;
         var report=new DeviceDiagnosticReport(model);
         string temp=Path.Combine(Path.GetTempPath(),"Polaris-diag-"+Guid.NewGuid().ToString("N"));
@@ -472,7 +509,7 @@ internal sealed class MainWindow : Form
         RecoveryIdentity? identity=null;
         byte[]? prefix=null;
         bool usbSafe=false;
-        int index=0;
+        IReadTransport? session=null;
         void Add(DiagnosticState state,string detail)
         {
             report.Add(state,detail);
@@ -483,29 +520,26 @@ internal sealed class MainWindow : Form
         }
         async Task<byte[]> ReadChecked(uint lba,uint sectors)
         {
-            if(identity==null||!usbSafe)throw new IOException("USB-проверки остановлены.");
-            if(!DeviceDiagnostic.Same(identity,await ReadRecoveryIdentity())||usbMode!="Loader")throw new IOException("USB-цель/режим изменились до чтения.");
-            string path=Path.Combine(temp,$"range-{index++}.img");
-            await ReadRaw(lba,sectors,path);
-            if(!DeviceDiagnostic.Same(identity,await ReadRecoveryIdentity())||usbMode!="Loader")throw new IOException("USB-цель/режим изменились после чтения.");
-            byte[] bytes=await File.ReadAllBytesAsync(path);File.Delete(path);return bytes;
+            if(identity==null||!usbSafe||session==null)throw new IOException("USB-проверки остановлены.");
+            if(!DeviceDiagnostic.Same(identity,await session.Identity()))throw new IOException("USB-цель изменилась до чтения.");
+            byte[] bytes=await session.Read(lba,sectors);
+            if(bytes.Length!=(long)sectors*512||!DeviceDiagnostic.Same(identity,await session.Identity()))throw new IOException("Размер или USB-цель изменились после чтения.");
+            return bytes;
         }
         try
         {
             try
             {
-                await Identify();
-                Add(DiagnosticState.Confirmed,"Один RK3308 2207:330E; режим: "+usbMode+"; LocationID: "+location+". Модель платы не определяется по VID/PID.");
-                usbSafe=usbMode=="Loader";
+                session=await OpenReadTransport(temp);
+                Add(DiagnosticState.Confirmed,"Один RK3308 2207:330E; транспорт: "+session.Backend+"; режим: "+session.Mode+". Модель платы не определяется по VID/PID.");
+                usbSafe=session.Mode=="Loader";
             }
             catch(Exception e){Add(DiagnosticState.Failed,e.Message);}
             if(usbSafe)
             {
                 try
                 {
-                    string? expectedLocation=location;
-                    identity=await ReadRecoveryIdentity();
-                    if(usbMode!="Loader"||identity.Location!=expectedLocation)throw new IOException("USB-цель или режим изменились.");
+                    identity=await session!.Identity();
                     capacity.Text=N(identity.Capacity);
                     usbSafe=DeviceDiagnostic.CanRead(identity);
                     Add(usbSafe?DiagnosticState.Confirmed:DiagnosticState.Warning,identity.Summary()+(usbSafe?"":"\r\nНе подтверждены требуемые возможности чтения."));
@@ -592,6 +626,7 @@ internal sealed class MainWindow : Form
         }
         finally
         {
+            session?.Dispose();
             report.SkipUntil(DeviceDiagnosticReport.Total,"Диагностика завершена досрочно.");
             string text=report.Render();
             using(var file=new FileStream(dest+".partial",FileMode.CreateNew,FileAccess.Write,FileShare.None))
@@ -1300,38 +1335,42 @@ internal sealed class MainWindow : Form
         Append(DonorArchive.Compare(LoadModel("PVCR 5004"),LoadModel("PVCR 6001"))+"\r\n");
         return Task.CompletedTask;
     }
-    async Task CaptureNative(bool split)
+    Task CaptureNative(bool split)=>CaptureUnified(split,ReadBackend.WinUsb);
+    async Task CaptureUnified(bool split,ReadBackend? required=null)
     {
         string model=SelectedModel();
-        var devices=await Task.Run(WindowsUsbInventory.Scan);
-        if(devices.Count!=1||!devices[0].Ready||!devices[0].Service.Equals("WinUSB",StringComparison.OrdinalIgnoreCase))
-            throw new IOException("Для собственного ядра нужен один RK3308 с работающим WinUSB. При Rockusb используйте CLI. Драйвер не заменяется.");
         using var folder=new FolderBrowserDialog{Description="Локальная папка для логического дампа"};
         if(folder.ShowDialog(this)!=DialogResult.OK)return;
-        if(!Ask(model+": выполнить два полных чтения логической памяти через WinUSB и сравнить их с файлом? Это не физический NAND/OOB. Запись не выполняется; не отключайте USB."))return;
-        string dir=Path.Combine(folder.SelectedPath,Models.DirectoryName(model)+"-native-capture-"+Guid.NewGuid().ToString("N"));
-        confirmed.Checked=false;InvalidateUsb();stopRead.Enabled=true;
+        string dir=Path.Combine(folder.SelectedPath,Models.DirectoryName(model)+"-verified-capture-"+Guid.NewGuid().ToString("N"));
+        string temp=Path.Combine(dir,"transport-temp");
+        Directory.CreateDirectory(temp);
         string journal=Path.Combine(dir,"capture.txt");
+        confirmed.Checked=false;InvalidateUsb();
         try
         {
-            var result=await Task.Run(()=>{
-                using var transport=WinUsbTransport.OpenSingle();
-                if(transport.IsMaskrom)throw new IOException("Сначала нужен рабочий Loader, не MaskROM.");
-                var usb=new RockUsbProtocol(transport);
-                var initial=NativeFlashIdentity.Read(usb);
-                long bytes=(long)initial.Geometry.Sectors*512;
-                long required=checked(bytes*(split?2:1)+1024*1024);
-                if(new DriveInfo(Path.GetPathRoot(dir)!).AvailableFreeSpace<required)throw new IOException("Недостаточно места для дампа.");
-                Directory.CreateDirectory(dir);
-                File.WriteAllText(journal,"Model (operator-selected): "+model+"\r\n"+initial.Summary()+"\r\nNative RockUSB WinUSB; logical LBA 0; no physical NAND/OOB.\r\nCAPTURE START\r\n");
-                Append(initial.Summary()+"\r\n");
-                void Check(){if(NativeFlashIdentity.Read(usb)!=initial)throw new IOException("Геометрия или идентификаторы изменились.");}
-                void Progress(int phase,uint done,uint total)=>ReportRead(done,total,phase==1?"секторов (проход 1/2)":"секторов (проверка 2/2)");
-                return NativeCapture.Run(dir,initial.Geometry.Sectors,usb.ReadLba,Check,()=>readStopRequested,Progress,s=>File.AppendAllText(journal,s+"\r\n"));
-            });
+            using var session=await OpenReadTransport(temp,required);
+            if(session.Mode!="Loader")throw new IOException("Сначала нужен рабочий Loader, не MaskROM.");
+            var initial=await session.Identity();
+            if(!DeviceDiagnostic.CanRead(initial))throw new IOException("Loader не подтвердил чтение LBA.");
+            long bytes=(long)initial.Capacity*512;
+            long requiredSpace=OperationLimits.CaptureSpace(bytes,split);
+            if(new DriveInfo(Path.GetPathRoot(dir)!).AvailableFreeSpace<requiredSpace)throw new IOException("Недостаточно места для дампа.");
+            if(!Ask($"{model}: {bytes:N0} байт, транспорт {session.Backend}. Два полных чтения и сравнение. Без записи/стирания. Продолжить?"))return;
+            File.WriteAllText(journal,"Model (operator-selected): "+model+"\r\n"+initial.Summary()+"\r\nTransport: "+session.Backend+"; logical LBA 0; no physical NAND/OOB.\r\nCAPTURE START\r\n");
+            Append(initial.Summary()+"\r\n");stopRead.Enabled=true;
+            async Task Check(){if(!DeviceDiagnostic.Same(initial,await session.Identity()))throw new IOException("USB-цель изменилась.");}
+            void Progress(int phase,uint done,uint total)=>ReportRead(done,total,phase==1?"секторов (проход 1/2)":"секторов (проверка 2/2)");
+            // CLI needs UI-context callbacks, WinUSB reads are dispatched by its adapter.
+            var result=await NativeCapture.RunAsync(dir,initial.Capacity,session.ChunkSectors,session.Read,Check,()=>readStopRequested,Progress,s=>File.AppendAllText(journal,s+"\r\n"));
             Append($"Два прохода и файл совпадают. SHA256: {result.Sha256}\r\nРазмер: {result.Bytes:N0} байт.\r\nЧтение: {result.ReadSeconds:F1} с; повторная проверка: {result.VerifySeconds:F1} с.\r\nДамп: {dir}\r\n");
         }
-        finally{stopRead.Enabled=false;InvalidateUsb();}
+        finally
+        {
+            stopRead.Enabled=false;InvalidateUsb();
+            // Preserve any partial range on failure, never treat it as a complete capture.
+            if(Directory.Exists(temp)&&!Directory.EnumerateFileSystemEntries(temp).Any())Directory.Delete(temp);
+            if(Directory.Exists(dir)&&!Directory.EnumerateFileSystemEntries(dir).Any())Directory.Delete(dir);
+        }
         operationProgress.Style=ProgressBarStyle.Marquee;
         if(split)
         {

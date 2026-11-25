@@ -1,5 +1,5 @@
 <Project Sdk="Microsoft.NET.Sdk">
-<PropertyGroup><OutputType>WinExe</OutputType><TargetFramework>net8.0-windows</TargetFramework><UseWindowsForms>true</UseWindowsForms><ImplicitUsings>enable</ImplicitUsings><Nullable>enable</Nullable><AssemblyName>PolarisFlashTool</AssemblyName><Version>0.24.0</Version></PropertyGroup>
+<PropertyGroup><OutputType>WinExe</OutputType><TargetFramework>net8.0-windows</TargetFramework><UseWindowsForms>true</UseWindowsForms><ImplicitUsings>enable</ImplicitUsings><Nullable>enable</Nullable><AssemblyName>PolarisFlashTool</AssemblyName><Version>0.25.0</Version></PropertyGroup>
 <ItemGroup><EmbeddedResource Include="payload.zip" LogicalName="PolarisFlashTool.payload.zip"/><Compile Remove=".cache/**;.sdk/**;publish/**"/></ItemGroup>
 <Target Name="RequirePayload" BeforeTargets="PrepareForBuild" Condition="!Exists('payload.zip')"><Error Text="Run build.cmd first."/></Target>
 </Project>
