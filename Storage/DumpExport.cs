@@ -6,7 +6,7 @@ namespace PolarisFlashTool;
 internal sealed record CapturedPartition(string Name,string File,uint Lba,uint Sectors,long Bytes,string Sha256);
 internal static class DumpExport
 {
-    public static async Task<string> Split(string dump,string output,Action<string>? progress=null)
+    public static async Task<string> Split(string dump,string output,Action<string>? progress=null, string? parameter=null,uint baseLba=0)
     {
         using var input=new FileStream(dump,FileMode.Open,FileAccess.Read,FileShare.Read);
         if(input.Length<68*512||input.Length%512!=0||input.Length/512>uint.MaxValue)throw new InvalidDataException("Нужен полный логический дамп.");
@@ -16,7 +16,9 @@ internal static class DumpExport
             if((ulong)lba+count>capacity)throw new IOException("Диапазон вне дампа.");
             byte[] b=new byte[checked((int)count*512)];input.Position=(long)lba*512;await input.ReadExactlyAsync(b);return b;
         }
-        var partitions=await PartitionLayout.ReadConfirmedGpt(capacity,Read);
+        var partitions=parameter==null?await PartitionLayout.ReadConfirmedGpt(capacity,Read):ParameterDump.Translate(parameter,capacity,baseLba);
+        // Never label operator-supplied mapping as confirmed GPT.
+        string addressing=parameter==null?"logical-gpt":"operator-confirmed-parameter-sectors";
         if(Directory.Exists(output)||File.Exists(output))throw new IOException("Папка блоков уже существует.");
         if(new DriveInfo(Path.GetPathRoot(Path.GetFullPath(output))!).AvailableFreeSpace<partitions.Sum(p=>(long)p.Sectors*512))throw new IOException("Недостаточно места для разделов.");
         Directory.CreateDirectory(output);
@@ -40,7 +42,7 @@ internal static class DumpExport
                 records.Add(new(p.Name,name,p.Start,p.Sectors,size,Convert.ToHexString(hash.GetHashAndReset())));
                 progress?.Invoke($"Разделы: {records.Count}/{partitions.Count}, осталось {partitions.Count-records.Count}: {name}");
             }
-            string json=JsonSerializer.Serialize(new{schema=1,status="captured-not-reviewed",addressing="logical-gpt",capacitySectors=capacity,entries=records},new JsonSerializerOptions{WriteIndented=true});
+            string json=JsonSerializer.Serialize(new{schema=1,status="captured-not-reviewed",addressing,baseLba,capacitySectors=capacity,entries=records},new JsonSerializerOptions{WriteIndented=true});
             File.WriteAllText(Path.Combine(output,"capture-layout.json"),json);
             return json;
         }
