@@ -1,0 +1,8 @@
+bin/
+obj/
+.cache/
+.sdk/
+publish/
+payload.zip
+*.user
+.vs/

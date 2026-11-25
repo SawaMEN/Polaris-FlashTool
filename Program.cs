@@ -1,0 +1,172 @@
+using System.Diagnostics;
+using System.Globalization;
+using System.Security.Cryptography;
+using System.Text.RegularExpressions;
+
+namespace PolarisFlashTool;
+internal static class Program
+{
+    [STAThread] static void Main()
+    {
+        ApplicationConfiguration.Initialize();
+        try { Application.Run(new MainWindow(EmbeddedTools.Open())); }
+        catch (Exception ex) { MessageBox.Show(ex.Message, "Polaris Flash Tool"); }
+    }
+}
+internal sealed class MainWindow : Form
+{
+    readonly EmbeddedTools assets;
+    readonly TextBox image = new() { Width=480 };
+    readonly TextBox start = new() { Text="0x0", Width=110 };
+    readonly TextBox count = new() { Width=110 };
+    readonly TextBox capacity = new() { Width=110 };
+    readonly TextBox log = new() { Multiline=true, ReadOnly=true, ScrollBars=ScrollBars.Both, WordWrap=false, Dock=DockStyle.Fill, Font=new Font("Consolas",10) };
+    readonly CheckBox confirmed = new() { Text="Разметка, ёмкость и совместимость проверены", AutoSize=true };
+    readonly List<Button> buttons = new();
+    readonly Label status = new() { AutoSize=true, Text="Готово" };
+    string? location;
+    bool busy;
+    const uint Sector=512;
+    public MainWindow(EmbeddedTools embedded)
+    {
+        assets=embedded;
+        Text="Polaris Flash Tool • RK3308 / USB • v0.2";
+        MinimumSize=new Size(850,650); Size=new Size(1050,800);
+        StartPosition=FormStartPosition.CenterScreen; Font=new Font("Segoe UI",10);
+        var root=new TableLayoutPanel { Dock=DockStyle.Fill, ColumnCount=1, RowCount=5, Padding=new Padding(12) };
+        for(int i=0;i<3;i++) root.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+        root.RowStyles.Add(new RowStyle(SizeType.Percent,100)); root.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+        Controls.Add(root);
+        var setup=Flow(); setup.Controls.Add(new Label{Text="RAW IMG:",AutoSize=true}); setup.Controls.Add(image);
+        setup.Controls.Add(Make("Обзор",()=>{using var d=new OpenFileDialog{Filter="RAW images|*.img;*.bin|Все файлы|*.*"}; if(d.ShowDialog(this)==DialogResult.OK) image.Text=d.FileName; return Task.CompletedTask;}));
+        root.Controls.Add(setup,0,0);
+        var diag=Flow();
+        diag.Controls.Add(Make("Установить драйвер",InstallDriver));
+        diag.Controls.Add(Make("Найти USB",Identify));
+        diag.Controls.Add(Make("Справка CLI",async()=>{await Run(new[]{"-h"},false);}));
+        diag.Controls.Add(Make("Загрузить Loader",Load));
+        diag.Controls.Add(Make("Чип / Flash",async()=>{await Identify();await Run(Target("rci"));await Run(Target("rfi"));}));
+        diag.Controls.Add(Make("Разделы (PL)",async()=>{await Identify();await Run(Target("pl"));}));
+        diag.Controls.Add(Make("Перезагрузка",async()=>{await Identify();if(Ask("Перезагрузить устройство?")) await Run(Target("rd"));}));
+        root.Controls.Add(diag,0,1);
+        var rw=Flow();
+        Field(rw,"Начальный LBA",start);Field(rw,"Секторов чтения",count);Field(rw,"Ёмкость, секторов",capacity);
+        rw.SetFlowBreak(capacity,true);rw.Controls.Add(confirmed);rw.SetFlowBreak(confirmed,true);
+        rw.Controls.Add(Make("Считать в файл",Read));
+        rw.Controls.Add(Make("Записать + проверить",Write));
+        rw.Controls.Add(Make("Сохранить журнал",()=>{using var d=new SaveFileDialog{Filter="Текст|*.txt",FileName="polaris-log.txt"};if(d.ShowDialog(this)==DialogResult.OK) File.WriteAllText(d.FileName,log.Text);return Task.CompletedTask;}));
+        root.Controls.Add(rw,0,2);root.Controls.Add(log,0,3);root.Controls.Add(status,0,4);
+        foreach(var t in new[]{image,start,capacity}) t.TextChanged+=(_,_)=>confirmed.Checked=false;
+        FormClosing+=(_,e)=>{if(busy){e.Cancel=true;MessageBox.Show("Дождитесь завершения операции. Не отключайте USB.");}};
+        Append("Подключите только один Rockchip (2207:330E). Закройте RKDevTool. Адреса Polaris не заданы. Сектор 512 байт.\r\n");
+    }
+    static FlowLayoutPanel Flow()=>new(){Dock=DockStyle.Top,AutoSize=true,WrapContents=true,Padding=new Padding(0,5,0,5)};
+    static void Field(FlowLayoutPanel p,string name,TextBox t){p.Controls.Add(new Label{Text=name,AutoSize=true});p.Controls.Add(t);}
+    Button Make(string title,Func<Task> action)
+    {
+        var b=new Button{Text=title,AutoSize=true};buttons.Add(b);
+        b.Click+=async(_,_)=>{
+            if(busy)return;busy=true;EnableInputs(false);status.Text=title+"...";
+            try{await action();status.Text="Завершено. Проверьте журнал.";}
+            catch(Exception e){status.Text="Остановлено";Append("ОШИБКА: "+e.Message+"\r\n");MessageBox.Show(this,e.Message,"Операция остановлена");}
+            finally{busy=false;EnableInputs(true);}
+        };return b;
+    }
+    void EnableInputs(bool v){foreach(var b in buttons)b.Enabled=v;foreach(var t in new[]{image,start,count,capacity})t.ReadOnly=!v;confirmed.Enabled=v;}
+    void Append(string text){if(IsDisposed)return;if(InvokeRequired){BeginInvoke(new Action<string>(Append),text);return;}log.AppendText(text);}
+    bool Ask(string text)=>MessageBox.Show(this,text,"Подтверждение",MessageBoxButtons.YesNo,MessageBoxIcon.Warning,MessageBoxDefaultButton.Button2)==DialogResult.Yes;
+    string[] Target(params string[] args)=>location==null?throw new IOException("Сначала найдите USB."):new[]{"-s",location}.Concat(args).ToArray();
+    async Task<string> Run(string[] args,bool check=true)
+    {
+        var psi=new ProcessStartInfo(assets.Cli){WorkingDirectory=Path.GetDirectoryName(assets.Cli)!,UseShellExecute=false,RedirectStandardOutput=true,RedirectStandardError=true,CreateNoWindow=true};
+        foreach(var a in args)psi.ArgumentList.Add(a);
+        Append("> "+string.Join(" ",args)+"\r\n");
+        using var p=new Process{StartInfo=psi};
+        var output=new System.Text.StringBuilder();var gate=new object();
+        void Capture(string? line){if(line==null)return;lock(gate)output.AppendLine(line);Append(line+"\r\n");}
+        p.OutputDataReceived+=(_,e)=>Capture(e.Data);p.ErrorDataReceived+=(_,e)=>Capture(e.Data);
+        if(!p.Start())throw new IOException("CLI не запущен.");
+        p.BeginOutputReadLine();p.BeginErrorReadLine();await p.WaitForExitAsync();p.WaitForExit();
+        string result;lock(gate)result=output.ToString();
+        Append("ExitCode: "+p.ExitCode+"\r\n");
+        if(check&&(p.ExitCode!=0||Regex.IsMatch(result,@"(?im)\b(fail(?:ed|ure)?|error|unsuccessful|invalid|not found|no devices?)\b|\bno rockusb\b")))throw new IOException("CLI сообщил об ошибке. Продолжение остановлено.");
+        return result;
+    }
+    async Task Identify()
+    {
+        location=null;
+        string output=await Run(new[]{"ld"});
+        var devices=Regex.Matches(output,@"(?im)^\s*DevNo\s*=.*$").Cast<Match>().Select(x=>x.Value).ToArray();
+        if(devices.Length!=1)throw new IOException("Нужен ровно один Rockchip с распознаваемой строкой DevNo.");
+        string d=devices[0];
+        if(!Regex.IsMatch(d,@"(?i)Vid\s*=\s*(?:0x)?2207\b")||!Regex.IsMatch(d,@"(?i)Pid\s*=\s*(?:0x)?330e\b")||!Regex.IsMatch(d,@"(?i)\b(Maskrom|Loader)\b"))throw new IOException("Не подтверждён RK3308 2207:330E.");
+        var m=Regex.Match(d,@"(?i)LocationID\s*=\s*(\S+)");
+        if(!m.Success)throw new IOException("Нет LocationID; безопасный выбор невозможен.");
+        location=m.Groups[1].Value.TrimEnd(',');Append("Цель: "+d.Trim()+"\r\n");
+    }
+    async Task InstallDriver()
+    {
+        if(!Ask("Запустить встроенный DriverAssistant с UAC? Не отключайте проверку подписи Windows."))return;
+        using var p=Process.Start(new ProcessStartInfo(assets.Driver){UseShellExecute=true,Verb="runas",WorkingDirectory=Path.GetDirectoryName(assets.Driver)!})??throw new IOException("Не удалось открыть установщик.");
+        await p.WaitForExitAsync();
+        Append("DriverAssistant завершён. Код: "+p.ExitCode+"\r\n");
+        if(p.ExitCode!=0)throw new IOException("Проверьте установщик.");
+    }
+    async Task Load()
+    {
+        await Identify();
+        if(Ask("Загрузить Loader в RAM? Совместимость DDR/NAND PVCR 5003 не подтверждена."))await Run(Target("db",assets.Loader));
+    }
+    static uint Number(string text)
+    {
+        text=text.Trim();bool hex=text.StartsWith("0x",StringComparison.OrdinalIgnoreCase);
+        if(!uint.TryParse(hex?text[2..]:text,hex?NumberStyles.AllowHexSpecifier:NumberStyles.None,CultureInfo.InvariantCulture,out uint n))throw new ArgumentException("Неверное число: "+text);
+        return n;
+    }
+    static string N(uint n)=>n.ToString(CultureInfo.InvariantCulture);
+    void Range(uint lba,uint sectors){uint cap=Number(capacity.Text);if(sectors==0||cap==0||(ulong)lba+sectors>cap)throw new IOException("Диапазон вне ёмкости.");}
+    async Task RequireFlash(){await Identify();if(string.IsNullOrWhiteSpace(await Run(Target("rfi"))))throw new IOException("Нет ответа FlashInfo.");}
+    async Task ReadRaw(uint lba,uint sectors,string path)
+    {
+        long expected=(long)sectors*Sector;
+        if(File.Exists(path))throw new IOException("Файл уже существует.");
+        if(new DriveInfo(Path.GetPathRoot(path)!).AvailableFreeSpace<expected)throw new IOException("Недостаточно места.");
+        await Run(Target("rl",N(lba),N(sectors),path));
+        if(!File.Exists(path)||new FileInfo(path).Length!=expected)throw new IOException("Неверный размер прочитанного дампа.");
+    }
+    static Task<string> Hash(string path)=>Task.Run(()=>{using var f=File.OpenRead(path);return Convert.ToHexString(SHA256.HashData(f));});
+    async Task Read()
+    {
+        uint lba=Number(start.Text),sectors=Number(count.Text);Range(lba,sectors);
+        using var d=new SaveFileDialog{Filter="RAW image|*.img",FileName="backup_"+lba.ToString("X")+".img"};
+        if(d.ShowDialog(this)!=DialogResult.OK)return;
+        await RequireFlash();await ReadRaw(lba,sectors,d.FileName);Append("SHA256: "+await Hash(d.FileName)+"\r\n");
+    }
+    async Task Write()
+    {
+        if(!confirmed.Checked)throw new IOException("Подтвердите проверенную разметку и совместимость.");
+        string file=Path.GetFullPath(image.Text.Trim());uint lba=Number(start.Text);
+        using var source=new FileStream(file,FileMode.Open,FileAccess.Read,FileShare.Read);
+        long size=source.Length;
+        if(size<=0||size%Sector!=0||size/Sector>uint.MaxValue)throw new IOException("Нужен RAW, кратный 512 байтам.");
+        byte[] h=new byte[4];source.ReadExactly(h);
+        if(h.SequenceEqual(new byte[]{0x3a,0xff,0x26,0xed})||h.SequenceEqual(new byte[]{0x52,0x4b,0x46,0x57})||h.SequenceEqual(new byte[]{0x52,0x4b,0x41,0x46})||(h[0]==0x50&&h[1]==0x4b)||(h[0]==0x1f&&h[1]==0x8b))throw new IOException("Архив или контейнер нельзя писать как RAW.");
+        uint sectors=(uint)(size/Sector);Range(lba,sectors);await RequireFlash();
+        string dir=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments),"PolarisFlashTool","Recovery_"+Guid.NewGuid().ToString("N"));Directory.CreateDirectory(dir);
+        if(new DriveInfo(Path.GetPathRoot(dir)!).AvailableFreeSpace<size*2)throw new IOException("Недостаточно места для копии и проверки.");
+        string before=Path.Combine(dir,"before.img"),after=Path.Combine(dir,"verify.img");
+        string hash=await Hash(file);string? loc=location;
+        if(!Ask($"RAW: {file}\nLBA: 0x{lba:X}, секторов: {sectors}\nСначала сохранить прежнее содержимое?"))return;
+        await ReadRaw(lba,sectors,before);string oldHash=await Hash(before);
+        await File.WriteAllTextAsync(Path.Combine(dir,"operation.txt"),$"Source: {file}\r\nLBA: {lba}\r\nCount: {sectors}\r\nSource SHA256: {hash}\r\nBackup SHA256: {oldHash}\r\nLocation: {loc}");
+        Append("Резервная копия: "+before+"\r\n");
+        if(!Ask("Копия сохранена. Начать необратимую запись?"))return;
+        await Identify();if(location!=loc)throw new IOException("USB-цель изменилась.");
+        await Run(Target("wl",N(lba),file));
+        await Identify();if(location!=loc)throw new IOException("USB-цель изменилась после записи.");
+        await ReadRaw(lba,sectors,after);string actual=await Hash(after);
+        await File.AppendAllTextAsync(Path.Combine(dir,"operation.txt"),"\r\nReadback SHA256: "+actual);
+        if(actual!=hash)throw new IOException("SHA256 не совпал. Не перезагружайте. Копия: "+before);
+        Append("SHA256 совпадает. Совместимость прошивки этим не подтверждается.\r\n");confirmed.Checked=false;
+    }
+}
