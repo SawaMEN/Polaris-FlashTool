@@ -8,7 +8,7 @@ internal static class Program
 {
     [STAThread] static void Main(string[] args)
     {
-        if(args.Length>=1&&args[0]=="--self-test"){try{RecoveryPackage.SelfTest();RockUsbProtocol.SelfTest();FlashGeometry.SelfTest();PermanentLoader.SelfTest();PartitionLayout.SelfTest();SparseImage.SelfTest();BootArea.SelfTest();PhysicalNand.SelfTest();RockchipContainer.SelfTest();RecoveryPlan.SelfTest();MaskromBoot.SelfTest();NewIdb.SelfTest();DonorArchive.SelfTest();Models.SelfTest();LoaderCatalog.SelfTest();ParameterDump.SelfTest();OperationLimits.SelfTest();LegacyIdbReader.SelfTest();Environment.ExitCode=0;}catch(Exception e){if(args.Length==2)File.WriteAllText(args[1],e.ToString());Environment.ExitCode=1;}return;}
+        if(args.Length>=1&&args[0]=="--self-test"){try{RecoveryPackage.SelfTest();RockUsbProtocol.SelfTest();FlashGeometry.SelfTest();PermanentLoader.SelfTest();PartitionLayout.SelfTest();SparseImage.SelfTest();BootArea.SelfTest();PhysicalNand.SelfTest();RockchipContainer.SelfTest();RecoveryPlan.SelfTest();MaskromBoot.SelfTest();NewIdb.SelfTest();DonorArchive.SelfTest();Models.SelfTest();LoaderCatalog.SelfTest();ParameterDump.SelfTest();OperationLimits.SelfTest();LegacyIdbReader.SelfTest();DeviceDiagnostic.SelfTest();Environment.ExitCode=0;}catch(Exception e){if(args.Length==2)File.WriteAllText(args[1],e.ToString());Environment.ExitCode=1;}return;}
         if(args.Length>=1&&args[0]=="--ui-self-test")
         {
             try { ApplicationConfiguration.Initialize(); MainWindow.UiSelfTest(); Environment.ExitCode=0; }
@@ -40,6 +40,7 @@ internal sealed class MainWindow : Form
     readonly TabControl tabs=new(){Dock=DockStyle.Fill,Padding=new Point(14,7)};
     readonly Label modelStatus=new(){AutoSize=true,Text="Модель не выбрана",Margin=new Padding(8,8,4,4)};
     string? location;
+    string? usbMode;
     uint liveCapacity;
     bool permanentAttempted;
     bool busy;
@@ -50,7 +51,7 @@ internal sealed class MainWindow : Form
     public MainWindow(EmbeddedTools embedded)
     {
         assets=embedded;
-        Text="Polaris Flash Tool • RK3308 / USB • v0.16";
+        Text="Polaris Flash Tool • RK3308 / USB • v0.17";
         MinimumSize=new Size(920,660); Size=new Size(1120,800);
         StartPosition=FormStartPosition.CenterScreen; Font=new Font("Segoe UI",10);
         AutoScaleMode=AutoScaleMode.Dpi;
@@ -91,6 +92,7 @@ internal sealed class MainWindow : Form
         stopRead.Click+=(_,_)=>{readStopRequested=true;stopRead.Enabled=false;status.Text="Остановка после текущего диапазона...";};
 
         var connect=Page("Подключение","Подключите один RK3308 в MaskROM или Loader. Начните с установки драйвера и обнаружения USB.");
+        Group(connect,"Комплексная проверка",("Диагностика одной кнопкой",DiagnoseDevice));
         Group(connect,"USB и драйвер",("Установить драйвер",InstallDriver),("Найти USB",Identify),("Чип / Flash",DiagnoseFlash),("RockUSB: диагностика",NativeDiagnostics));
         Group(connect,"Служебные команды",("Разделы (PL)",async()=>{await Identify();await Run(Target("pl"));}),("Справка CLI",async()=>{await Run(new[]{"-h"},false);}),("Перезагрузка",async()=>{await Identify();if(Ask("Перезагрузить устройство?")){try{await Run(Target("rd"));}finally{InvalidateUsb();}}}));
 
@@ -185,7 +187,7 @@ internal sealed class MainWindow : Form
         if(d.ShowDialog(this)==DialogResult.OK)File.WriteAllText(d.FileName,log.Text);
         return Task.CompletedTask;
     }
-    void InvalidateUsb(){location=null;liveCapacity=0;usbStatus.Text="USB: не проверено";}
+    void InvalidateUsb(){location=null;usbMode=null;liveCapacity=0;usbStatus.Text="USB: не проверено";}
     protected override void WndProc(ref Message m)
     {
         base.WndProc(ref m);
@@ -266,7 +268,154 @@ internal sealed class MainWindow : Form
         if(!Regex.IsMatch(d,@"(?i)Vid\s*=\s*(?:0x)?2207\b")||!Regex.IsMatch(d,@"(?i)Pid\s*=\s*(?:0x)?330e\b")||!Regex.IsMatch(d,@"(?i)\b(Maskrom|Loader)\b"))throw new IOException("Не подтверждён RK3308 2207:330E.");
         var m=Regex.Match(d,@"(?i)LocationID\s*=\s*(\S+)");
         if(!m.Success)throw new IOException("Нет LocationID; безопасный выбор невозможен.");
-        location=m.Groups[1].Value.TrimEnd(',');usbStatus.Text="USB: RK3308 / "+(Regex.IsMatch(d,@"(?i)\bMaskrom\b")?"MaskROM":"Loader");Append("Цель: "+d.Trim()+"\r\n");
+        location=m.Groups[1].Value.TrimEnd(',');usbMode=Regex.IsMatch(d,@"(?i)\bMaskrom\b")?"MaskROM":"Loader";usbStatus.Text="USB: RK3308 / "+usbMode;Append("Цель: "+d.Trim()+"\r\n");
+    }
+    async Task DiagnoseDevice()
+    {
+        string model=SelectedModel();
+        using var save=new SaveFileDialog{Title="Локальный отчёт диагностики",Filter="Текст|*.txt",FileName=Models.DirectoryName(model)+"-diagnostic-"+DateTime.Now.ToString("yyyyMMdd-HHmmss")+".txt"};
+        if(save.ShowDialog(this)!=DialogResult.OK)return;
+        string dest=Path.GetFullPath(save.FileName);
+        if(File.Exists(dest)||File.Exists(dest+".partial"))throw new IOException("Выберите новое имя отчёта.");
+        if(!Ask("Диагностика только читает память через Rockchip CLI (до 32 МиБ начальной области, небольшие повторные выборки и GPT). Не выполняет загрузку Loader, запись, стирание или reboot. Сохранить локальный отчёт?"))return;
+        confirmed.Checked=false;
+        var report=new DeviceDiagnosticReport(model);
+        string temp=Path.Combine(Path.GetTempPath(),"Polaris-diag-"+Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(temp);
+        RecoveryIdentity? identity=null;
+        byte[]? prefix=null;
+        bool usbSafe=false;
+        int index=0;
+        void Add(DiagnosticState state,string detail)
+        {
+            report.Add(state,detail);
+            Append($"{report.Checks.Count}/{DeviceDiagnosticReport.Total}: {report.Checks[^1].Name} — {state}\r\n{detail}\r\n");
+            status.Text=$"Диагностика: {report.Checks.Count}/{DeviceDiagnosticReport.Total}, осталось {DeviceDiagnosticReport.Total-report.Checks.Count}";
+            operationProgress.Style=ProgressBarStyle.Continuous;
+            operationProgress.Value=OperationLimits.Percent((uint)report.Checks.Count,DeviceDiagnosticReport.Total);
+        }
+        async Task<byte[]> ReadChecked(uint lba,uint sectors)
+        {
+            if(identity==null||!usbSafe)throw new IOException("USB-проверки остановлены.");
+            if(!DeviceDiagnostic.Same(identity,await ReadRecoveryIdentity())||usbMode!="Loader")throw new IOException("USB-цель/режим изменились до чтения.");
+            string path=Path.Combine(temp,$"range-{index++}.img");
+            await ReadRaw(lba,sectors,path);
+            if(!DeviceDiagnostic.Same(identity,await ReadRecoveryIdentity())||usbMode!="Loader")throw new IOException("USB-цель/режим изменились после чтения.");
+            byte[] bytes=await File.ReadAllBytesAsync(path);File.Delete(path);return bytes;
+        }
+        try
+        {
+            try
+            {
+                await Identify();
+                Add(DiagnosticState.Confirmed,"Один RK3308 2207:330E; режим: "+usbMode+"; LocationID: "+location+". Модель платы не определяется по VID/PID.");
+                usbSafe=usbMode=="Loader";
+            }
+            catch(Exception e){Add(DiagnosticState.Failed,e.Message);}
+            if(usbSafe)
+            {
+                try
+                {
+                    string? expectedLocation=location;
+                    identity=await ReadRecoveryIdentity();
+                    if(usbMode!="Loader"||identity.Location!=expectedLocation)throw new IOException("USB-цель или режим изменились.");
+                    capacity.Text=N(identity.Capacity);
+                    usbSafe=DeviceDiagnostic.CanRead(identity);
+                    Add(usbSafe?DiagnosticState.Confirmed:DiagnosticState.Warning,identity.Summary()+(usbSafe?"":"\r\nНе подтверждены требуемые возможности чтения."));
+                }
+                catch(Exception e){usbSafe=false;identity=null;Add(DiagnosticState.Failed,e.Message);}
+            }
+            else Add(DiagnosticState.Skipped,"Для FlashInfo необходим рабочий Loader; автоматически не загружается.");
+            if(usbSafe&&identity!=null)
+            {
+                try
+                {
+                    uint n=Math.Min(identity.Capacity,65536u);
+                    prefix=await ReadChecked(0,n);
+                    uint sample=Math.Min(n,64u);
+                    var again=await ReadChecked(0,sample);
+                    var first=DeviceDiagnostic.Samples(prefix.AsSpan(0,checked((int)sample*512)).ToArray(),again);
+                    // Repeat a second small range near the end of the storage.
+                    uint tail=identity.Capacity-sample;
+                    var last=DeviceDiagnostic.Samples(await ReadChecked(tail,sample),await ReadChecked(tail,sample));
+                    var state=first.State==DiagnosticState.Failed||last.State==DiagnosticState.Failed?DiagnosticState.Failed:
+                        first.State==DiagnosticState.Warning||last.State==DiagnosticState.Warning?DiagnosticState.Warning:DiagnosticState.Confirmed;
+                    Add(state,$"Начало LBA 0: {first.Detail}\r\nКонец LBA {tail}: {last.Detail}\r\nИсследуемый префикс: {prefix.Length} байт; SHA256 {DeviceDiagnostic.Digest(prefix)}.");
+                    if(state==DiagnosticState.Failed){usbSafe=false;prefix=null;}
+                }
+                catch(Exception e){usbSafe=false;prefix=null;Add(DiagnosticState.Failed,e.Message);}
+            }
+            else Add(DiagnosticState.Skipped,"Доступ к Flash не подтверждён.");
+            if(usbSafe&&identity!=null&&prefix!=null)
+            {
+                try
+                {
+                    byte[] local=prefix;
+                    async Task<byte[]> GptRead(uint lba,uint n)
+                    {
+                        if((ulong)lba+n<=(ulong)local.Length/512)return local.AsSpan(checked((int)lba*512),checked((int)n*512)).ToArray();
+                        return await ReadChecked(lba,n);
+                    }
+                    var gpt=await PartitionLayout.AssessGpt(identity.Capacity,GptRead);
+                    Add(gpt.State==GptState.Agreed?DiagnosticState.Confirmed:DiagnosticState.Warning,gpt.Detail);
+                }
+                catch(Exception e){usbSafe=false;Add(DiagnosticState.Failed,e.Message);}
+            }
+            else Add(DiagnosticState.Skipped,"Чтение не подтверждено.");
+            if(prefix!=null&&identity!=null)
+            {
+                try
+                {
+                    byte[] local=prefix;uint cap=identity.Capacity;
+                    var candidates=await Task.Run(()=>ParameterDump.Find(new MemoryStream(local,false),cap));
+                    int unique=candidates.Select(x=>x.Sha256).Distinct().Count();
+                    // Do not copy full CMDLINE (may contain device-specific data).
+                    string detail=$"Проверено {local.Length} байт с LBA 0; PARM с CRC и корректным синтаксисом: {candidates.Count}; различных: {unique}.";
+                    foreach(var c in candidates)detail+=$"\r\nLBA 0x{c.Lba:X}; SHA256 {c.Sha256}";
+                    Add(unique==1?DiagnosticState.Confirmed:DiagnosticState.Warning,detail+"\r\nАбсолютная база LBA не определена.");
+                }
+                catch(Exception e){Add(DiagnosticState.Failed,e.Message);}
+                try
+                {
+                    byte[] boot=prefix.AsSpan(0,Math.Min(prefix.Length,4*1024*1024)).ToArray();
+                    var result=await Task.Run(()=>BootArea.Scan(boot));
+                    int valid=result.Count(x=>x.HeaderValid&&x.SectorCrcValid&&x.PayloadState=="CRC32 совпадает");
+                    Add(valid>0?DiagnosticState.Confirmed:DiagnosticState.Warning,await Task.Run(()=>BootArea.Inspect(boot)));
+                }
+                catch(Exception e){Add(DiagnosticState.Failed,e.Message);}
+            }
+            else
+            {
+                Add(DiagnosticState.Skipped,"Нет успешно считанного префикса.");
+                Add(DiagnosticState.Skipped,"Нет успешно считанного префикса.");
+            }
+            try
+            {
+                string dir=Models.DirectoryFor(assets.Firmware,model);
+                if(!File.Exists(Path.Combine(dir,"manifest.json"))||!File.Exists(Path.Combine(dir,"loader-profile.json")))
+                    Add(DiagnosticState.Warning,"Нет полного проверенного пакета и профиля Loader для "+model+".");
+                else
+                {
+                    var plan=await Task.Run(()=>RecoveryPlan.Open(dir,model));
+                    if(identity==null||!usbSafe)Add(DiagnosticState.Warning,"Локальные файлы проверены; сравнение с устройством не подтверждено.");
+                    else{plan.Check(identity);Add(DiagnosticState.Confirmed,"Проверены структура, SHA256 и совпадение заявленного аппаратного профиля. Маркировка платы и работоспособность не проверены.");}
+                }
+            }
+            catch(Exception e){Add(DiagnosticState.Failed,e.Message);}
+        }
+        finally
+        {
+            report.SkipUntil(DeviceDiagnosticReport.Total,"Диагностика завершена досрочно.");
+            string text=report.Render();
+            using(var file=new FileStream(dest+".partial",FileMode.CreateNew,FileAccess.Write,FileShare.None))
+            {
+                byte[] bytes=System.Text.Encoding.UTF8.GetBytes(text);file.Write(bytes);file.Flush(true);
+            }
+            File.Move(dest+".partial",dest);
+            Append("\r\n"+text+"\r\nОтчёт: "+dest+"\r\n");
+            try{Directory.Delete(temp,true);}catch(Exception e){Append("Не удалось удалить временные файлы диагностики: "+e.Message+"\r\n");}
+            InvalidateUsb();
+        }
     }
     async Task InstallDriver()
     {

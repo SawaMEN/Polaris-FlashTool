@@ -28,10 +28,12 @@ internal static class ParameterDump
         if(Crc(text)!=BinaryPrimitives.ReadUInt32LittleEndian(bytes.AsSpan(8+(int)n)))throw new InvalidDataException("CRC32 PARM не совпадает.");
         return new(lba,new UTF8Encoding(false,true).GetString(text).TrimEnd('\0'),Convert.ToHexString(SHA256.HashData(text)));
     }
-    public static IReadOnlyList<ParameterCandidate> Find(Stream input)
+    public static IReadOnlyList<ParameterCandidate> Find(Stream input,uint? fullCapacity=null)
     {
         if(!input.CanSeek||input.Length<512||input.Length%512!=0)throw new InvalidDataException("Нужен логический RAW.");
         // Bounded search of first 32 MiB, includes upstream conventional LBA 0x2000.
+        uint cap=fullCapacity??checked((uint)(input.Length/512));
+        if(cap==0||(ulong)cap*512<(ulong)input.Length)throw new InvalidDataException("Ёмкость меньше исследуемого диапазона.");
         int limit=(int)Math.Min(input.Length,32L*1024*1024);
         byte[] head=new byte[limit];input.Position=0;input.ReadExactly(head);
         var results=new List<ParameterCandidate>();
@@ -43,7 +45,7 @@ internal static class ParameterDump
             try
             {
                 var candidate=Parse(head.AsSpan(pos,(int)n+12).ToArray(),(uint)(pos/512));
-                PartitionLayout.ParseParameter(candidate.Text,(uint)Math.Min(input.Length/512,uint.MaxValue));
+                PartitionLayout.ParseParameter(candidate.Text,cap);
                 results.Add(candidate);
                 if(results.Count>64)throw new IOException("Слишком много кандидатов PARM.");
             }

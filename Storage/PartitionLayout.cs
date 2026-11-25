@@ -10,6 +10,8 @@ internal sealed record LayoutPartition(string Name,uint Start,uint Sectors,strin
 {
     public ulong End => (ulong)Start+Sectors;
 }
+internal enum GptState { Agreed, SingleCopy, Conflict, NotFound }
+internal sealed record GptAssessment(GptState State,string Detail);
 internal static class PartitionLayout
 {
     const int Sector=512;
@@ -100,10 +102,13 @@ internal static class PartitionLayout
         catch(DecoderFallbackException e){return (null,e.Message);}
     }
     public static async Task<string> InspectGpt(uint capacity,Func<uint,uint,Task<byte[]>> read)
+        =>(await AssessGpt(capacity,read)).Detail;
+    public static async Task<GptAssessment> AssessGpt(uint capacity,Func<uint,uint,Task<byte[]>> read)
     {
         if(capacity<68)throw new IOException("Недостаточная ёмкость для поддерживаемого GPT.");
         var primary=await ReadCopy(1,capacity,read);
         var backup=await ReadCopy(capacity-1,capacity,read);
+        GptState state=GptState.NotFound;
         var b=new StringBuilder($"GPT, ёмкость {capacity} секторов (512 байт)\r\n");
         b.AppendLine(primary.Data!=null?"Основная GPT: CRC и диапазоны корректны.":"Основная GPT: "+primary.Error);
         b.AppendLine(backup.Data!=null?"Резервная GPT: CRC и диапазоны корректны.":"Резервная GPT: "+backup.Error);
@@ -111,19 +116,21 @@ internal static class PartitionLayout
         {
             if(a.Header.Disk!=z.Header.Disk||a.Header.First!=z.Header.First||a.Header.Last!=z.Header.Last||
                 a.Header.Count!=z.Header.Count||a.Header.EntrySize!=z.Header.EntrySize||a.TableHash!=z.TableHash)
-                return b.AppendLine("КОНФЛИКТ: обе копии структурно корректны, но различаются. Не выбирать автоматически.\r\nОсновная:\r\n"+Format(a.Partitions)+"\r\nРезервная:\r\n"+Format(z.Partitions)).ToString();
+                return new(GptState.Conflict,b.AppendLine("КОНФЛИКТ: обе копии структурно корректны, но различаются. Не выбирать автоматически.\r\nОсновная:\r\n"+Format(a.Partitions)+"\r\nРезервная:\r\n"+Format(z.Partitions)).ToString());
+            state=GptState.Agreed;
             b.AppendLine("Обе копии согласованы. Восстановление GPT не требуется.");
             b.AppendLine(Format(a.Partitions));
         }
         else if((primary.Data??backup.Data) is Copy valid)
         {
+            state=GptState.SingleCopy;
             b.AppendLine("Одна корректная копия GPT: возможный источник для восстановления другой после проверки формата и устройства.");
             b.AppendLine($"Источник LBA: 0x{valid.Header.Position:X}; массив записей LBA: 0x{valid.Header.Table:X}");
             b.AppendLine(Format(valid.Partitions));
         }
         else b.AppendLine("Нет подтверждённой GPT. Возможна другая разметка (Rockchip Parameter / MTD), пустая память или повреждение. Не создавать GPT автоматически.");
         b.AppendLine("Диагностика только читает. Не подтверждает совместимость прошивки, целостность файловых систем или загрузчика.");
-        return b.ToString();
+        return new(state,b.ToString());
     }
     // Export only if both GPT copies agree. No conversion of mtdparts offsets.
     public static async Task<IReadOnlyList<LayoutPartition>> ReadConfirmedGpt(uint capacity,Func<uint,uint,Task<byte[]>> read)
