@@ -30,6 +30,11 @@ Expand-Archive -LiteralPath $driver -DestinationPath (Join-Path $stage 'driver')
 Copy-Item $loader (Join-Path $stage 'loader.bin')
 if (@(Get-ChildItem (Join-Path $stage 'tool') -Filter upgrade_tool.exe -Recurse -File).Count -ne 1) { throw 'Expected one upgrade_tool.exe' }
 if (@(Get-ChildItem (Join-Path $stage 'driver') -Filter DriverInstall.exe -Recurse -File).Count -ne 1) { throw 'Expected one DriverInstall.exe' }
+# Only a reviewed firmware package committed by the maintainer is embedded.
+$firmware = Join-Path $PSScriptRoot 'firmware'
+if (Test-Path (Join-Path $firmware 'manifest.json')) {
+    Copy-Item -LiteralPath $firmware -Destination (Join-Path $stage 'firmware') -Recurse
+}
 $payload = Join-Path $PSScriptRoot 'payload.zip'
 if (Test-Path $payload) { Remove-Item $payload -Force }
 Add-Type -AssemblyName System.IO.Compression.FileSystem

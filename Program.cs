@@ -6,8 +6,9 @@ using System.Text.RegularExpressions;
 namespace PolarisFlashTool;
 internal static class Program
 {
-    [STAThread] static void Main()
+    [STAThread] static void Main(string[] args)
     {
+        if(args.SequenceEqual(new[]{"--self-test"})){try{RecoveryPackage.SelfTest();Environment.ExitCode=0;}catch{Environment.ExitCode=1;}return;}
         ApplicationConfiguration.Initialize();
         try { Application.Run(new MainWindow(EmbeddedTools.Open())); }
         catch (Exception ex) { MessageBox.Show(ex.Message, "Polaris Flash Tool"); }
@@ -30,7 +31,7 @@ internal sealed class MainWindow : Form
     public MainWindow(EmbeddedTools embedded)
     {
         assets=embedded;
-        Text="Polaris Flash Tool • RK3308 / USB • v0.2";
+        Text="Polaris Flash Tool • RK3308 / USB • v0.3";
         MinimumSize=new Size(850,650); Size=new Size(1050,800);
         StartPosition=FormStartPosition.CenterScreen; Font=new Font("Segoe UI",10);
         var root=new TableLayoutPanel { Dock=DockStyle.Fill, ColumnCount=1, RowCount=5, Padding=new Padding(12) };
@@ -48,6 +49,8 @@ internal sealed class MainWindow : Form
         diag.Controls.Add(Make("Чип / Flash",async()=>{await Identify();await Run(Target("rci"));await Run(Target("rfi"));}));
         diag.Controls.Add(Make("Разделы (PL)",async()=>{await Identify();await Run(Target("pl"));}));
         diag.Controls.Add(Make("Перезагрузка",async()=>{await Identify();if(Ask("Перезагрузить устройство?")) await Run(Target("rd"));}));
+        diag.Controls.Add(Make("Встроенная прошивка: проверка",InspectPackage));
+        diag.Controls.Add(Make("Восстановить из пакета",Recover));
         root.Controls.Add(diag,0,1);
         var rw=Flow();
         Field(rw,"Начальный LBA",start);Field(rw,"Секторов чтения",count);Field(rw,"Ёмкость, секторов",capacity);
@@ -123,7 +126,7 @@ internal sealed class MainWindow : Form
         if(!uint.TryParse(hex?text[2..]:text,hex?NumberStyles.AllowHexSpecifier:NumberStyles.None,CultureInfo.InvariantCulture,out uint n))throw new ArgumentException("Неверное число: "+text);
         return n;
     }
-    static string N(uint n)=>n.ToString(CultureInfo.InvariantCulture);
+    static string N(uint n)=>"0x"+n.ToString("X",CultureInfo.InvariantCulture);
     void Range(uint lba,uint sectors){uint cap=Number(capacity.Text);if(sectors==0||cap==0||(ulong)lba+sectors>cap)throw new IOException("Диапазон вне ёмкости.");}
     async Task RequireFlash(){await Identify();if(string.IsNullOrWhiteSpace(await Run(Target("rfi"))))throw new IOException("Нет ответа FlashInfo.");}
     async Task ReadRaw(uint lba,uint sectors,string path)
@@ -141,6 +144,50 @@ internal sealed class MainWindow : Form
         using var d=new SaveFileDialog{Filter="RAW image|*.img",FileName="backup_"+lba.ToString("X")+".img"};
         if(d.ShowDialog(this)!=DialogResult.OK)return;
         await RequireFlash();await ReadRaw(lba,sectors,d.FileName);Append("SHA256: "+await Hash(d.FileName)+"\r\n");
+    }
+    RecoveryPackage Package()=>RecoveryPackage.Open(assets.Firmware);
+    async Task InspectPackage()
+    {
+        var package=await Task.Run(Package);
+        Append(package.Summary()+"\r\n");
+    }
+    async Task Recover()
+    {
+        var package=await Task.Run(Package);
+        Append(package.Summary()+"\r\n");
+        uint cap=Number(capacity.Text);
+        if(cap!=package.Manifest.CapacitySectors)throw new IOException("Ёмкость устройства должна точно совпадать с проверенным пакетом.");
+        if(!confirmed.Checked)throw new IOException("Подтвердите проверенную ревизию платы, тип памяти и ёмкость.");
+        if(!Ask("Сверьте маркировку физической платы: "+package.Manifest.Board+"\nТип Flash: "+package.Manifest.Flash+"\nПродолжить только при полном совпадении?"))return;
+        await RequireFlash();
+        string? loc=location;
+        if(!Ask("Считать всю доступную логическую память перед восстановлением? Это не физический NAND-дамп с OOB."))return;
+        string dir=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments),"PolarisFlashTool","Package_"+Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(dir);
+        if(new DriveInfo(Path.GetPathRoot(dir)!).AvailableFreeSpace<(long)cap*Sector*2)throw new IOException("Недостаточно места для копии и проверки.");
+        await ReadRaw(0,cap,Path.Combine(dir,"before-full.img"));
+        string backupHash=await Hash(Path.Combine(dir,"before-full.img"));
+        string journal=Path.Combine(dir,"operation.txt");
+        await File.WriteAllTextAsync(journal,package.Summary()+"\r\nBackup SHA256: "+backupHash+"\r\nLocation: "+loc+"\r\n");
+        Append("Полная логическая копия: "+dir+"\r\n");
+        if(!Ask("Копия сохранена. Записать все образы из проверенного пакета?"))return;
+        int done=0;
+        foreach(var part in package.Parts)
+        {
+            using var source=new FileStream(part.Path,FileMode.Open,FileAccess.Read,FileShare.Read);
+            if(!string.Equals(await Hash(part.Path),part.Entry.Sha256,StringComparison.OrdinalIgnoreCase))throw new IOException("Изменился образ: "+part.Entry.File);
+            await Identify();if(location!=loc)throw new IOException("USB-цель изменилась.");
+            await File.AppendAllTextAsync(journal,"START "+part.Entry.File+"\r\n");
+            await Run(Target("wl",N(part.Entry.Lba),part.Path));
+            await Identify();if(location!=loc)throw new IOException("USB-цель изменилась после записи.");
+            string check=Path.Combine(dir,$"verify-{done:D3}.img");
+            await ReadRaw(part.Entry.Lba,part.Entry.Sectors,check);
+            if(!string.Equals(await Hash(check),part.Entry.Sha256,StringComparison.OrdinalIgnoreCase))throw new IOException("Проверка SHA256 не прошла. Не перезагружайте. Копия: "+dir);
+            await File.AppendAllTextAsync(journal,"VERIFIED "+part.Entry.File+"\r\n");
+            done++;Append($"Проверено {done}/{package.Parts.Count}, осталось {package.Parts.Count-done}\r\n");
+        }
+        confirmed.Checked=false;
+        Append("Запись пакета проверена. Перезагрузка только вручную. Работоспособность не подтверждена.\r\n");
     }
     async Task Write()
     {
