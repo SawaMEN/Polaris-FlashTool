@@ -50,7 +50,9 @@ jobs:
         run: |
           $assetMode = '--asset-test'
           if ($env:POLARIS_REQUIRE_FULL_ASSETS -eq '1') { $assetMode = '--full-asset-test' }
-          foreach ($mode in @('--self-test','--ui-self-test',$assetMode)) {
+          $runtimeMode = '--runtime-test'
+          if ($env:POLARIS_REQUIRE_FULL_ASSETS -eq '1') { $runtimeMode = '--full-runtime-test' }
+          foreach ($mode in @('--self-test','--ui-self-test',$assetMode,$runtimeMode)) {
             $report = Join-Path $PWD ($mode.TrimStart('-') + '-error.txt')
             $p = Start-Process -FilePath (Resolve-Path 'publish/PolarisFlashTool.exe') -ArgumentList @($mode, ('"' + $report + '"')) -Wait -PassThru
             if ($p.ExitCode -ne 0) {
@@ -61,12 +63,17 @@ jobs:
           $hash = (Get-FileHash 'publish/PolarisFlashTool.exe' -Algorithm SHA256).Hash.ToLowerInvariant()
           "$hash  PolarisFlashTool.exe" | Set-Content -Encoding ascii 'publish/SHA256SUMS.txt'
           Get-Content 'publish/SHA256SUMS.txt'
+          $exe = Get-Item 'publish/PolarisFlashTool.exe'
+          $commit = git rev-parse HEAD
+          if ($LASTEXITCODE -ne 0) { throw 'Cannot resolve build commit' }
+          @{version=$exe.VersionInfo.ProductVersion; commit=$commit; full=($env:POLARIS_REQUIRE_FULL_ASSETS -eq '1'); bytes=$exe.Length; sha256=$hash; hardwareValidated=$false} | ConvertTo-Json | Set-Content -Encoding UTF8 'publish/build-info.json'
       - uses: actions/upload-artifact@v4
         with:
           name: PolarisFlashTool-win-x64
           path: |
             publish/PolarisFlashTool.exe
             publish/SHA256SUMS.txt
+            publish/build-info.json
           if-no-files-found: error
   publish:
     needs: build
@@ -108,9 +115,9 @@ jobs:
           # Separate rolling releases: a core-only build cannot overwrite the full preview.
           tags="$(gh api --paginate "repos/$GITHUB_REPOSITORY/releases?per_page=100" --jq '.[].tag_name')"
           if grep -Fxq "$tag" <<< "$tags"; then
-            gh release upload "$tag" PolarisFlashTool.exe SHA256SUMS.txt --repo "$GITHUB_REPOSITORY" --clobber
+            gh release upload "$tag" PolarisFlashTool.exe SHA256SUMS.txt build-info.json --repo "$GITHUB_REPOSITORY" --clobber
             gh release edit "$tag" --repo "$GITHUB_REPOSITORY" --title "$title" --notes "$notes" --prerelease --latest=false
           else
-            gh release create "$tag" PolarisFlashTool.exe SHA256SUMS.txt --repo "$GITHUB_REPOSITORY" --target "$BUILD_SHA" --title "$title" --notes "$notes" --prerelease --latest=false
+            gh release create "$tag" PolarisFlashTool.exe SHA256SUMS.txt build-info.json --repo "$GITHUB_REPOSITORY" --target "$BUILD_SHA" --title "$title" --notes "$notes" --prerelease --latest=false
           fi
           gh release view "$tag" --repo "$GITHUB_REPOSITORY" --json url,assets

@@ -15,6 +15,21 @@ internal static class Program
             catch(Exception e){if(args.Length==2)File.WriteAllText(args[1],e.ToString());Environment.ExitCode=1;}
             return;
         }
+        if(args.Length>=1&&(args[0]=="--runtime-test"||args[0]=="--full-runtime-test"))
+        {
+            EmbeddedTools? extracted=null;
+            try
+            {
+                ApplicationConfiguration.Initialize();
+                extracted=EmbeddedTools.Open();
+                RuntimeReadiness.Check(extracted,args[0]=="--full-runtime-test");
+                using(var window=new MainWindow(extracted))window.VerifyConstructedUi();
+                extracted.Cleanup();Environment.ExitCode=0;
+            }
+            catch(Exception e){if(args.Length==2)File.WriteAllText(args[1],e.ToString());Environment.ExitCode=1;}
+            finally{if(extracted!=null)try{extracted.Cleanup();}catch{}}
+            return;
+        }
         if(args.Length>=1&&args[0]=="--ui-self-test")
         {
             try { ApplicationConfiguration.Initialize(); MainWindow.UiSelfTest(); Environment.ExitCode=0; }
@@ -22,8 +37,20 @@ internal static class Program
             return;
         }
         ApplicationConfiguration.Initialize();
-        try { Application.Run(new MainWindow(EmbeddedTools.Open())); }
+        EmbeddedTools? runtime=null;
+        bool cleanup=false;
+        try
+        {
+            runtime=EmbeddedTools.Open();
+            using var window=new MainWindow(runtime);
+            Application.Run(window);
+            cleanup=window.CanCleanupResources;
+        }
         catch (Exception ex) { MessageBox.Show(ex.Message, "Polaris Flash Tool"); }
+        finally
+        {
+            if(cleanup&&runtime!=null)try{runtime.Cleanup();}catch{}
+        }
     }
 }
 internal sealed record DriverInfo(string Version,string Source,string ArchiveSha256,string InstallerSha256);
@@ -51,13 +78,15 @@ internal sealed class MainWindow : Form
     bool permanentAttempted;
     bool busy;
     bool cliQuarantined;
+    bool driverInvoked;
+    internal bool CanCleanupResources=>!busy&&!cliQuarantined&&!driverInvoked;
     volatile bool readStopRequested;
     readonly Button stopRead=new(){Text="Остановить чтение",AutoSize=true,Enabled=false};
     const uint Sector=512;
     public MainWindow(EmbeddedTools embedded)
     {
         assets=embedded;
-        Text="Polaris Flash Tool • RK3308 / USB • v0.18";
+        Text="Polaris Flash Tool • RK3308 / USB • v0.19";
         MinimumSize=new Size(920,660); Size=new Size(1120,800);
         StartPosition=FormStartPosition.CenterScreen; Font=new Font("Segoe UI",10);
         AutoScaleMode=AutoScaleMode.Dpi;
@@ -132,6 +161,7 @@ internal sealed class MainWindow : Form
         Group(diag,"Форматы образов",("Sparse IMG → RAW",ConvertSparse),("Rockchip: анализ BIN / IMG",()=>InspectRockchip(false)),("Rockchip: распаковать",()=>InspectRockchip(true)));
 
         var catalog=Page("База прошивок","Каталоги хранятся отдельно от проверенных пакетов восстановления.");
+        Group(catalog,"Комплект программы",("Проверить все встроенные файлы",CheckRuntime));
         Group(catalog,"Донорские архивы",("Архив выбранной модели",InspectDonor),("Сравнить 5004 / 6001",CompareDonors));
         var list=new DataGridView{ReadOnly=true,AllowUserToAddRows=false,AllowUserToDeleteRows=false,AllowUserToResizeRows=false,RowHeadersVisible=false,AutoSizeColumnsMode=DataGridViewAutoSizeColumnsMode.Fill,Height=132,Width=800,SelectionMode=DataGridViewSelectionMode.FullRowSelect,MultiSelect=false,BackgroundColor=SystemColors.Window};
         list.Columns.Add("Model","Модель");list.Columns.Add("Catalog","Каталог");list.Columns.Add("Archive","ZIP в EXE");list.Columns.Add("Recovery","Пакет");
@@ -149,6 +179,22 @@ internal sealed class MainWindow : Form
         foreach(var t in new[]{image,start,capacity}) t.TextChanged+=(_,_)=>confirmed.Checked=false;
         FormClosing+=(_,e)=>{if(busy){e.Cancel=true;MessageBox.Show("Дождитесь завершения операции. Не отключайте USB.");}};
         Append("Подключите только один Rockchip (2207:330E). Закройте RKDevTool. Адреса Polaris не заданы. Сектор 512 байт.\r\n");
+    }
+    async Task CheckRuntime()
+    {
+        string result=await Task.Run(()=>RuntimeReadiness.Check(assets));
+        Append(result+"\r\n");
+        using var d=new SaveFileDialog{Filter="Текст|*.txt",FileName="polaris-components.txt"};
+        if(d.ShowDialog(this)==DialogResult.OK)
+        {
+            using var output=new FileStream(d.FileName,FileMode.CreateNew,FileAccess.Write,FileShare.None);
+            using var writer=new StreamWriter(output);writer.Write(result);
+        }
+    }
+    internal void VerifyConstructedUi()
+    {
+        if(tabs.TabPages.Count!=7||modelSelect.Items.Count!=3||loaderSelect.Items.Count!=2)
+            throw new Exception("Unexpected runtime UI.");
     }
     internal static void UiSelfTest()
     {
@@ -429,6 +475,7 @@ internal sealed class MainWindow : Form
         if(info.Version is not ("5.14" or "5.13")||!string.Equals(await Hash(assets.Driver),info.InstallerSha256,StringComparison.OrdinalIgnoreCase))throw new IOException("Встроенный установщик не соответствует ожидаемому SHA256.");
         Append($"DriverAssistant {info.Version}; {info.Source}\r\nSHA256 archive: {info.ArchiveSha256}\r\n");
         if(!Ask("Запустить встроенный DriverAssistant "+info.Version+" с UAC? Он использует Rockusb, не WinUSB. Не отключайте проверку подписи Windows."))return;
+        driverInvoked=true;
         using var p=Process.Start(new ProcessStartInfo(assets.Driver){UseShellExecute=true,Verb="runas",WorkingDirectory=Path.GetDirectoryName(assets.Driver)!})??throw new IOException("Не удалось открыть установщик.");
         await p.WaitForExitAsync();
         Append("DriverAssistant завершён. Код: "+p.ExitCode+"\r\nПроверьте наличие RK3308 через «Найти USB». Код завершения сам по себе не подтверждает установку драйвера.\r\n");
