@@ -8,7 +8,7 @@ internal static class Program
 {
     [STAThread] static void Main(string[] args)
     {
-        if(args.SequenceEqual(new[]{"--self-test"})){try{RecoveryPackage.SelfTest();Environment.ExitCode=0;}catch{Environment.ExitCode=1;}return;}
+        if(args.SequenceEqual(new[]{"--self-test"})){try{RecoveryPackage.SelfTest();RockUsbProtocol.SelfTest();Environment.ExitCode=0;}catch{Environment.ExitCode=1;}return;}
         ApplicationConfiguration.Initialize();
         try { Application.Run(new MainWindow(EmbeddedTools.Open())); }
         catch (Exception ex) { MessageBox.Show(ex.Message, "Polaris Flash Tool"); }
@@ -31,7 +31,7 @@ internal sealed class MainWindow : Form
     public MainWindow(EmbeddedTools embedded)
     {
         assets=embedded;
-        Text="Polaris Flash Tool • RK3308 / USB • v0.3";
+        Text="Polaris Flash Tool • RK3308 / USB • v0.4";
         MinimumSize=new Size(850,650); Size=new Size(1050,800);
         StartPosition=FormStartPosition.CenterScreen; Font=new Font("Segoe UI",10);
         var root=new TableLayoutPanel { Dock=DockStyle.Fill, ColumnCount=1, RowCount=5, Padding=new Padding(12) };
@@ -51,6 +51,8 @@ internal sealed class MainWindow : Form
         diag.Controls.Add(Make("Перезагрузка",async()=>{await Identify();if(Ask("Перезагрузить устройство?")) await Run(Target("rd"));}));
         diag.Controls.Add(Make("Встроенная прошивка: проверка",InspectPackage));
         diag.Controls.Add(Make("Восстановить из пакета",Recover));
+        diag.Controls.Add(Make("RockUSB: диагностика",NativeDiagnostics));
+        diag.Controls.Add(Make("RockUSB: чтение LBA",NativeRead));
         root.Controls.Add(diag,0,1);
         var rw=Flow();
         Field(rw,"Начальный LBA",start);Field(rw,"Секторов чтения",count);Field(rw,"Ёмкость, секторов",capacity);
@@ -188,6 +190,47 @@ internal sealed class MainWindow : Form
         }
         confirmed.Checked=false;
         Append("Запись пакета проверена. Перезагрузка только вручную. Работоспособность не подтверждена.\r\n");
+    }
+    async Task NativeDiagnostics()
+    {
+        Append("Экспериментальный WinUSB, без записи. Закройте RKDevTool.\r\n");
+        string result=await Task.Run(()=>{
+            using var transport=WinUsbTransport.OpenSingle();
+            var usb=new RockUsbProtocol(transport);
+            return "ChipInfo: "+Convert.ToHexString(usb.ChipInfo())+"\r\nFlashID: "+Convert.ToHexString(usb.FlashId())+
+                "\r\nFlashInfo: "+Convert.ToHexString(usb.FlashInfo())+"\r\nCapability: "+Convert.ToHexString(usb.Capability());
+        });
+        Append(result+"\r\n");
+    }
+    async Task NativeRead()
+    {
+        uint lba=Number(start.Text),sectors=Number(count.Text);Range(lba,sectors);
+        using var d=new SaveFileDialog{Filter="RAW image|*.img",FileName="native_"+lba.ToString("X")+".img"};
+        if(d.ShowDialog(this)!=DialogResult.OK)return;
+        string path=d.FileName;
+        if(File.Exists(path))throw new IOException("Файл уже существует.");
+        if(new DriveInfo(Path.GetPathRoot(path)!).AvailableFreeSpace<(long)sectors*Sector)throw new IOException("Недостаточно места.");
+        await Task.Run(()=>{
+            using var transport=WinUsbTransport.OpenSingle();
+            var usb=new RockUsbProtocol(transport);
+            byte[] info=usb.FlashInfo();
+            Append("FlashInfo: "+Convert.ToHexString(info)+"\r\n");
+            string partial=path+".partial";
+            using(var output=new FileStream(partial,FileMode.CreateNew,FileAccess.Write,FileShare.None))
+            {
+                uint completed=0;
+                while(completed<sectors)
+                {
+                    ushort chunk=(ushort)Math.Min(128u,sectors-completed);
+                    byte[] data=usb.ReadLba(checked(lba+completed),chunk);
+                    output.Write(data);completed+=chunk;
+                    if(completed==sectors||completed%8192==0)Append($"Считано {completed}/{sectors} секторов\r\n");
+                }
+                output.Flush(true);
+            }
+            File.Move(partial,path);
+        });
+        Append("SHA256: "+await Hash(path)+"\r\n");
     }
     async Task Write()
     {

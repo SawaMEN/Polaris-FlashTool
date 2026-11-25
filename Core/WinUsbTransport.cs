@@ -1,0 +1,135 @@
+using System.ComponentModel;
+using System.Runtime.InteropServices;
+using System.Text.RegularExpressions;
+using Microsoft.Win32;
+using Microsoft.Win32.SafeHandles;
+
+namespace PolarisFlashTool;
+
+// WinUSB only; does not install or replace an existing USB driver.
+internal sealed class WinUsbTransport:IRockUsbBulk,IDisposable
+{
+    readonly SafeFileHandle file;
+    IntPtr handle;
+    byte input,output;
+    WinUsbTransport(string path)
+    {
+        file=CreateFile(path,0xc0000000,0,IntPtr.Zero,3,0x40000000,IntPtr.Zero);
+        if(file.IsInvalid){file.Dispose();throw Error("CreateFile");}
+        try
+        {
+            if(!WinUsb_Initialize(file,out handle))throw Error("WinUsb_Initialize (драйвер может не поддерживать WinUSB)");
+            if(!WinUsb_QueryInterfaceSettings(handle,0,out var d))throw Error("QueryInterface");
+            if(d.InterfaceClass!=0xff)throw new IOException("Интерфейс не vendor-specific.");
+            for(byte i=0;i<d.NumEndpoints;i++)
+            {
+                if(!WinUsb_QueryPipe(handle,0,i,out var pipe))throw Error("QueryPipe");
+                if(pipe.PipeType!=2)continue;
+                if((pipe.PipeId&0x80)!=0){if(input!=0)throw new IOException("Неоднозначный Bulk IN.");input=pipe.PipeId;}
+                else{if(output!=0)throw new IOException("Неоднозначный Bulk OUT.");output=pipe.PipeId;}
+            }
+            if(input==0||output==0)throw new IOException("Нет пары Bulk IN/OUT.");
+            foreach(byte id in new[]{input,output})
+            {
+                uint timeout=10000;
+                if(!WinUsb_SetPipePolicy(handle,id,3,4,ref timeout))throw Error("Set timeout");
+            }
+            // Leave short packets visible to the protocol.
+            uint zero=0;
+            if(!WinUsb_SetPipePolicy(handle,input,4,1,ref zero))throw Error("IGNORE_SHORT_PACKETS");
+        }
+        catch{Dispose();throw;}
+    }
+    public static WinUsbTransport OpenSingle()
+    {
+        var guids=new HashSet<Guid>{new("A5DCBF10-6530-11D2-901F-00C04FB951ED")};
+        using(var root=Registry.LocalMachine.OpenSubKey(@"SYSTEM\CurrentControlSet\Enum\USB"))
+        {
+            if(root!=null)foreach(string device in root.GetSubKeyNames().Where(IsTarget))
+            {
+                using var key=root.OpenSubKey(device);
+                if(key==null)continue;
+                foreach(string instance in key.GetSubKeyNames())
+                {
+                    using var par=key.OpenSubKey(instance+@"\Device Parameters");
+                    foreach(string name in new[]{"DeviceInterfaceGUIDs","DeviceInterfaceGUID"})
+                    {
+                        object? value=par?.GetValue(name);
+                        foreach(string s in value is string[] arr?arr:value is string one?new[]{one}:Array.Empty<string>())
+                            if(Guid.TryParse(s,out var g))guids.Add(g);
+                    }
+                }
+            }
+        }
+        var paths=new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach(Guid g in guids)foreach(string path in Enumerate(g))if(IsTarget(path))paths.Add(path);
+        if(paths.Count==0)throw new IOException("Нет доступного USB-интерфейса RK3308 2207:330E. Используйте встроенный CLI; драйвер не изменён.");
+        // Multiple GUIDs can expose the same instance. Never guess which device to use.
+        var instances=paths.GroupBy(p=>Regex.Replace(p,@"#\{[^}]+\}$","",RegexOptions.IgnoreCase),StringComparer.OrdinalIgnoreCase).ToArray();
+        if(instances.Length!=1)throw new IOException("Обнаружено несколько USB-интерфейсов. Отключите другие Rockchip.");
+        var errors=new List<string>();
+        foreach(string path in instances[0])
+        {
+            try{return new WinUsbTransport(path);}
+            catch(Exception e) when(e is IOException or Win32Exception){errors.Add(e.Message);}
+        }
+        throw new IOException("WinUSB недоступен. Используйте встроенный CLI. "+string.Join("; ",errors));
+    }
+    static bool IsTarget(string text)=>Regex.IsMatch(text,@"(?i)vid_2207&pid_330e(?=[&#\\]|$)");
+    static IEnumerable<string> Enumerate(Guid guid)
+    {
+        IntPtr set=SetupDiGetClassDevs(ref guid,IntPtr.Zero,IntPtr.Zero,0x12);
+        if(set==new IntPtr(-1))throw Error("SetupDiGetClassDevs");
+        try
+        {
+            for(uint i=0;;i++)
+            {
+                var item=new InterfaceData{Size=(uint)Marshal.SizeOf<InterfaceData>()};
+                if(!SetupDiEnumDeviceInterfaces(set,IntPtr.Zero,ref guid,i,ref item))
+                {if(Marshal.GetLastWin32Error()==259)yield break;throw Error("EnumDeviceInterfaces");}
+                SetupDiGetDeviceInterfaceDetail(set,ref item,IntPtr.Zero,0,out uint needed,IntPtr.Zero);
+                if(needed<8||needed>65536)throw new IOException("Invalid device path length.");
+                IntPtr buf=Marshal.AllocHGlobal((int)needed);
+                try
+                {
+                    Marshal.WriteInt32(buf,IntPtr.Size==8?8:6);
+                    if(!SetupDiGetDeviceInterfaceDetail(set,ref item,buf,needed,out _,IntPtr.Zero))throw Error("DeviceInterfaceDetail");
+                    string? path=Marshal.PtrToStringUni(IntPtr.Add(buf,4));
+                    if(!string.IsNullOrWhiteSpace(path))yield return path;
+                }
+                finally{Marshal.FreeHGlobal(buf);}
+            }
+        }
+        finally{SetupDiDestroyDeviceInfoList(set);}
+    }
+    public void Send(byte[] data)
+    {
+        if(!WinUsb_WritePipe(handle,output,data,(uint)data.Length,out uint done,IntPtr.Zero))throw Error("Bulk OUT");
+        if(done!=data.Length)throw new IOException("Short bulk write.");
+    }
+    public byte[] Receive(int maximum)
+    {
+        if(maximum<=0||maximum>65536)throw new ArgumentOutOfRangeException(nameof(maximum));
+        byte[] data=new byte[maximum];
+        if(!WinUsb_ReadPipe(handle,input,data,(uint)data.Length,out uint done,IntPtr.Zero))throw Error("Bulk IN");
+        if(done>data.Length)throw new IOException("Invalid bulk read length.");
+        Array.Resize(ref data,(int)done);return data;
+    }
+    public void Dispose(){if(handle!=IntPtr.Zero){WinUsb_Free(handle);handle=IntPtr.Zero;}file.Dispose();}
+    static Win32Exception Error(string name)=>new(Marshal.GetLastWin32Error(),name+" (Win32 "+Marshal.GetLastWin32Error()+")");
+    [StructLayout(LayoutKind.Sequential)] struct InterfaceData{public uint Size;public Guid Guid;public uint Flags;public IntPtr Reserved;}
+    [StructLayout(LayoutKind.Sequential,Pack=1)] struct Descriptor{public byte Length,DescriptorType,InterfaceNumber,AlternateSetting,NumEndpoints,InterfaceClass,InterfaceSubClass,InterfaceProtocol,Interface;}
+    [StructLayout(LayoutKind.Sequential)] struct Pipe{public int PipeType;public byte PipeId;public ushort MaximumPacketSize;public byte Interval;}
+    [DllImport("setupapi.dll",SetLastError=true,CharSet=CharSet.Unicode)] static extern IntPtr SetupDiGetClassDevs(ref Guid guid,IntPtr enumerator,IntPtr hwnd,uint flags);
+    [DllImport("setupapi.dll",SetLastError=true)] static extern bool SetupDiEnumDeviceInterfaces(IntPtr set,IntPtr dev,ref Guid guid,uint index,ref InterfaceData item);
+    [DllImport("setupapi.dll",SetLastError=true,CharSet=CharSet.Unicode)] static extern bool SetupDiGetDeviceInterfaceDetail(IntPtr set,ref InterfaceData item,IntPtr detail,uint size,out uint needed,IntPtr dev);
+    [DllImport("setupapi.dll",SetLastError=true)] static extern bool SetupDiDestroyDeviceInfoList(IntPtr set);
+    [DllImport("kernel32.dll",SetLastError=true,CharSet=CharSet.Unicode)] static extern SafeFileHandle CreateFile(string path,uint access,uint share,IntPtr security,uint creation,uint flags,IntPtr template);
+    [DllImport("winusb.dll",SetLastError=true)] static extern bool WinUsb_Initialize(SafeFileHandle file,out IntPtr handle);
+    [DllImport("winusb.dll",SetLastError=true)] static extern bool WinUsb_Free(IntPtr handle);
+    [DllImport("winusb.dll",SetLastError=true)] static extern bool WinUsb_QueryInterfaceSettings(IntPtr handle,byte alt,out Descriptor desc);
+    [DllImport("winusb.dll",SetLastError=true)] static extern bool WinUsb_QueryPipe(IntPtr handle,byte alt,byte index,out Pipe pipe);
+    [DllImport("winusb.dll",SetLastError=true)] static extern bool WinUsb_SetPipePolicy(IntPtr handle,byte pipe,uint policy,uint length,ref uint value);
+    [DllImport("winusb.dll",SetLastError=true)] static extern bool WinUsb_WritePipe(IntPtr handle,byte pipe,[In] byte[] data,uint length,out uint transferred,IntPtr overlapped);
+    [DllImport("winusb.dll",SetLastError=true)] static extern bool WinUsb_ReadPipe(IntPtr handle,byte pipe,[Out] byte[] data,uint length,out uint transferred,IntPtr overlapped);
+}

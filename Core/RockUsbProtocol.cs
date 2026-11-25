@@ -1,0 +1,84 @@
+using System.Buffers.Binary;
+using System.Security.Cryptography;
+
+namespace PolarisFlashTool;
+
+// Independent read-only implementation of the RockUSB BOT wire format.
+// Protocol reference: https://github.com/rockchip-linux/rkdeveloptool/blob/master/RKComm.h
+// and RKComm.cpp. No write, erase, efuse, reset or generic command API exposed.
+internal interface IRockUsbBulk
+{
+    void Send(byte[] data);
+    byte[] Receive(int maximum);
+}
+internal sealed class RockUsbProtocol(IRockUsbBulk io)
+{
+    const uint CbwSignature=0x43425355, CswSignature=0x53425355;
+    bool failed;
+    public byte[] ChipInfo()=>Query(0x1b,16,16);
+    public byte[] FlashId()=>Query(0x01,5,5);
+    public byte[] FlashInfo()=>Query(0x1a,11,512,minimum:11);
+    public byte[] Capability()=>Query(0xaa,8,8);
+    public byte[] ReadLba(uint start,ushort count)
+    {
+        if(count==0||count>128||(ulong)start+count>(1UL<<32))throw new ArgumentOutOfRangeException(nameof(count));
+        return Query(0x14,count*512,count*512,start,count);
+    }
+    static byte[] Packet(byte opcode,uint tag,int size,uint address,ushort count)
+    {
+        byte[] b=new byte[31];
+        BinaryPrimitives.WriteUInt32LittleEndian(b,CbwSignature);
+        BinaryPrimitives.WriteUInt32LittleEndian(b.AsSpan(4),tag);
+        BinaryPrimitives.WriteUInt32LittleEndian(b.AsSpan(8),checked((uint)size));
+        b[12]=0x80;b[14]=(byte)(opcode==0x14?10:6);b[15]=opcode;
+        BinaryPrimitives.WriteUInt32BigEndian(b.AsSpan(17),address);
+        BinaryPrimitives.WriteUInt16BigEndian(b.AsSpan(22),count);
+        return b;
+    }
+    byte[] Query(byte opcode,int size,int maximum,uint address=0,ushort count=0,int minimum=0)
+    {
+        if(failed)throw new IOException("RockUSB session invalid; reconnect before further commands.");
+        try
+        {
+            uint tag=BinaryPrimitives.ReadUInt32LittleEndian(RandomNumberGenerator.GetBytes(4));
+            io.Send(Packet(opcode,tag,size,address,count));
+            byte[] data=io.Receive(maximum);
+            if(data.Length<(minimum==0?size:minimum)||data.Length>maximum)throw new IOException("Unexpected RockUSB response size.");
+            if(data.Length==13&&BinaryPrimitives.ReadUInt32LittleEndian(data)==CswSignature)throw new IOException("RockUSB returned status instead of data.");
+            byte[] status=io.Receive(13);
+            if(status.Length!=13||BinaryPrimitives.ReadUInt32LittleEndian(status)!=CswSignature||
+                BinaryPrimitives.ReadUInt32LittleEndian(status.AsSpan(4))!=tag||status[12]!=0||
+                BinaryPrimitives.ReadUInt32LittleEndian(status.AsSpan(8))!=0)throw new IOException("RockUSB CSW invalid, failed or incomplete.");
+            return data;
+        }
+        catch{failed=true;throw;}
+    }
+    public static void SelfTest()
+    {
+        var b=Packet(0x14,0x12345678,1024,0x01020304,2);
+        if(Convert.ToHexString(b)!="55534243785634120004000080000A14000102030400000200000000000000")throw new Exception("CBW encoding");
+        var good=new Fake();var usb=new RockUsbProtocol(good);
+        if(usb.ChipInfo().Length!=16||usb.FlashInfo().Length!=11||usb.ReadLba(1,2).Length!=1024)throw new Exception("Read");
+        void Reject(Action a){try{a();}catch(IOException){return;}throw new Exception("Invalid response accepted");}
+        foreach(string mode in new[]{"tag","status","residue","short"})
+        {
+            var bad=new Fake{Mode=mode};var test=new RockUsbProtocol(bad);
+            Reject(()=>test.ChipInfo());Reject(()=>test.ChipInfo());
+            if(bad.Sends!=1)throw new Exception("Failed session reused");
+        }
+    }
+    sealed class Fake:IRockUsbBulk
+    {
+        public string Mode="";
+        public int Sends;
+        byte[] command=[];
+        int phase;
+        public void Send(byte[] data){command=data;phase=0;Sends++;}
+        public byte[] Receive(int maximum)
+        {
+            if(phase++==0)return new byte[Mode=="short"?1:checked((int)BinaryPrimitives.ReadUInt32LittleEndian(command.AsSpan(8)))];
+            byte[] s=new byte[13];BinaryPrimitives.WriteUInt32LittleEndian(s,CswSignature);
+            command.AsSpan(4,4).CopyTo(s.AsSpan(4));if(Mode=="tag")s[4]^=1;if(Mode=="status")s[12]=1;if(Mode=="residue")s[8]=1;return s;
+        }
+    }
+}

@@ -1,4 +1,4 @@
-# Polaris Flash Tool v0.3
+# Polaris Flash Tool v0.4
 
 Windows x64, C# / WinForms / .NET 8, без WSL.
 
@@ -17,3 +17,7 @@ CLI и драйвер проверяются по опубликованным S
 ## v0.3
 
 Поддержка встроенного проверенного пакета: проверка manifest, SHA256, границ и пересечений, полный логический бэкап перед записью, обратное чтение каждого диапазона, журнал. Пока пакет отсутствует, восстановление заблокировано. Ёмкость и ревизию подтверждает оператор. Тесты синтетических пакетов выполняются в CI. Готовый EXE ищите в Actions → Artifacts после успешной сборки. Публичный релиз пока не создаётся без проверки прав на распространение компонентов.
+
+## v0.4 — собственный RockUSB (экспериментальный)
+
+Core/RockUsbProtocol.cs: CBW/CSW, ChipInfo, FlashID, FlashInfo, Capability и чтение LBA по 128 секторов, проверка тега, статуса и остатка. Core/WinUsbTransport.cs: SetupAPI, WinUSB, таймаут, поиск 2207:330E; драйвер не меняется. Если текущий драйвер не WinUSB, используйте прежний CLI. Новый транспорт только читает, не пишет. Синтетические тесты протокола выполняются в CI. Прямой USB не испытан на реальном RK3308. Постоянный Loader/IDB, bad blocks и проверенный дамп ещё необходимы. Ссылки: https://github.com/rockchip-linux/rkdeveloptool ; https://learn.microsoft.com/windows-hardware/drivers/usbcon/using-winusb-api-to-communicate-with-a-usb-device
