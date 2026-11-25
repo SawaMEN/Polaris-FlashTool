@@ -8,7 +8,7 @@ internal static class Program
 {
     [STAThread] static void Main(string[] args)
     {
-        if(args.SequenceEqual(new[]{"--self-test"})){try{RecoveryPackage.SelfTest();RockUsbProtocol.SelfTest();FlashGeometry.SelfTest();PermanentLoader.SelfTest();Environment.ExitCode=0;}catch{Environment.ExitCode=1;}return;}
+        if(args.SequenceEqual(new[]{"--self-test"})){try{RecoveryPackage.SelfTest();RockUsbProtocol.SelfTest();FlashGeometry.SelfTest();PermanentLoader.SelfTest();PartitionLayout.SelfTest();Environment.ExitCode=0;}catch{Environment.ExitCode=1;}return;}
         ApplicationConfiguration.Initialize();
         try { Application.Run(new MainWindow(EmbeddedTools.Open())); }
         catch (Exception ex) { MessageBox.Show(ex.Message, "Polaris Flash Tool"); }
@@ -33,7 +33,7 @@ internal sealed class MainWindow : Form
     public MainWindow(EmbeddedTools embedded)
     {
         assets=embedded;
-        Text="Polaris Flash Tool • RK3308 / USB • v0.5";
+        Text="Polaris Flash Tool • RK3308 / USB • v0.6";
         MinimumSize=new Size(850,650); Size=new Size(1050,800);
         StartPosition=FormStartPosition.CenterScreen; Font=new Font("Segoe UI",10);
         var root=new TableLayoutPanel { Dock=DockStyle.Fill, ColumnCount=1, RowCount=5, Padding=new Padding(12) };
@@ -56,6 +56,9 @@ internal sealed class MainWindow : Form
         diag.Controls.Add(Make("RockUSB: диагностика",NativeDiagnostics));
         diag.Controls.Add(Make("RockUSB: чтение LBA",NativeRead));
         diag.Controls.Add(Make("Постоянный Loader (IDB)",InstallPermanentLoader));
+        diag.Controls.Add(Make("GPT: диагностика USB",InspectDeviceGpt));
+        diag.Controls.Add(Make("GPT: анализ дампа",InspectDumpGpt));
+        diag.Controls.Add(Make("Parameter: анализ файла",InspectParameter));
         root.Controls.Add(diag,0,1);
         var rw=Flow();
         Field(rw,"Начальный LBA",start);Field(rw,"Секторов чтения",count);Field(rw,"Ёмкость, секторов",capacity);
@@ -312,6 +315,64 @@ internal sealed class MainWindow : Form
             File.Move(partial,path);
         });
         Append("SHA256: "+await Hash(path)+"\r\n");
+    }
+    async Task InspectDeviceGpt()
+    {
+        uint cap=await ProbeFlash();
+        capacity.Text=N(cap);
+        string? loc=location;
+        string dir=Path.Combine(Path.GetTempPath(),"Polaris-GPT-"+Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(dir);
+        try
+        {
+            int number=0;
+            async Task<byte[]> Reader(uint lba,uint sectors)
+            {
+                if(location!=loc)throw new IOException("USB-цель изменилась.");
+                string file=Path.Combine(dir,$"range-{number++}.img");
+                await ReadRaw(lba,sectors,file);
+                return await File.ReadAllBytesAsync(file);
+            }
+            string report=await PartitionLayout.InspectGpt(cap,Reader);
+            Append(report+"\r\n");
+        }
+        finally{Directory.Delete(dir,true);}
+    }
+    async Task InspectDumpGpt()
+    {
+        using var d=new OpenFileDialog{Filter="Логический RAW-дамп|*.img;*.bin;*.raw|Все файлы|*.*"};
+        if(d.ShowDialog(this)!=DialogResult.OK)return;
+        string path=d.FileName;
+        string report=await Task.Run(async()=>{
+            using var file=new FileStream(path,FileMode.Open,FileAccess.Read,FileShare.Read);
+            if(file.Length<512*3||file.Length%512!=0||file.Length/512>uint.MaxValue)throw new IOException("Нужен полный логический RAW-дамп с LBA 0, кратный 512 байтам.");
+            uint cap=(uint)(file.Length/512);
+            async Task<byte[]> Reader(uint lba,uint sectors)
+            {
+                if((ulong)lba+sectors>cap)throw new IOException("Чтение за пределами дампа.");
+                byte[] data=new byte[checked((int)sectors*512)];
+                file.Position=(long)lba*512;
+                await file.ReadExactlyAsync(data);
+                return data;
+            }
+            return $"Дамп: {path}\r\n"+await PartitionLayout.InspectGpt(cap,Reader);
+        });
+        Append(report+"\r\n");
+    }
+    async Task InspectParameter()
+    {
+        using var d=new OpenFileDialog{Filter="Rockchip Parameter (текст)|*.txt;*.parameter;parameter|Все файлы|*.*"};
+        if(d.ShowDialog(this)!=DialogResult.OK)return;
+        uint cap=Number(capacity.Text);
+        string path=d.FileName;
+        string report=await Task.Run(()=>{
+            if(new FileInfo(path).Length>1024*1024)throw new IOException("Parameter больше 1 МиБ.");
+            string text=File.ReadAllText(path,new System.Text.UTF8Encoding(false,true));
+            var entries=PartitionLayout.ParseParameter(text,cap);
+            return "Parameter: "+path+"\r\nОбъявленные смещения mtdparts, не подтверждённые абсолютные LBA устройства.\r\n"+
+                PartitionLayout.Format(entries)+"\r\nДля записи требуется проверить базу смещений, тип Flash и соответствие платы.";
+        });
+        Append(report+"\r\n");
     }
     async Task Write()
     {
