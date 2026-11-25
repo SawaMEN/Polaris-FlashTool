@@ -1,4 +1,4 @@
-# Polaris Flash Tool v0.8
+# Polaris Flash Tool v0.9
 
 Windows x64, C# / WinForms / .NET 8, без WSL.
 
@@ -37,3 +37,7 @@ GPT через USB или полный логический RAW-дамп: про
 ## v0.8 — IDB / NAND (диагностика)
 
 Анализ 4 МиБ логических секторов с LBA 0 из RAW или USB (только при подтверждённых Direct LBA / First 4 MiB / Read LBA). Декодирование старого IDB, RC4, CRC16 заголовков и CRC32 загрузочного кода, обнаружение кандидатов; новый формат IDB не декодируется. Анализ физического NAND dump с OOB (данные + OOB каждой страницы, начиная с блока 0) по явно подтверждённой геометрии и расположению BBM; CSV-карта маркеров. Не выполняет ECC, BBT, физическое чтение/запись через USB или установку IDB собственным ядром. FF-маркер не доказывает исправность блока. Синтетические тесты включены в CI. Источники: https://github.com/rockchip-linux/rkdeveloptool/blob/master/DefineHeader.h ; https://github.com/rockchip-linux/rkdeveloptool/blob/master/main.cpp ; https://github.com/rockchip-linux/rkdeveloptool/blob/master/crc.cpp .
+
+## v0.9 — контейнеры Rockchip
+
+Анализ и распаковка BOOT/LDR (таблицы 471/472/Loader, FlashBoot/FlashData/FlashHead, CRC32), RKFW (заголовок, MD5, вложенный Loader и firmware, совпадение поля ChipType), классический RKAF (до 16 записей, CRC32, 32-битные размеры). Извлечение на ПК с безопасными именами, SHA256 и отчётом. Поля адресов в архиве не считаются адресами NAND. Компоненты извлекаются в оригинальном виде, без изменения RC4 или подписи. Не поддержаны расширенные RKAF, SSFW, проверка цифровой подписи и автоматическая установка контейнера. Синтетические тесты включены. Источники: https://github.com/rockchip-linux/rkdeveloptool/blob/master/RKBoot.h ; https://github.com/rockchip-linux/rkdeveloptool/blob/master/RKImage.cpp ; https://github.com/neo-technologies/rockchip-mkbootimg/blob/master/rkafp.h .

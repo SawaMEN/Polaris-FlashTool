@@ -8,7 +8,7 @@ internal static class Program
 {
     [STAThread] static void Main(string[] args)
     {
-        if(args.SequenceEqual(new[]{"--self-test"})){try{RecoveryPackage.SelfTest();RockUsbProtocol.SelfTest();FlashGeometry.SelfTest();PermanentLoader.SelfTest();PartitionLayout.SelfTest();SparseImage.SelfTest();BootArea.SelfTest();PhysicalNand.SelfTest();Environment.ExitCode=0;}catch{Environment.ExitCode=1;}return;}
+        if(args.SequenceEqual(new[]{"--self-test"})){try{RecoveryPackage.SelfTest();RockUsbProtocol.SelfTest();FlashGeometry.SelfTest();PermanentLoader.SelfTest();PartitionLayout.SelfTest();SparseImage.SelfTest();BootArea.SelfTest();PhysicalNand.SelfTest();RockchipContainer.SelfTest();Environment.ExitCode=0;}catch{Environment.ExitCode=1;}return;}
         ApplicationConfiguration.Initialize();
         try { Application.Run(new MainWindow(EmbeddedTools.Open())); }
         catch (Exception ex) { MessageBox.Show(ex.Message, "Polaris Flash Tool"); }
@@ -33,7 +33,7 @@ internal sealed class MainWindow : Form
     public MainWindow(EmbeddedTools embedded)
     {
         assets=embedded;
-        Text="Polaris Flash Tool • RK3308 / USB • v0.8";
+        Text="Polaris Flash Tool • RK3308 / USB • v0.9";
         MinimumSize=new Size(850,650); Size=new Size(1050,800);
         StartPosition=FormStartPosition.CenterScreen; Font=new Font("Segoe UI",10);
         var root=new TableLayoutPanel { Dock=DockStyle.Fill, ColumnCount=1, RowCount=5, Padding=new Padding(12) };
@@ -64,6 +64,8 @@ internal sealed class MainWindow : Form
         diag.Controls.Add(Make("IDB: диагностика USB",InspectBootUsb));
         diag.Controls.Add(Make("IDB: анализ дампа",InspectBootDump));
         diag.Controls.Add(Make("NAND/OOB: карта маркеров",InspectPhysicalNand));
+        diag.Controls.Add(Make("Rockchip: анализ BIN / IMG",()=>InspectRockchip(false)));
+        diag.Controls.Add(Make("Rockchip: распаковать",()=>InspectRockchip(true)));
         root.Controls.Add(diag,0,1);
         var rw=Flow();
         Field(rw,"Начальный LBA",start);Field(rw,"Секторов чтения",count);Field(rw,"Ёмкость, секторов",capacity);
@@ -572,6 +574,31 @@ internal sealed class MainWindow : Form
             return result;
         });
         Append(summary+"\r\nCSV: "+csv+"\r\n");
+    }
+    async Task InspectRockchip(bool extract)
+    {
+        using var d=new OpenFileDialog{Filter="Rockchip Loader / Firmware|*.bin;*.img|Все файлы|*.*"};
+        if(d.ShowDialog(this)!=DialogResult.OK)return;
+        string path=d.FileName;
+        string? target=null;
+        if(extract)
+        {
+            using var folder=new FolderBrowserDialog{Description="Папка для распаковки без записи в USB"};
+            if(folder.ShowDialog(this)!=DialogResult.OK)return;
+            target=folder.SelectedPath;
+        }
+        string report=await Task.Run(()=>{
+            using var input=new FileStream(path,FileMode.Open,FileAccess.Read,FileShare.Read);
+            var package=RockchipContainer.Parse(input);
+            string summary=package.Summary();
+            if(target!=null)
+            {
+                string dir=Path.Combine(target,"Rockchip-"+Guid.NewGuid().ToString("N"));
+                summary+="\r\nРаспаковано: "+RockchipContainer.Extract(input,package,dir);
+            }
+            return summary;
+        });
+        Append(report+"\r\n");
     }
     async Task Write()
     {
