@@ -232,7 +232,7 @@ internal sealed partial class MainWindow
     }
     void BuildInterface()
     {
-        Text="Polaris Flash Tool — v0.32";
+        Text="Polaris Flash Tool — v0.33";
         MinimumSize=new Size(900,620);Size=new Size(1080,740);StartPosition=FormStartPosition.CenterScreen;
         Font=new Font("Segoe UI",10);AutoScaleMode=AutoScaleMode.Dpi;BackColor=Canvas;ForeColor=Ink;
         var shell=new TableLayoutPanel{Dock=DockStyle.Fill,ColumnCount=2,RowCount=1,Margin=new Padding(0)};
@@ -298,6 +298,8 @@ internal sealed partial class MainWindow
         CardActions(Card(recovery,"Отдельный раздел")).Controls.Add(ForRecovery(Make("Выбрать проверенный раздел",()=>RecoverCore(true,true))));
 
         var firmware=Page("Прошивки","");
+        var browser=Card(firmware,"Файлы прошивок","Просмотр и сравнение rootfs, home и userdata без сторонних утилит.");
+        CardActions(browser).Controls.Add(Primary("Просмотреть файлы",BrowseFirmware));
         Group(firmware,"Доступные образы",("Открыть архив модели",InspectDonor),("Сравнить 5004 и 6001",CompareDonors));
         var library=Card(firmware,"Комплект программы");
         var list=new DataGridView{ReadOnly=true,AllowUserToAddRows=false,AllowUserToDeleteRows=false,AllowUserToResizeRows=false,

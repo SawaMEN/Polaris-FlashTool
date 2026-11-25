@@ -27,6 +27,7 @@ internal static class Program
                 {
                     string key=Models.DirectoryName(model);DonorHardwareEvidence.Inspect(Path.Combine(Models.DirectoryFor(extracted.Donors,model),key+"-blocks.zip"),model);
                 }
+                if(args[0]=="--full-runtime-test")FirmwareImage.FullTest(extracted);
                 WindowsUsbInventory.Scan();
                 using(var window=new MainWindow(extracted))window.VerifyConstructedUi();
                 extracted.Cleanup();Environment.ExitCode=0;
