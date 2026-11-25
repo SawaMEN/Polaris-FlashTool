@@ -8,7 +8,7 @@ internal static class Program
 {
     [STAThread] static void Main(string[] args)
     {
-        if(args.Length>=1&&args[0]=="--self-test"){try{RecoveryPackage.SelfTest();RockUsbProtocol.SelfTest();FlashGeometry.SelfTest();PermanentLoader.SelfTest();PartitionLayout.SelfTest();SparseImage.SelfTest();BootArea.SelfTest();PhysicalNand.SelfTest();RockchipContainer.SelfTest();RecoveryPlan.SelfTest();MaskromBoot.SelfTest();NewIdb.SelfTest();DonorArchive.SelfTest();Models.SelfTest();LoaderCatalog.SelfTest();ParameterDump.SelfTest();OperationLimits.SelfTest();LegacyIdbReader.SelfTest();DeviceDiagnostic.SelfTest();CaptureComparison.SelfTest();Environment.ExitCode=0;}catch(Exception e){if(args.Length==2)File.WriteAllText(args[1],e.ToString());Environment.ExitCode=1;}return;}
+        if(args.Length>=1&&args[0]=="--self-test"){try{RecoveryPackage.SelfTest();RockUsbProtocol.SelfTest();FlashGeometry.SelfTest();PermanentLoader.SelfTest();PartitionLayout.SelfTest();SparseImage.SelfTest();BootArea.SelfTest();PhysicalNand.SelfTest();RockchipContainer.SelfTest();RecoveryPlan.SelfTest();MaskromBoot.SelfTest();NewIdb.SelfTest();DonorArchive.SelfTest();Models.SelfTest();LoaderCatalog.SelfTest();ParameterDump.SelfTest();OperationLimits.SelfTest();LegacyIdbReader.SelfTest();DeviceDiagnostic.SelfTest();CaptureComparison.SelfTest();RecoveryDraft.SelfTest();Environment.ExitCode=0;}catch(Exception e){if(args.Length==2)File.WriteAllText(args[1],e.ToString());Environment.ExitCode=1;}return;}
         if(args.Length>=1&&(args[0]=="--asset-test"||args[0]=="--full-asset-test"))
         {
             try{EmbeddedAssetAudit.Check(args[0]=="--full-asset-test");Environment.ExitCode=0;}
@@ -86,7 +86,7 @@ internal sealed class MainWindow : Form
     public MainWindow(EmbeddedTools embedded)
     {
         assets=embedded;
-        Text="Polaris Flash Tool • RK3308 / USB • v0.20";
+        Text="Polaris Flash Tool • RK3308 / USB • v0.21";
         MinimumSize=new Size(920,660); Size=new Size(1120,800);
         StartPosition=FormStartPosition.CenterScreen; Font=new Font("Segoe UI",10);
         AutoScaleMode=AutoScaleMode.Dpi;
@@ -138,7 +138,7 @@ internal sealed class MainWindow : Form
         Hint(backup,"Ручное чтение диапазона LBA доступно на вкладке «LBA». Физический NAND/OOB не равен логическому дампу.");
 
         var firmware=Page("Восстановление","Только отдельный проверенный пакет выбранной модели. Донорские ZIP не являются готовой прошивкой.");
-        Group(firmware,"Подготовка плана (без записи)",("План проверки по захвату",()=>CompareCapture(false)));
+        Group(firmware,"Подготовка плана (без записи)",("План проверки по захвату",()=>CompareCapture(false)),("Редактор черновика пакета",EditDraft),("Проверить черновик с USB",CheckDraft));
         Group(firmware,"Проверка и восстановление",("Встроенная прошивка: проверка",InspectPackage),("Мастер восстановления",()=>RecoverCore(true)),("Восстановить из пакета",Recover));
         Hint(firmware,"Перед записью требуется подтверждение платы, FlashID, ChipInfo, ёмкости и полный логический бэкап.");
         var manual=Page("LBA","Ручные операции с логическими секторами по 512 байт. Не используйте неподтверждённые адреса.");
@@ -160,7 +160,7 @@ internal sealed class MainWindow : Form
         var diag=Page("Диагностика","Проверки структуры разделов, загрузочной области и файловых контейнеров.");
         Group(diag,"GPT / Parameter",("GPT: диагностика USB",InspectDeviceGpt),("GPT: анализ дампа",InspectDumpGpt),("Parameter: анализ файла",InspectParameter),("GPT: создать файлы ремонта",ExportGptRepair));
         Group(diag,"Физический дамп",("NAND/OOB: карта маркеров",()=>InspectPhysicalNand(false)),("NAND/OOB: сравнить два дампа",()=>InspectPhysicalNand(true)),("IDB: чтение 528 байт (WinUSB)",CaptureLegacyIdb));
-        Group(diag,"Форматы образов",("Sparse IMG → RAW",ConvertSparse),("Rockchip: анализ BIN / IMG",()=>InspectRockchip(false)),("Rockchip: распаковать",()=>InspectRockchip(true)));
+        Group(diag,"Форматы образов",("Анализ отдельного IMG",InspectSingleImage),("Sparse IMG → RAW",ConvertSparse),("Rockchip: анализ BIN / IMG",()=>InspectRockchip(false)),("Rockchip: распаковать",()=>InspectRockchip(true)));
 
         var catalog=Page("База прошивок","Каталоги хранятся отдельно от проверенных пакетов восстановления.");
         Group(catalog,"Комплект программы",("Проверить все встроенные файлы",CheckRuntime));
@@ -181,6 +181,86 @@ internal sealed class MainWindow : Form
         foreach(var t in new[]{image,start,capacity}) t.TextChanged+=(_,_)=>confirmed.Checked=false;
         FormClosing+=(_,e)=>{if(busy){e.Cancel=true;MessageBox.Show("Дождитесь завершения операции. Не отключайте USB.");}};
         Append("Подключите только один Rockchip (2207:330E). Закройте RKDevTool. Адреса Polaris не заданы. Сектор 512 байт.\r\n");
+    }
+    async Task InspectSingleImage()
+    {
+        using var d=new OpenFileDialog{Filter="IMG / BIN / RAW|*.img;*.bin;*.raw|Все файлы|*.*"};
+        if(d.ShowDialog(this)!=DialogResult.OK)return;
+        string path=d.FileName;
+        var p=await Task.Run(()=>{
+            using var input=File.OpenRead(path);
+            if(input.Length==0||input.Length%512!=0||input.Length/512>uint.MaxValue)throw new IOException("Нужен файл, кратный 512 байтам; контейнеры анализируйте отдельно.");
+            return CaptureComparison.Observe(input,Path.GetFileName(path),0,(uint)(input.Length/512));
+        });
+        Append($"{p.Name}: {p.Bytes} байт, {p.Sectors} секторов; {p.Format}\r\nSHA256 {p.Sha256}\r\nСигнатура не подтверждает целостность, адрес или совместимость.\r\n");
+    }
+    async Task EditDraft()
+    {
+        string model=SelectedModel();
+        using var form=new Form{Text="Редактор черновика — "+model,Size=new Size(970,670),StartPosition=FormStartPosition.CenterParent};
+        var root=new TableLayoutPanel{Dock=DockStyle.Fill,ColumnCount=1,RowCount=4,Padding=new Padding(10)};
+        root.RowStyles.Add(new RowStyle(SizeType.AutoSize));root.RowStyles.Add(new RowStyle(SizeType.Percent,100));root.RowStyles.Add(new RowStyle(SizeType.AutoSize));root.RowStyles.Add(new RowStyle(SizeType.AutoSize));form.Controls.Add(root);
+        var meta=Flow();
+        TextBox FieldBox(string name,int width){var box=new TextBox{Width=width};Field(meta,name,box);return box;}
+        var board=FieldBox("Маркировка платы",180);var source=FieldBox("Источник оригинальных IMG",250);meta.SetFlowBreak(source,true);
+        var cap=FieldBox("Ёмкость (сект.)",120);var flash=FieldBox("FlashID (10 hex)",120);var chip=FieldBox("ChipInfo (32 hex)",290);
+        root.Controls.Add(meta,0,0);
+        var grid=new DataGridView{Dock=DockStyle.Fill,AllowUserToAddRows=false,AllowUserToDeleteRows=true,AutoSizeColumnsMode=DataGridViewAutoSizeColumnsMode.Fill,SelectionMode=DataGridViewSelectionMode.FullRowSelect,MultiSelect=false};
+        grid.Columns.Add("Name","Раздел");grid.Columns.Add("Lba","Начальный LBA");grid.Columns.Add("Sectors","Секторов");grid.Columns.Add("Path","Путь к RAW IMG");grid.Columns[3].ReadOnly=true;grid.Columns[3].FillWeight=220;
+        root.Controls.Add(grid,0,1);
+        var actions=Flow();
+        var add=new Button{Text="Добавить IMG",AutoSize=true};
+        add.Click+=(_,_)=>{
+            using var d=new OpenFileDialog{Filter="RAW IMG|*.img;*.bin;*.raw",Multiselect=true};
+            if(d.ShowDialog(form)!=DialogResult.OK)return;
+            foreach(string path in d.FileNames)
+            {
+                long n=new FileInfo(path).Length;
+                if(n<=0||n%512!=0||n/512>uint.MaxValue||grid.Rows.Count>=128){MessageBox.Show(form,"Недопустимый размер или превышен лимит 128.");break;}
+                grid.Rows.Add(Path.GetFileNameWithoutExtension(path),"",(n/512).ToString(CultureInfo.InvariantCulture),path);
+            }
+        };
+        var del=new Button{Text="Удалить строку",AutoSize=true};del.Click+=(_,_)=>{if(grid.CurrentRow!=null)grid.Rows.Remove(grid.CurrentRow);};
+        var ok=new Button{Text="Сохранить черновик",AutoSize=true,DialogResult=DialogResult.OK};
+        actions.Controls.Add(add);actions.Controls.Add(del);actions.Controls.Add(ok);root.Controls.Add(actions,0,2);
+        root.Controls.Add(new Label{Text="Адреса вводятся вручную по подтверждённой разметке. Не используйте чужие home/userdata. Черновик не разрешает запись.",AutoSize=true,MaximumSize=new Size(880,0)},0,3);
+        if(form.ShowDialog(this)!=DialogResult.OK)return;
+        grid.EndEdit();
+        var rows=grid.Rows.Cast<DataGridViewRow>().Select(r=>new DraftInput(Convert.ToString(r.Cells[0].Value)??"",Number(Convert.ToString(r.Cells[1].Value)??""),Number(Convert.ToString(r.Cells[2].Value)??""),Convert.ToString(r.Cells[3].Value)??"")).ToArray();
+        string boardText=board.Text.Trim(),sourceText=source.Text.Trim(),flashText=flash.Text.Trim(),chipText=chip.Text.Trim();uint capacityValue=Number(cap.Text);
+        using var folder=new FolderBrowserDialog{Description="Локальная папка для черновика (не публиковать приватные данные)"};
+        if(folder.ShowDialog(this)!=DialogResult.OK)return;
+        string dir=Path.Combine(folder.SelectedPath,Models.DirectoryName(model)+"-draft-"+Guid.NewGuid().ToString("N"));
+        var draft=await Task.Run(()=>RecoveryDraft.Create(dir,model,boardText,sourceText,capacityValue,flashText,chipText,rows,x=>Append(x+"\r\n")));
+        Append(draft.Summary()+"\r\nЧерновик: "+dir+"\r\n");
+    }
+    async Task CheckDraft()
+    {
+        string model=SelectedModel();
+        using var d=new OpenFileDialog{Filter="Черновик|draft.json"};
+        if(d.ShowDialog(this)!=DialogResult.OK)return;
+        string path=d.FileName;
+        var draft=await Task.Run(()=>RecoveryDraft.Open(path,model));
+        confirmed.Checked=false;
+        var identity=await ReadRecoveryIdentity();
+        if(usbMode!="Loader"||!DeviceDiagnostic.CanRead(identity))throw new IOException("Не подтверждён Loader и прямой доступ к LBA.");
+        string temp=Path.Combine(Path.GetTempPath(),"Polaris-draft-check-"+Guid.NewGuid().ToString("N"));Directory.CreateDirectory(temp);
+        try
+        {
+            int index=0;
+            async Task<byte[]> ReadRange(uint lba,uint sectors)
+            {
+                if(!DeviceDiagnostic.Same(identity,await ReadRecoveryIdentity())||usbMode!="Loader")throw new IOException("USB изменился.");
+                string file=Path.Combine(temp,$"{index++}.img");await ReadRaw(lba,sectors,file);
+                if(!DeviceDiagnostic.Same(identity,await ReadRecoveryIdentity())||usbMode!="Loader")throw new IOException("USB изменился.");
+                byte[] bytes=await File.ReadAllBytesAsync(file);File.Delete(file);return bytes;
+            }
+            IReadOnlyList<LayoutPartition> gpt;
+            try{gpt=await PartitionLayout.ReadConfirmedGpt(identity.Capacity,ReadRange);}
+            catch(InvalidDataException e){Append("GPT не подтверждена: "+e.Message+"\r\n");gpt=Array.Empty<LayoutPartition>();}
+            Append(draft.Assess(identity,gpt)+"\r\n");
+        }
+        finally{InvalidateUsb();try{Directory.Delete(temp,true);}catch{}}
     }
     async Task CompareCapture(bool raw)
     {

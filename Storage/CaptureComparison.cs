@@ -34,7 +34,7 @@ internal static class CaptureComparison
         if(h.Length>=1082&&h[1080]==0x53&&h[1081]==0xef)return "ext2/3/4 (сигнатура)";
         return "RAW / неизвестно";
     }
-    static ObservedPartition Observe(Stream input,string name,uint lba,uint sectors)
+    internal static ObservedPartition Observe(Stream input,string name,uint lba,uint sectors)
     {
         long size=(long)sectors*512,left=size;
         int headSize=(int)Math.Min(size,4096);
