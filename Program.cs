@@ -8,7 +8,7 @@ internal static class Program
 {
     [STAThread] static void Main(string[] args)
     {
-        if(args.SequenceEqual(new[]{"--self-test"})){try{RecoveryPackage.SelfTest();RockUsbProtocol.SelfTest();Environment.ExitCode=0;}catch{Environment.ExitCode=1;}return;}
+        if(args.SequenceEqual(new[]{"--self-test"})){try{RecoveryPackage.SelfTest();RockUsbProtocol.SelfTest();FlashGeometry.SelfTest();PermanentLoader.SelfTest();Environment.ExitCode=0;}catch{Environment.ExitCode=1;}return;}
         ApplicationConfiguration.Initialize();
         try { Application.Run(new MainWindow(EmbeddedTools.Open())); }
         catch (Exception ex) { MessageBox.Show(ex.Message, "Polaris Flash Tool"); }
@@ -26,12 +26,14 @@ internal sealed class MainWindow : Form
     readonly List<Button> buttons = new();
     readonly Label status = new() { AutoSize=true, Text="Готово" };
     string? location;
+    uint liveCapacity;
+    bool permanentAttempted;
     bool busy;
     const uint Sector=512;
     public MainWindow(EmbeddedTools embedded)
     {
         assets=embedded;
-        Text="Polaris Flash Tool • RK3308 / USB • v0.4";
+        Text="Polaris Flash Tool • RK3308 / USB • v0.5";
         MinimumSize=new Size(850,650); Size=new Size(1050,800);
         StartPosition=FormStartPosition.CenterScreen; Font=new Font("Segoe UI",10);
         var root=new TableLayoutPanel { Dock=DockStyle.Fill, ColumnCount=1, RowCount=5, Padding=new Padding(12) };
@@ -46,13 +48,14 @@ internal sealed class MainWindow : Form
         diag.Controls.Add(Make("Найти USB",Identify));
         diag.Controls.Add(Make("Справка CLI",async()=>{await Run(new[]{"-h"},false);}));
         diag.Controls.Add(Make("Загрузить Loader",Load));
-        diag.Controls.Add(Make("Чип / Flash",async()=>{await Identify();await Run(Target("rci"));await Run(Target("rfi"));}));
+        diag.Controls.Add(Make("Чип / Flash",DiagnoseFlash));
         diag.Controls.Add(Make("Разделы (PL)",async()=>{await Identify();await Run(Target("pl"));}));
         diag.Controls.Add(Make("Перезагрузка",async()=>{await Identify();if(Ask("Перезагрузить устройство?")) await Run(Target("rd"));}));
         diag.Controls.Add(Make("Встроенная прошивка: проверка",InspectPackage));
         diag.Controls.Add(Make("Восстановить из пакета",Recover));
         diag.Controls.Add(Make("RockUSB: диагностика",NativeDiagnostics));
         diag.Controls.Add(Make("RockUSB: чтение LBA",NativeRead));
+        diag.Controls.Add(Make("Постоянный Loader (IDB)",InstallPermanentLoader));
         root.Controls.Add(diag,0,1);
         var rw=Flow();
         Field(rw,"Начальный LBA",start);Field(rw,"Секторов чтения",count);Field(rw,"Ёмкость, секторов",capacity);
@@ -99,7 +102,7 @@ internal sealed class MainWindow : Form
     }
     async Task Identify()
     {
-        location=null;
+        location=null;liveCapacity=0;
         string output=await Run(new[]{"ld"});
         var devices=Regex.Matches(output,@"(?im)^\s*DevNo\s*=.*$").Cast<Match>().Select(x=>x.Value).ToArray();
         if(devices.Length!=1)throw new IOException("Нужен ровно один Rockchip с распознаваемой строкой DevNo.");
@@ -130,9 +133,81 @@ internal sealed class MainWindow : Form
     }
     static string N(uint n)=>"0x"+n.ToString("X",CultureInfo.InvariantCulture);
     void Range(uint lba,uint sectors){uint cap=Number(capacity.Text);if(sectors==0||cap==0||(ulong)lba+sectors>cap)throw new IOException("Диапазон вне ёмкости.");}
-    async Task RequireFlash(){await Identify();if(string.IsNullOrWhiteSpace(await Run(Target("rfi"))))throw new IOException("Нет ответа FlashInfo.");}
+    async Task<uint> ProbeFlash()
+    {
+        await Identify();
+        liveCapacity=FlashGeometry.ParseCliCapacity(await Run(Target("rfi")));
+        Append($"Ёмкость по USB: {liveCapacity} секторов, {(ulong)liveCapacity*512} байт\r\n");
+        return liveCapacity;
+    }
+    async Task DiagnoseFlash()
+    {
+        uint cap=await ProbeFlash();
+        capacity.Text=N(cap);
+        await Run(Target("rci"));
+        await Run(Target("rid"));
+        await Run(Target("rcb"));
+    }
+    async Task RequireFlash()
+    {
+        uint declared=Number(capacity.Text);
+        if(await ProbeFlash()!=declared)throw new IOException("Указанная ёмкость не совпадает с FlashInfo. Выполните Чип / Flash.");
+    }
+    void LiveRange(uint lba,uint sectors)
+    {
+        if(liveCapacity==0||sectors==0||(ulong)lba+sectors>liveCapacity)throw new IOException("Диапазон не подтверждён живым FlashInfo.");
+    }
+    async Task InstallPermanentLoader()
+    {
+        // UL is not DB. Never reuse the generic RAM loader as a permanent loader.
+        if(permanentAttempted)throw new IOException("UL уже запускался в этой сессии. Проверьте журнал и состояние устройства; автоматического повтора нет.");
+        var package=await Task.Run(()=>PermanentLoader.Open(assets.Firmware));
+        Append(package.Summary()+"\r\n");
+        if(!confirmed.Checked)throw new IOException("Подтвердите физическую ревизию платы, тип Flash и совместимость загрузчика.");
+        await RequireFlash();
+        if(liveCapacity!=package.Profile.CapacitySectors)throw new IOException("Ёмкость не соответствует профилю.");
+        string? loc=location;
+        string flashId=FlashGeometry.ParseCliFlashId(await Run(Target("rid")));
+        if(!string.Equals(flashId,package.Profile.FlashId,StringComparison.OrdinalIgnoreCase))throw new IOException("FlashID не соответствует профилю.");
+        string chip=await Run(Target("rci"));
+        if(!FlashGeometry.ParseCliChipInfo(chip).Equals(package.Profile.ChipInfo,StringComparison.OrdinalIgnoreCase))throw new IOException("ChipInfo не соответствует профилю.");
+        string help=await Run(new[]{"-h"},false);
+        if(!PermanentLoader.SupportsNoReset(help))throw new IOException("CLI не подтвердил UL с -noreset. Постоянная запись заблокирована.");
+        if(!Ask("Сверьте плату: "+package.Profile.Board+"\r\nИсточник: "+package.Profile.Source+"\r\nUL записывает постоянный загрузчик/IDB, не только RAM. Создать полный логический бэкап?"))return;
+        string dir=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments),"PolarisFlashTool","Loader_"+Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(dir);
+        string backup=Path.Combine(dir,"before-full.img");
+        await ReadRaw(0,package.Profile.CapacitySectors,backup);
+        string journal=Path.Combine(dir,"loader-operation.txt");
+        await File.WriteAllTextAsync(journal,package.Summary()+"\r\nLogical backup SHA256: "+await Hash(backup)+"\r\nLocation: "+loc+"\r\n");
+        Append("Логический бэкап сохранён; физические IDB/OOB не входят гарантированно: "+dir+"\r\n");
+        if(!Ask("Начать постоянную запись Loader? Логический дамп не гарантирует восстановление старых IDB. Не отключайте питание и USB."))return;
+        using var source=new FileStream(package.Path,FileMode.Open,FileAccess.Read,FileShare.Read);
+        if(!string.Equals(await Hash(package.Path),package.Profile.Sha256,StringComparison.OrdinalIgnoreCase))throw new IOException("Loader изменился.");
+        await RequireFlash();
+        if(location!=loc||liveCapacity!=package.Profile.CapacitySectors||
+            !FlashGeometry.ParseCliFlashId(await Run(Target("rid"))).Equals(flashId,StringComparison.OrdinalIgnoreCase)||
+            !FlashGeometry.ParseCliChipInfo(await Run(Target("rci"))).Equals(package.Profile.ChipInfo,StringComparison.OrdinalIgnoreCase))
+            throw new IOException("Цель изменилась перед UL.");
+        permanentAttempted=true;confirmed.Checked=false;
+        await File.AppendAllTextAsync(journal,"UL START\r\n");
+        try
+        {
+            string report=await Run(Target("ul",package.Path,"-noreset"));
+            await File.AppendAllTextAsync(journal,report+"\r\n");
+            if(!Regex.IsMatch(report,@"(?i)\b(?:success(?:ful(?:ly)?)?|succeed(?:ed)?)\b"))throw new IOException("Нет явного подтверждения UL.");
+            await File.AppendAllTextAsync(journal,"UL CLI SUCCESS; IDB physical readback and boot unverified\r\n");
+            Append("CLI сообщил успех UL. Физическая проверка IDB и загрузка не подтверждены. Не повторяйте UL автоматически.\r\n");
+        }
+        catch
+        {
+            await File.AppendAllTextAsync(journal,"UL result uncertain; do not retry automatically\r\n");
+            throw;
+        }
+    }
     async Task ReadRaw(uint lba,uint sectors,string path)
     {
+        LiveRange(lba,sectors);
         long expected=(long)sectors*Sector;
         if(File.Exists(path))throw new IOException("Файл уже существует.");
         if(new DriveInfo(Path.GetPathRoot(path)!).AvailableFreeSpace<expected)throw new IOException("Недостаточно места.");
@@ -178,10 +253,11 @@ internal sealed class MainWindow : Form
         {
             using var source=new FileStream(part.Path,FileMode.Open,FileAccess.Read,FileShare.Read);
             if(!string.Equals(await Hash(part.Path),part.Entry.Sha256,StringComparison.OrdinalIgnoreCase))throw new IOException("Изменился образ: "+part.Entry.File);
-            await Identify();if(location!=loc)throw new IOException("USB-цель изменилась.");
+            await RequireFlash();if(location!=loc)throw new IOException("USB-цель изменилась.");
+            LiveRange(part.Entry.Lba,part.Entry.Sectors);
             await File.AppendAllTextAsync(journal,"START "+part.Entry.File+"\r\n");
             await Run(Target("wl",N(part.Entry.Lba),part.Path));
-            await Identify();if(location!=loc)throw new IOException("USB-цель изменилась после записи.");
+            await RequireFlash();if(location!=loc)throw new IOException("USB-цель изменилась после записи.");
             string check=Path.Combine(dir,$"verify-{done:D3}.img");
             await ReadRaw(part.Entry.Lba,part.Entry.Sectors,check);
             if(!string.Equals(await Hash(check),part.Entry.Sha256,StringComparison.OrdinalIgnoreCase))throw new IOException("Проверка SHA256 не прошла. Не перезагружайте. Копия: "+dir);
@@ -194,13 +270,16 @@ internal sealed class MainWindow : Form
     async Task NativeDiagnostics()
     {
         Append("Экспериментальный WinUSB, без записи. Закройте RKDevTool.\r\n");
-        string result=await Task.Run(()=>{
+        var result=await Task.Run(()=>{
             using var transport=WinUsbTransport.OpenSingle();
             var usb=new RockUsbProtocol(transport);
-            return "ChipInfo: "+Convert.ToHexString(usb.ChipInfo())+"\r\nFlashID: "+Convert.ToHexString(usb.FlashId())+
-                "\r\nFlashInfo: "+Convert.ToHexString(usb.FlashInfo())+"\r\nCapability: "+Convert.ToHexString(usb.Capability());
+            var chip=usb.ChipInfo();var id=usb.FlashId();var info=usb.FlashInfo();
+            var geometry=FlashGeometry.Parse(info,id);
+            return (Geometry:geometry, Report:"ChipInfo: "+Convert.ToHexString(chip)+"\r\nFlashID: "+Convert.ToHexString(id)+
+                "\r\nFlashInfo: "+Convert.ToHexString(info)+"\r\n"+geometry.Summary()+"\r\nCapability: "+Convert.ToHexString(usb.Capability()));
         });
-        Append(result+"\r\n");
+        capacity.Text=N(result.Geometry.Sectors);
+        Append(result.Report+"\r\n");
     }
     async Task NativeRead()
     {
@@ -214,7 +293,9 @@ internal sealed class MainWindow : Form
             using var transport=WinUsbTransport.OpenSingle();
             var usb=new RockUsbProtocol(transport);
             byte[] info=usb.FlashInfo();
-            Append("FlashInfo: "+Convert.ToHexString(info)+"\r\n");
+            var g=FlashGeometry.Parse(info,usb.FlashId());
+            if((ulong)lba+sectors>g.Sectors)throw new IOException("Диапазон превышает ёмкость FlashInfo.");
+            Append(g.Summary()+"\r\n");
             string partial=path+".partial";
             using(var output=new FileStream(partial,FileMode.CreateNew,FileAccess.Write,FileShare.None))
             {
@@ -251,9 +332,10 @@ internal sealed class MainWindow : Form
         await File.WriteAllTextAsync(Path.Combine(dir,"operation.txt"),$"Source: {file}\r\nLBA: {lba}\r\nCount: {sectors}\r\nSource SHA256: {hash}\r\nBackup SHA256: {oldHash}\r\nLocation: {loc}");
         Append("Резервная копия: "+before+"\r\n");
         if(!Ask("Копия сохранена. Начать необратимую запись?"))return;
-        await Identify();if(location!=loc)throw new IOException("USB-цель изменилась.");
+        await RequireFlash();if(location!=loc)throw new IOException("USB-цель изменилась.");
+        LiveRange(lba,sectors);
         await Run(Target("wl",N(lba),file));
-        await Identify();if(location!=loc)throw new IOException("USB-цель изменилась после записи.");
+        await RequireFlash();if(location!=loc)throw new IOException("USB-цель изменилась после записи.");
         await ReadRaw(lba,sectors,after);string actual=await Hash(after);
         await File.AppendAllTextAsync(Path.Combine(dir,"operation.txt"),"\r\nReadback SHA256: "+actual);
         if(actual!=hash)throw new IOException("SHA256 не совпал. Не перезагружайте. Копия: "+before);
