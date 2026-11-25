@@ -199,7 +199,7 @@ internal sealed partial class MainWindow
     }
     void BuildInterface()
     {
-        Text="Polaris Flash Tool — v0.29";
+        Text="Polaris Flash Tool — v0.30";
         MinimumSize=new Size(900,620);Size=new Size(1080,740);StartPosition=FormStartPosition.CenterScreen;
         Font=new Font("Segoe UI",10);AutoScaleMode=AutoScaleMode.Dpi;BackColor=Canvas;ForeColor=Ink;
         var shell=new TableLayoutPanel{Dock=DockStyle.Fill,ColumnCount=2,RowCount=1,Margin=new Padding(0)};

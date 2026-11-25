@@ -8,7 +8,7 @@ internal static class Program
 {
     [STAThread] static void Main(string[] args)
     {
-        if(args.Length>=1&&args[0]=="--self-test"){try{RecoveryPackage.SelfTest();RockUsbProtocol.SelfTest();FlashGeometry.SelfTest();PermanentLoader.SelfTest();PartitionLayout.SelfTest();SparseImage.SelfTest();BootArea.SelfTest();PhysicalNand.SelfTest();RockchipContainer.SelfTest();RecoveryPlan.SelfTest();MaskromBoot.SelfTest();NewIdb.SelfTest();DonorArchive.SelfTest();Models.SelfTest();LoaderCatalog.SelfTest();ParameterDump.SelfTest();OperationLimits.SelfTest();LegacyIdbReader.SelfTest();DeviceDiagnostic.SelfTest();CaptureComparison.SelfTest();RecoveryDraft.SelfTest();RawImageGuard.SelfTest();BoundedOutput.SelfTest();WindowsUsbInventory.SelfTest();NativeCapture.SelfTest();ReadTransportSelector.SelfTest();VerifiedWrite.SelfTest();BackupRecord.SelfTest();LegacyIdbEcc.SelfTest();Environment.ExitCode=0;}catch(Exception e){if(args.Length==2)File.WriteAllText(args[1],e.ToString());Environment.ExitCode=1;}return;}
+        if(args.Length>=1&&args[0]=="--self-test"){try{RecoveryPackage.SelfTest();RockUsbProtocol.SelfTest();FlashGeometry.SelfTest();PermanentLoader.SelfTest();PartitionLayout.SelfTest();SparseImage.SelfTest();BootArea.SelfTest();PhysicalNand.SelfTest();RockchipContainer.SelfTest();RecoveryPlan.SelfTest();MaskromBoot.SelfTest();NewIdb.SelfTest();DonorArchive.SelfTest();Models.SelfTest();LoaderCatalog.SelfTest();ParameterDump.SelfTest();OperationLimits.SelfTest();LegacyIdbReader.SelfTest();DeviceDiagnostic.SelfTest();CaptureComparison.SelfTest();RecoveryDraft.SelfTest();RawImageGuard.SelfTest();BoundedOutput.SelfTest();WindowsUsbInventory.SelfTest();NativeCapture.SelfTest();ReadTransportSelector.SelfTest();VerifiedWrite.SelfTest();BackupRecord.SelfTest();LegacyIdbEcc.SelfTest();DonorHardwareEvidence.SelfTest();Environment.ExitCode=0;}catch(Exception e){if(args.Length==2)File.WriteAllText(args[1],e.ToString());Environment.ExitCode=1;}return;}
         if(args.Length>=1&&(args[0]=="--asset-test"||args[0]=="--full-asset-test"))
         {
             try{EmbeddedAssetAudit.Check(args[0]=="--full-asset-test");Environment.ExitCode=0;}
@@ -23,6 +23,10 @@ internal static class Program
                 ApplicationConfiguration.Initialize();
                 extracted=EmbeddedTools.Open();
                 RuntimeReadiness.Check(extracted,args[0]=="--full-runtime-test");
+                if(args[0]=="--full-runtime-test")foreach(string model in new[]{"PVCR 5004","PVCR 6001"})
+                {
+                    string key=Models.DirectoryName(model);DonorHardwareEvidence.Inspect(Path.Combine(Models.DirectoryFor(extracted.Donors,model),key+"-blocks.zip"),model);
+                }
                 WindowsUsbInventory.Scan();
                 using(var window=new MainWindow(extracted))window.VerifyConstructedUi();
                 extracted.Cleanup();Environment.ExitCode=0;
@@ -1180,11 +1184,18 @@ internal sealed partial class MainWindow : Form
         await Task.Run(()=>DonorArchive.Verify(path,catalog,target,s=>Append(s+"\r\n")));
         Append("Все образы совпадают с каталогом. Совместимость с конкретной платой НЕ подтверждена.\r\n"+(target==null?"":"Извлечено: "+target+"\r\n"));
     }
-    Task CompareDonors()
+    async Task CompareDonors()
     {
         DonorCatalog LoadModel(string model)=>DonorArchive.Load(Path.Combine(Models.DirectoryFor(assets.Donors,model),"catalog.json"),model);
         Append(DonorArchive.Compare(LoadModel("PVCR 5004"),LoadModel("PVCR 6001"))+"\r\n");
-        return Task.CompletedTask;
+        foreach(string model in new[]{"PVCR 5004","PVCR 6001"})
+        {
+            string key=Models.DirectoryName(model),path=Path.Combine(Models.DirectoryFor(assets.Donors,model),key+"-blocks.zip");
+            if(!File.Exists(path)){Append(model+": встроенного ZIP нет; аппаратные сведения из ранее исследованного архива.\r\n");continue;}
+            Append(await Task.Run(()=>DonorHardwareEvidence.Inspect(path,model))+"\r\n");
+        }
+        Append(DonorHardwareEvidence.Summary()+"\r\n");
+        ShowJournal(true);
     }
     string? SelectBackupFolder(string title)
     {
