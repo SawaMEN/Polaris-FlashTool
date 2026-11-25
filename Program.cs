@@ -8,7 +8,7 @@ internal static class Program
 {
     [STAThread] static void Main(string[] args)
     {
-        if(args.Length>=1&&args[0]=="--self-test"){try{RecoveryPackage.SelfTest();RockUsbProtocol.SelfTest();FlashGeometry.SelfTest();PermanentLoader.SelfTest();PartitionLayout.SelfTest();SparseImage.SelfTest();BootArea.SelfTest();PhysicalNand.SelfTest();RockchipContainer.SelfTest();RecoveryPlan.SelfTest();MaskromBoot.SelfTest();NewIdb.SelfTest();DonorArchive.SelfTest();Models.SelfTest();LoaderCatalog.SelfTest();ParameterDump.SelfTest();OperationLimits.SelfTest();LegacyIdbReader.SelfTest();DeviceDiagnostic.SelfTest();CaptureComparison.SelfTest();RecoveryDraft.SelfTest();RawImageGuard.SelfTest();BoundedOutput.SelfTest();WindowsUsbInventory.SelfTest();NativeCapture.SelfTest();ReadTransportSelector.SelfTest();VerifiedWrite.SelfTest();BackupRecord.SelfTest();Environment.ExitCode=0;}catch(Exception e){if(args.Length==2)File.WriteAllText(args[1],e.ToString());Environment.ExitCode=1;}return;}
+        if(args.Length>=1&&args[0]=="--self-test"){try{RecoveryPackage.SelfTest();RockUsbProtocol.SelfTest();FlashGeometry.SelfTest();PermanentLoader.SelfTest();PartitionLayout.SelfTest();SparseImage.SelfTest();BootArea.SelfTest();PhysicalNand.SelfTest();RockchipContainer.SelfTest();RecoveryPlan.SelfTest();MaskromBoot.SelfTest();NewIdb.SelfTest();DonorArchive.SelfTest();Models.SelfTest();LoaderCatalog.SelfTest();ParameterDump.SelfTest();OperationLimits.SelfTest();LegacyIdbReader.SelfTest();DeviceDiagnostic.SelfTest();CaptureComparison.SelfTest();RecoveryDraft.SelfTest();RawImageGuard.SelfTest();BoundedOutput.SelfTest();WindowsUsbInventory.SelfTest();NativeCapture.SelfTest();ReadTransportSelector.SelfTest();VerifiedWrite.SelfTest();BackupRecord.SelfTest();LegacyIdbEcc.SelfTest();Environment.ExitCode=0;}catch(Exception e){if(args.Length==2)File.WriteAllText(args[1],e.ToString());Environment.ExitCode=1;}return;}
         if(args.Length>=1&&(args[0]=="--asset-test"||args[0]=="--full-asset-test"))
         {
             try{EmbeddedAssetAudit.Check(args[0]=="--full-asset-test");Environment.ExitCode=0;}
@@ -87,7 +87,7 @@ internal sealed class MainWindow : Form
     public MainWindow(EmbeddedTools embedded)
     {
         assets=embedded;
-        Text="Polaris Flash Tool • RK3308 / USB • v0.27";
+        Text="Polaris Flash Tool • RK3308 / USB • v0.28";
         MinimumSize=new Size(920,660); Size=new Size(1120,800);
         StartPosition=FormStartPosition.CenterScreen; Font=new Font("Segoe UI",10);
         AutoScaleMode=AutoScaleMode.Dpi;
@@ -163,7 +163,7 @@ internal sealed class MainWindow : Form
 
         var diag=Page("Диагностика","Проверки структуры разделов, загрузочной области и файловых контейнеров.");
         Group(diag,"GPT / Parameter",("GPT: диагностика USB",InspectDeviceGpt),("GPT: анализ дампа",InspectDumpGpt),("Parameter: анализ файла",InspectParameter),("GPT: создать файлы ремонта",ExportGptRepair));
-        Group(diag,"Физический дамп",("NAND/OOB: карта маркеров",()=>InspectPhysicalNand(false)),("NAND/OOB: сравнить два дампа",()=>InspectPhysicalNand(true)),("IDB: чтение 528 байт (WinUSB)",CaptureLegacyIdb));
+        Group(diag,"Физический дамп",("NAND/OOB: карта маркеров",()=>InspectPhysicalNand(false)),("NAND/OOB: сравнить два дампа",()=>InspectPhysicalNand(true)),("NAND/OOB: разделить данные и OOB",()=>InspectPhysicalNand(false,true)),("Legacy IDB: проверить BCH 515+13",InspectLegacyEcc),("IDB: чтение 528 байт (WinUSB)",CaptureLegacyIdb));
         Group(diag,"Форматы образов",("Анализ отдельного IMG",InspectSingleImage),("Sparse IMG → RAW",ConvertSparse),("Rockchip: анализ BIN / IMG",()=>InspectRockchip(false)),("Rockchip: распаковать",()=>InspectRockchip(true)));
 
         var catalog=Page("База прошивок","Каталоги хранятся отдельно от проверенных пакетов восстановления.");
@@ -1097,7 +1097,29 @@ internal sealed class MainWindow : Form
         });
         Append(report+"\r\n");
     }
-    async Task InspectPhysicalNand(bool compare)
+    async Task InspectLegacyEcc()
+    {
+        using var d=new OpenFileDialog{Title="Legacy IDB — записи 528 байт",Filter="BIN / RAW|*.bin;*.raw;*.img|Все файлы|*.*"};
+        if(d.ShowDialog(this)!=DialogResult.OK)return;
+        if(!Ask("Подтвердите формат: 515 защищённых байт + 13 байт BCH Rockchip. Длина 528 сама по себе не доказывает формат. Только анализ; исправления не записываются."))return;
+        using var save=new SaveFileDialog{Filter="CSV|*.csv",FileName="legacy-bch.csv"};
+        if(save.ShowDialog(this)!=DialogResult.OK)return;
+        string src=d.FileName,dest=save.FileName;
+        if(File.Exists(dest)||File.Exists(dest+".partial"))throw new IOException("Выберите новый CSV.");
+        string result=await Task.Run(()=>{
+            using var input=File.OpenRead(src);
+            string summary;
+            using(var output=new FileStream(dest+".partial",FileMode.CreateNew,FileAccess.Write,FileShare.None))
+            using(var csv=new StreamWriter(output))
+            {
+                summary=LegacyIdbEcc.Scan(input,csv,(n,total)=>Append($"BCH: {n}/{total}; осталось {total-n}\r\n"));
+                csv.Flush();output.Flush(true);
+            }
+            File.Move(dest+".partial",dest);return summary;
+        });
+        Append(result+"\r\nCSV: "+dest+"\r\n");
+    }
+    async Task InspectPhysicalNand(bool compare,bool export=false)
     {
         using var d=new OpenFileDialog{Filter="Физический NAND dump с OOB|*.bin;*.raw;*.img|Все файлы|*.*"};
         if(d.ShowDialog(this)!=DialogResult.OK)return;
@@ -1135,6 +1157,14 @@ internal sealed class MainWindow : Form
         var layout=new NandDumpLayout(Num(page),Num(oob),Num(pages),Num(offset),Num(width),
             marker.Text.Split(',').Select(x=>checked((int)Number(x))).ToArray());
         string path=d.FileName;
+        if(export)
+        {
+            using var folder=new FolderBrowserDialog{Description="Папка для отдельных физических данных и OOB"};
+            if(folder.ShowDialog(this)!=DialogResult.OK)return;
+            string dir=Path.Combine(folder.SelectedPath,"physical-export-"+Guid.NewGuid().ToString("N"));
+            string result=await Task.Run(()=>{using var input=File.OpenRead(path);return PhysicalNand.Export(input,layout,dir,(n,total)=>Append($"Страниц: {n}/{total}; осталось {total-n}\r\n"));});
+            Append(result+"\r\nЭкспорт: "+dir+"\r\n");return;
+        }
         using var save=new SaveFileDialog{Filter="CSV|*.csv",FileName=compare?"nand-compare.csv":"nand-markers.csv"};
         if(save.ShowDialog(this)!=DialogResult.OK)return;
         string csv=save.FileName;

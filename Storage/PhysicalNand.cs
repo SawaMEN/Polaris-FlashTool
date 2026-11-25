@@ -87,6 +87,50 @@ internal static class PhysicalNand
             $"SHA256 A: {Convert.ToHexString(hashA.GetHashAndReset())}\r\nSHA256 B: {Convert.ToHexString(hashB.GetHashAndReset())}\r\n"+
             "Различия не являются измерением исправленных ECC-битов. Причина может быть в чтении, изменении данных, геометрии или формате. NAND не изменяется.";
     }
+    // Lossless separation, preserving physical ordering and marked blocks.
+    // Neither output represents a logical LBA image or an approved recovery package.
+    public static string Export(Stream input,NandDumpLayout g,string dir,Action<long,long>? progress=null)
+    {
+        Validate(g);
+        long stride=(long)g.PageBytes+g.OobBytes,block=stride*g.PagesPerBlock;
+        if(!input.CanRead||!input.CanSeek||input.Length==0||input.Length%block!=0||input.Length/block>4_000_000)
+            throw new InvalidDataException("Неверный размер физического дампа.");
+        if(Directory.Exists(dir)||File.Exists(dir))throw new IOException("Папка уже существует.");
+        long pages=input.Length/stride;
+        if(new DriveInfo(Path.GetPathRoot(Path.GetFullPath(dir))!).AvailableFreeSpace<checked(input.Length+1024*1024))throw new IOException("Недостаточно места для экспорта.");
+        Directory.CreateDirectory(dir);
+        try
+        {
+            string dataPath=Path.Combine(dir,"physical-data.bin"),oobPath=Path.Combine(dir,"physical-oob.bin");
+            using var sourceHash=System.Security.Cryptography.IncrementalHash.CreateHash(System.Security.Cryptography.HashAlgorithmName.SHA256);
+            using var dataHash=System.Security.Cryptography.IncrementalHash.CreateHash(System.Security.Cryptography.HashAlgorithmName.SHA256);
+            using var oobHash=System.Security.Cryptography.IncrementalHash.CreateHash(System.Security.Cryptography.HashAlgorithmName.SHA256);
+            byte[] buf=new byte[(int)stride];input.Position=0;
+            using(var data=new FileStream(dataPath,FileMode.CreateNew,FileAccess.Write,FileShare.None,1024*1024))
+            using(var oob=new FileStream(oobPath,FileMode.CreateNew,FileAccess.Write,FileShare.None,1024*1024))
+            {
+                for(long i=0;i<pages;i++)
+                {
+                    input.ReadExactly(buf);sourceHash.AppendData(buf);
+                    data.Write(buf,0,g.PageBytes);dataHash.AppendData(buf,0,g.PageBytes);
+                    oob.Write(buf,g.PageBytes,g.OobBytes);oobHash.AppendData(buf,g.PageBytes,g.OobBytes);
+                    if((i+1)%4096==0||i+1==pages)progress?.Invoke(i+1,pages);
+                }
+                data.Flush(true);oob.Flush(true);
+                if(data.Length!=pages*g.PageBytes||oob.Length!=pages*g.OobBytes)throw new IOException("Неполный экспорт.");
+            }
+            string source=Convert.ToHexString(sourceHash.GetHashAndReset()),dh=Convert.ToHexString(dataHash.GetHashAndReset()),oh=Convert.ToHexString(oobHash.GetHashAndReset());
+            // Independently hash the files after flush.
+            using(var data=File.OpenRead(dataPath))if(Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(data))!=dh)throw new IOException("SHA256 data не совпал.");
+            using(var oob=File.OpenRead(oobPath))if(Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(oob))!=oh)throw new IOException("SHA256 OOB не совпал.");
+            string json=System.Text.Json.JsonSerializer.Serialize(new{schema=1,status="physical-only-not-logical",layout=g,pages,sourceSha256=source,dataSha256=dh,oobSha256=oh},
+                new System.Text.Json.JsonSerializerOptions{WriteIndented=true});
+            File.WriteAllText(Path.Combine(dir,"physical-layout.json"),json);
+            File.WriteAllText(Path.Combine(dir,"NOT-FOR-FLASHING.txt"),"Physical page order preserved; OOB separate; no bad block remapping, no ECC correction. Not a logical LBA dump. Do not flash.");
+            return $"Страниц: {pages}/{pages}; осталось: 0.\r\n{json}\r\nФизический порядок сохранён, дефектные блоки не исключены. Это не логический RAW.";
+        }
+        catch{try{Directory.Delete(dir,true);}catch{}throw;}
+    }
     public static void SelfTest()
     {
         var g=new NandDumpLayout(512,16,2,0,1,new[]{0,1});
@@ -104,5 +148,16 @@ internal static class PhysicalNand
         string comparison=Compare(new MemoryStream(bytes),new MemoryStream(other),g,csv);
         if(!comparison.Contains("битовые различия данных: 2; OOB: 1")||!csv.ToString().Contains("0,1,2,1,all_FF,non_FF,1"))throw new Exception("NAND compare");
         Reject(()=>Compare(new MemoryStream(bytes),new MemoryStream(new byte[528]),g,TextWriter.Null));
+        string dir=Path.Combine(Path.GetTempPath(),"Polaris-physical-export-"+Guid.NewGuid().ToString("N"));
+        try
+        {
+            Export(new MemoryStream(bytes),g,dir);
+            byte[] data=File.ReadAllBytes(Path.Combine(dir,"physical-data.bin")),oob=File.ReadAllBytes(Path.Combine(dir,"physical-oob.bin"));
+            if(data.Length!=6*512||oob.Length!=6*16)throw new Exception("Physical export size");
+            for(int i=0;i<6;i++)
+                if(!data.AsSpan(i*512,512).SequenceEqual(bytes.AsSpan(i*528,512))||!oob.AsSpan(i*16,16).SequenceEqual(bytes.AsSpan(i*528+512,16)))
+                    throw new Exception("Physical export ordering");
+        }
+        finally{if(Directory.Exists(dir))Directory.Delete(dir,true);}
     }
 }
