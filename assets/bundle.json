@@ -1,0 +1,34 @@
+{
+  "schema": 1,
+  "tag": "source-assets",
+  "name": "Polaris-FlashTool-assets-with-driver.zip",
+  "bytes": 253142817,
+  "sha256": "2701b30919668a7f812278ed96ee62e27c16c37b7e713bdd9504abc14023f85b",
+  "files": [
+    {
+      "path": "donors/PVCR-5004/PVCR-5004-blocks.zip",
+      "bytes": 96882902,
+      "sha256": "bcacdd46acdc1ec76b88165cb4bf47633ffd440c5a7f51b4acdc0810bd475bdf"
+    },
+    {
+      "path": "donors/PVCR-6001/PVCR-6001-blocks.zip",
+      "bytes": 145897161,
+      "sha256": "27f458f7a7b768c1af9c6485d61563ea04bc64be776086d437d13194c20c6a96"
+    },
+    {
+      "path": "loaders/rk3308_loader_ddr589MHz_uart0_m0_v2.06.136sd.bin",
+      "bytes": 280910,
+      "sha256": "bea6d295ca0f061e83eb98a3033eaa0f71ab6b84f9445aecb44fcf0b4b8e30dd"
+    },
+    {
+      "path": "loaders/rk3308_loader_uart0_m0_emmc_port_support_sd_20190717.bin",
+      "bytes": 260430,
+      "sha256": "3b9b65f1a9e5811f006384ed2c5631665dd21739697ac1854634596019c8000b"
+    },
+    {
+      "path": "drivers/driver.zip",
+      "bytes": 9818623,
+      "sha256": "0d55274b33d41f08dde050091663e52cf9ba858353febc0c590a9eb71fcb2334"
+    }
+  ]
+}

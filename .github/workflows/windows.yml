@@ -1,43 +1,116 @@
-name: Windows build
+name: Windows build and preview release
 on:
   push:
     branches: [main]
   pull_request:
   workflow_dispatch:
+  release:
+    types: [published]
 permissions:
   contents: read
+concurrency:
+  group: windows-build-${{ github.event_name == 'pull_request' && github.ref || 'main' }}
+  cancel-in-progress: false
 jobs:
   build:
+    if: github.event_name != 'release' || github.event.release.tag_name == 'source-assets'
     runs-on: windows-latest
-    timeout-minutes: 20
+    timeout-minutes: 35
+    outputs:
+      full: ${{ steps.assets.outputs.full || 'false' }}
+      sha: ${{ steps.commit.outputs.sha }}
     steps:
       - uses: actions/checkout@v4
         with:
+          ref: ${{ github.event_name == 'release' && 'main' || github.sha }}
           lfs: true
+          persist-credentials: false
+      - name: Record source commit
+        id: commit
+        shell: powershell
+        run: |
+          $sha = git rev-parse HEAD
+          if ($LASTEXITCODE -ne 0) { throw 'Cannot resolve commit' }
+          "sha=$sha" | Out-File -FilePath $env:GITHUB_OUTPUT -Encoding utf8 -Append
+      - name: Resolve pinned source assets
+        id: assets
+        if: github.event_name != 'pull_request' && (github.ref == 'refs/heads/main' || github.event_name == 'release')
+        shell: powershell
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: ./scripts/resolve-assets.ps1
       - uses: actions/setup-dotnet@v4
         with:
           dotnet-version: '8.0.x'
       - name: Build Windows executable
         shell: powershell
         run: ./build.ps1
-      - name: Run recovery validation self-tests
+      - name: Run recovery, UI and embedded asset tests
         shell: powershell
         run: |
-          $report = Join-Path $PWD 'self-test-error.txt'
-          $p = Start-Process -FilePath (Resolve-Path 'publish/PolarisFlashTool.exe') -ArgumentList @('--self-test', ('"' + $report + '"')) -Wait -PassThru
-          if ($p.ExitCode -ne 0) {
-            if (Test-Path $report) { Get-Content $report }
-            throw 'Recovery self-test failed'
+          $assetMode = '--asset-test'
+          if ($env:POLARIS_REQUIRE_FULL_ASSETS -eq '1') { $assetMode = '--full-asset-test' }
+          foreach ($mode in @('--self-test','--ui-self-test',$assetMode)) {
+            $report = Join-Path $PWD ($mode.TrimStart('-') + '-error.txt')
+            $p = Start-Process -FilePath (Resolve-Path 'publish/PolarisFlashTool.exe') -ArgumentList @($mode, ('"' + $report + '"')) -Wait -PassThru
+            if ($p.ExitCode -ne 0) {
+              if (Test-Path $report) { Get-Content $report }
+              throw "Test failed: $mode"
+            }
           }
-          $uiReport = Join-Path $PWD 'ui-self-test-error.txt'
-          $ui = Start-Process -FilePath (Resolve-Path 'publish/PolarisFlashTool.exe') -ArgumentList @('--ui-self-test', ('"' + $uiReport + '"')) -Wait -PassThru
-          if ($ui.ExitCode -ne 0) {
-            if (Test-Path $uiReport) { Get-Content $uiReport }
-            throw 'UI self-test failed'
-          }
-          Get-FileHash 'publish/PolarisFlashTool.exe' -Algorithm SHA256
+          $hash = (Get-FileHash 'publish/PolarisFlashTool.exe' -Algorithm SHA256).Hash.ToLowerInvariant()
+          "$hash  PolarisFlashTool.exe" | Set-Content -Encoding ascii 'publish/SHA256SUMS.txt'
+          Get-Content 'publish/SHA256SUMS.txt'
       - uses: actions/upload-artifact@v4
         with:
           name: PolarisFlashTool-win-x64
-          path: publish/PolarisFlashTool.exe
+          path: |
+            publish/PolarisFlashTool.exe
+            publish/SHA256SUMS.txt
           if-no-files-found: error
+  publish:
+    needs: build
+    if: github.event_name != 'pull_request' && (github.ref == 'refs/heads/main' || (github.event_name == 'release' && github.event.release.tag_name == 'source-assets'))
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: PolarisFlashTool-win-x64
+          path: release
+      - name: Publish tested preview
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BUILD_SHA: ${{ needs.build.outputs.sha }}
+          FULL: ${{ needs.build.outputs.full }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd release
+          sha256sum -c SHA256SUMS.txt
+          current="$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq .object.sha)"
+          if [[ "$current" != "$BUILD_SHA" ]]; then
+            echo "Main advanced; skipping outdated preview publication."
+            exit 0
+          fi
+          if [[ "$FULL" == true ]]; then
+            tag=windows-full-preview
+            title="Windows full preview"
+            assets="Includes the pinned original DriverAssistant 5.14, both RAM loaders and both unverified donor archives (PVCR 5004 and 6001). PVCR 5003 original firmware is still missing."
+          else
+            tag=windows-preview
+            title="Windows core preview"
+            assets="Includes CLI, DriverAssistant fallback 5.13 (or local verified driver if present), RAM loaders and donor catalogs. Complete donor bundle is not confirmed embedded."
+          fi
+          notes="$assets Hardware recovery is not validated. Donor images are not approved recovery packages. Use read-only diagnostics first. Unsigned preview. Build commit: $BUILD_SHA. See SHA256SUMS.txt."
+          # Separate rolling releases: a core-only build cannot overwrite the full preview.
+          tags="$(gh api --paginate "repos/$GITHUB_REPOSITORY/releases?per_page=100" --jq '.[].tag_name')"
+          if grep -Fxq "$tag" <<< "$tags"; then
+            gh release upload "$tag" PolarisFlashTool.exe SHA256SUMS.txt --repo "$GITHUB_REPOSITORY" --clobber
+            gh release edit "$tag" --repo "$GITHUB_REPOSITORY" --title "$title" --notes "$notes" --prerelease --latest=false
+          else
+            gh release create "$tag" PolarisFlashTool.exe SHA256SUMS.txt --repo "$GITHUB_REPOSITORY" --target "$BUILD_SHA" --title "$title" --notes "$notes" --prerelease --latest=false
+          fi
+          gh release view "$tag" --repo "$GITHUB_REPOSITORY" --json url,assets

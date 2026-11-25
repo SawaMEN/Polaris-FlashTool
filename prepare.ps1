@@ -17,6 +17,13 @@ function Fetch([string]$url,[string]$name,[string]$sha) {
     } finally { if(Test-Path $tmp) { Remove-Item $tmp -Force } }
     return $dest
 }
+if ($env:POLARIS_REQUIRE_FULL_ASSETS -eq '1') {
+    $assetSpec = Get-Content -Raw (Join-Path $PSScriptRoot 'assets/bundle.json') | ConvertFrom-Json
+    foreach ($item in $assetSpec.files) {
+        $asset = Join-Path $PSScriptRoot $item.path
+        if (!(Test-Path -LiteralPath $asset) -or (Get-Item -LiteralPath $asset).Length -ne $item.bytes -or (Get-FileHash -LiteralPath $asset -Algorithm SHA256).Hash -ne $item.sha256) { throw "Full build requires verified asset: $($item.path)" }
+    }
+}
 $base = 'https://raw.githubusercontent.com/ArmSoM/rockchip-tools/main/downloads'
 $tool = Fetch "$base/upgrade-tool/upgrade_tool_v2.46.zip" 'upgrade_tool_v2.46.zip' 'de1dc7ce00ed5cfdaa0432f1c7e3efaf096e5dbb7e0ad851345739f6342c06dc'
 # Prefer the maintainer's exact ZIP. Fall back to the previously built 5.13 package.
