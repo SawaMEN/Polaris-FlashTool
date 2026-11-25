@@ -55,7 +55,7 @@ internal static class Program
     }
 }
 internal sealed record DriverInfo(string Version,string Source,string ArchiveSha256,string InstallerSha256);
-internal sealed class MainWindow : Form
+internal sealed partial class MainWindow : Form
 {
     readonly EmbeddedTools assets;
     readonly ComboBox loaderSelect=new(){DropDownStyle=ComboBoxStyle.DropDownList,Width=340};
@@ -71,7 +71,6 @@ internal sealed class MainWindow : Form
     readonly Label status = new() { AutoSize=true, Text="Готово", Margin=new Padding(6,6,4,4) };
     readonly Label usbStatus = new() { AutoSize=true, Text="USB: не проверено", Margin=new Padding(12,8,4,4) };
     readonly ProgressBar operationProgress=new(){Style=ProgressBarStyle.Marquee,MarqueeAnimationSpeed=30,Width=100,Height=14,Visible=false,Margin=new Padding(8)};
-    readonly TabControl tabs=new(){Dock=DockStyle.Fill,Padding=new Point(14,7)};
     readonly Label modelStatus=new(){AutoSize=true,Text="Модель не выбрана",Margin=new Padding(8,8,4,4)};
     string? location;
     string? usbMode;
@@ -87,104 +86,7 @@ internal sealed class MainWindow : Form
     public MainWindow(EmbeddedTools embedded)
     {
         assets=embedded;
-        Text="Polaris Flash Tool • RK3308 / USB • v0.28";
-        MinimumSize=new Size(920,660); Size=new Size(1120,800);
-        StartPosition=FormStartPosition.CenterScreen; Font=new Font("Segoe UI",10);
-        AutoScaleMode=AutoScaleMode.Dpi;
-        var root=new TableLayoutPanel{Dock=DockStyle.Fill,ColumnCount=1,RowCount=3,Padding=new Padding(12)};
-        root.ColumnStyles.Add(new ColumnStyle(SizeType.Percent,100));
-        root.RowStyles.Add(new RowStyle(SizeType.AutoSize));
-        root.RowStyles.Add(new RowStyle(SizeType.Percent,100));
-        root.RowStyles.Add(new RowStyle(SizeType.AutoSize));
-        Controls.Add(root);
-        var setup=Flow();
-        setup.Controls.Add(new Label{Text="Модель:",AutoSize=true,Margin=new Padding(3,8,3,3)});
-        modelSelect.Items.AddRange(Models.Supported.Cast<object>().ToArray());
-        setup.Controls.Add(modelSelect);setup.Controls.Add(modelStatus);
-        setup.Controls.Add(usbStatus);setup.SetFlowBreak(usbStatus,true);
-        setup.Controls.Add(new Label{Text="RAM Loader:",AutoSize=true,Margin=new Padding(3,8,3,3)});
-        loaderSelect.Items.AddRange(LoaderCatalog.Choices.Cast<object>().ToArray());loaderSelect.SelectedIndex=0;
-        setup.Controls.Add(loaderSelect);
-        loaderSelect.SelectedIndexChanged+=(_,_)=>{confirmed.Checked=false;InvalidateUsb();};
-        modelSelect.SelectedIndexChanged+=(_,_)=>{
-            confirmed.Checked=false;image.Clear();capacity.Clear();start.Text="0x0";count.Clear();InvalidateUsb();
-            string model=modelSelect.SelectedItem as string??"";
-            modelStatus.Text=model.Length==0?"Модель не выбрана":File.Exists(Path.Combine(Models.DirectoryFor(assets.Firmware,model),"manifest.json"))?"Есть пакет: нужна проверка":"Нет проверенного пакета";
-        };
-        root.Controls.Add(setup,0,0);
-
-        var split=new SplitContainer{Size=new Size(1000,600),Dock=DockStyle.Fill,Orientation=Orientation.Horizontal,SplitterWidth=6,SplitterDistance=350,Panel1MinSize=180,Panel2MinSize=120};
-        split.Panel1.Controls.Add(tabs);
-        var journal=new TableLayoutPanel{Dock=DockStyle.Fill,ColumnCount=1,RowCount=2};
-        journal.RowStyles.Add(new RowStyle(SizeType.AutoSize));journal.RowStyles.Add(new RowStyle(SizeType.Percent,100));
-        var logTools=Flow();
-        logTools.Controls.Add(new Label{Text="Журнал операций",AutoSize=true,Font=new Font(Font,FontStyle.Bold),Margin=new Padding(3,8,8,3)});
-        logTools.Controls.Add(Make("Сохранить журнал",SaveLog));
-        logTools.Controls.Add(Make("Копировать",()=>{if(log.TextLength>0)Clipboard.SetText(log.Text);return Task.CompletedTask;}));
-        logTools.Controls.Add(Make("Очистить",()=>{if(Ask("Очистить текущий журнал?"))log.Clear();return Task.CompletedTask;}));
-        journal.Controls.Add(logTools,0,0);journal.Controls.Add(log,0,1);split.Panel2.Controls.Add(journal);
-        root.Controls.Add(split,0,1);
-        var footer=Flow();footer.Controls.Add(status);footer.Controls.Add(operationProgress);footer.Controls.Add(stopRead);root.Controls.Add(footer,0,2);
-        stopRead.Click+=(_,_)=>{readStopRequested=true;stopRead.Enabled=false;status.Text="Остановка после текущего диапазона...";};
-
-        var connect=Page("Подключение","Подключите один RK3308 в MaskROM или Loader. Начните с установки драйвера и обнаружения USB.");
-        Group(connect,"Комплексная проверка",("Диагностика одной кнопкой",DiagnoseDevice));
-        Group(connect,"USB и драйвер",("Драйвер Windows: проверка",InspectWindowsDriver),("USB: определить режим",DetectUsbMode),("Установить драйвер",InstallDriver),("Найти USB",Identify),("Чип / Flash",DiagnoseFlash),("RockUSB: диагностика",NativeDiagnostics));
-        Group(connect,"Служебные команды",("Разделы (PL)",async()=>{await Identify();await Run(Target("pl"));}),("Справка CLI",async()=>{await Run(new[]{"-h"},false);}),("Перезагрузка",async()=>{await Identify();if(Ask("Перезагрузить устройство?")){try{await Run(Target("rd"));}finally{InvalidateUsb();}}}));
-
-        var backup=Page("Резервное копирование","Чтение без записи. Полный логический дамп сохраняется даже при отсутствии GPT.");
-        Group(backup,"Автоматический транспорт (двойная проверка)",("Авто: полный дамп",()=>CaptureUnified(false)),("Авто: дамп и блоки",()=>CaptureUnified(true)));
-        Group(backup,"Rockchip CLI (один проход)",("Получить полный дамп",()=>CaptureDump(false)),("Получить дамп и блоки",()=>CaptureDump(true)));
-        Group(backup,"Собственное ядро RockUSB (WinUSB)",("Полный дамп + двойная проверка",()=>CaptureNative(false)),("Дамп + двойная проверка + блоки",()=>CaptureNative(true)));
-        Group(backup,"Менеджер резервных копий",("Каталог дампов",ListBackups),("Проверить резервную копию",VerifyBackup),("Сравнить две резервные копии",CompareBackups),("Подготовить свои блоки",PrepareOwnBackup));
-        Group(backup,"Извлечение блоков из сохранённого RAW",("Разделить RAW-дамп на блоки",SplitExistingDump),("Parameter: поиск в дампе",FindParameterInDump),("Parameter: извлечь блоки",SplitParameterDump));
-        Group(backup,"Сравнение с базой Polaris",("Сравнить RAW-дамп (GPT)",()=>CompareCapture(true)),("Сравнить извлечённые блоки",()=>CompareCapture(false)));
-        Hint(backup,"Ручное чтение диапазона LBA доступно на вкладке «LBA». Физический NAND/OOB не равен логическому дампу.");
-
-        var firmware=Page("Восстановление","Только отдельный проверенный пакет выбранной модели. Донорские ZIP не являются готовой прошивкой.");
-        Group(firmware,"Подготовка плана (без записи)",("План проверки по захвату",()=>CompareCapture(false)),("Редактор черновика пакета",EditDraft),("Проверить черновик с USB",CheckDraft));
-        Group(firmware,"Проверка и восстановление",("Встроенная прошивка: проверка",InspectPackage),("Мастер восстановления",()=>RecoverCore(true)),("Восстановить из пакета",Recover),("Восстановить отдельный раздел",()=>RecoverCore(true,true)));
-        Hint(firmware,"Перед записью требуется подтверждение платы, FlashID, ChipInfo, ёмкости и полный логический бэкап.");
-        var manual=Page("LBA","Ручные операции с логическими секторами по 512 байт. Не используйте неподтверждённые адреса.");
-        var rw=Flow();
-        Field(rw,"Начальный LBA",start);Field(rw,"Секторов чтения",count);Field(rw,"Ёмкость, секторов",capacity);
-        rw.SetFlowBreak(capacity,true);
-        Field(rw,"RAW IMG",image);
-        var browse=Make("Обзор",()=>{using var d=new OpenFileDialog{Filter="RAW images|*.img;*.bin|Все файлы|*.*"};if(d.ShowDialog(this)==DialogResult.OK)image.Text=d.FileName;return Task.CompletedTask;});
-        rw.Controls.Add(browse);rw.SetFlowBreak(browse,true);
-        manual.Controls.Add(rw);
-        Group(manual,"Чтение",("Считать в файл",Read),("RockUSB: чтение LBA",NativeRead));
-        Group(manual,"Запись только из проверенного пакета",("CLI: проверенный раздел",Write),("WinUSB: проверенный раздел",NativeWrite));
-
-        var loaders=Page("Загрузчики","Временный RAM Loader выбирается в верхней панели. Постоянный IDB — отдельная операция.");
-        Group(loaders,"RAM / MaskROM",("Загрузить Loader (CLI)",LoadRam),("MaskROM: Loader через WinUSB",LoadNative));
-        Group(loaders,"IDB и загрузочные образы",("Постоянный Loader (IDB)",InstallPermanentLoader),("IDB: диагностика USB",InspectBootUsb),("IDB: анализ дампа",InspectBootDump),("IDB: создать legacy IMG",ExportLegacyIdb),("IDB: создать новый IMG",ExportNewIdb));
-        Hint(loaders,"Создание IDB-файла не означает готовность к физической записи NAND.");
-
-        var diag=Page("Диагностика","Проверки структуры разделов, загрузочной области и файловых контейнеров.");
-        Group(diag,"GPT / Parameter",("GPT: диагностика USB",InspectDeviceGpt),("GPT: анализ дампа",InspectDumpGpt),("Parameter: анализ файла",InspectParameter),("GPT: создать файлы ремонта",ExportGptRepair));
-        Group(diag,"Физический дамп",("NAND/OOB: карта маркеров",()=>InspectPhysicalNand(false)),("NAND/OOB: сравнить два дампа",()=>InspectPhysicalNand(true)),("NAND/OOB: разделить данные и OOB",()=>InspectPhysicalNand(false,true)),("Legacy IDB: проверить BCH 515+13",InspectLegacyEcc),("IDB: чтение 528 байт (WinUSB)",CaptureLegacyIdb));
-        Group(diag,"Форматы образов",("Анализ отдельного IMG",InspectSingleImage),("Sparse IMG → RAW",ConvertSparse),("Rockchip: анализ BIN / IMG",()=>InspectRockchip(false)),("Rockchip: распаковать",()=>InspectRockchip(true)));
-
-        var catalog=Page("База прошивок","Каталоги хранятся отдельно от проверенных пакетов восстановления.");
-        Group(catalog,"Комплект программы",("Проверить все встроенные файлы",CheckRuntime));
-        Group(catalog,"Донорские архивы",("Архив выбранной модели",InspectDonor),("Сравнить 5004 / 6001",CompareDonors));
-        var list=new DataGridView{ReadOnly=true,AllowUserToAddRows=false,AllowUserToDeleteRows=false,AllowUserToResizeRows=false,RowHeadersVisible=false,AutoSizeColumnsMode=DataGridViewAutoSizeColumnsMode.Fill,Height=132,Width=800,SelectionMode=DataGridViewSelectionMode.FullRowSelect,MultiSelect=false,BackgroundColor=SystemColors.Window};
-        list.Columns.Add("Model","Модель");list.Columns.Add("Catalog","Каталог");list.Columns.Add("Archive","ZIP в EXE");list.Columns.Add("Recovery","Пакет");
-        foreach(string model in Models.Supported)
-        {
-            string key=Models.DirectoryName(model),dir=Models.DirectoryFor(assets.Donors,model);
-            list.Rows.Add(model,File.Exists(Path.Combine(dir,"catalog.json"))?"Есть":"Нет",File.Exists(Path.Combine(dir,key+"-blocks.zip"))?"Есть":"Нет",File.Exists(Path.Combine(Models.DirectoryFor(assets.Firmware,model),"manifest.json"))?"Нужна проверка":"Нет");
-        }
-        catalog.Controls.Add(list);
-        Hint(catalog,"Наличие каталога не означает наличие архива. Модель выбирается вручную, USB VID/PID не отличает все модели.");
-
-        // Shared confirmation remains visible on every tab, including permanent loader.
-        setup.Controls.Add(confirmed);
-        setup.SetFlowBreak(confirmed,true);
-        foreach(var t in new[]{image,start,capacity}) t.TextChanged+=(_,_)=>confirmed.Checked=false;
-        FormClosing+=(_,e)=>{if(busy){e.Cancel=true;MessageBox.Show("Дождитесь завершения операции. Не отключайте USB.");}};
-        Append("Подключите только один Rockchip (2207:330E). Закройте RKDevTool. Адреса Polaris не заданы. Сектор 512 байт.\r\n");
+        BuildInterface();
     }
     async Task InspectSingleImage()
     {
@@ -310,55 +212,13 @@ internal sealed class MainWindow : Form
             using var writer=new StreamWriter(output);writer.Write(result);
         }
     }
-    internal void VerifyConstructedUi()
-    {
-        if(tabs.TabPages.Count!=7||modelSelect.Items.Count!=3||loaderSelect.Items.Count!=2)
-            throw new Exception("Unexpected runtime UI.");
-    }
-    internal static void UiSelfTest()
-    {
-        string absent=Path.Combine(Path.GetTempPath(),"Polaris-ui-"+Guid.NewGuid().ToString("N"));
-        using var window=new MainWindow(new EmbeddedTools(absent,absent,absent,absent,absent,absent));
-        if(window.tabs.TabPages.Count!=7||window.modelSelect.Items.Count!=3||window.loaderSelect.Items.Count!=2)
-            throw new Exception("Unexpected UI sections or model/loader choices.");
-        if(window.modelSelect.SelectedIndex!=-1||window.loaderSelect.SelectedIndex!=0)
-            throw new Exception("Unexpected model/loader defaults.");
-        window.modelSelect.SelectedIndex=0;window.location="test";window.liveCapacity=10;window.confirmed.Checked=true;
-        window.modelSelect.SelectedIndex=1;
-        if(window.location!=null||window.liveCapacity!=0||window.confirmed.Checked)
-            throw new Exception("Model change did not reset state.");
-        window.EnableInputs(false);
-        if(window.buttons.Any(b=>b.Enabled)||window.modelSelect.Enabled||window.loaderSelect.Enabled||window.confirmed.Enabled)
-            throw new Exception("Busy operation input guard.");
-        window.EnableInputs(true);
-        if(window.buttons.Any(b=>!b.Enabled))throw new Exception("Operation controls not restored.");
-    }
-    FlowLayoutPanel Page(string title,string description)
-    {
-        var tab=new TabPage(title){UseVisualStyleBackColor=true};
-        var panel=new FlowLayoutPanel{Dock=DockStyle.Fill,FlowDirection=FlowDirection.TopDown,WrapContents=false,AutoScroll=true,Padding=new Padding(12)};
-        tab.Controls.Add(panel);tabs.TabPages.Add(tab);Hint(panel,description);
-        return panel;
-    }
-    static void Hint(FlowLayoutPanel parent,string text)
-    {
-        var label=new Label{Text=text,AutoSize=true,MaximumSize=new Size(800,0),Margin=new Padding(4,5,4,8)};
-        parent.Controls.Add(label);
-    }
-    void Group(FlowLayoutPanel parent,string heading,params (string Title,Func<Task> Action)[] actions)
-    {
-        var group=new GroupBox{Text=heading,AutoSize=true,AutoSizeMode=AutoSizeMode.GrowAndShrink,MinimumSize=new Size(800,0),Padding=new Padding(10)};
-        var flow=Flow();flow.Dock=DockStyle.Top;flow.MaximumSize=new Size(780,0);
-        foreach(var a in actions)flow.Controls.Add(Make(a.Title,a.Action));
-        group.Controls.Add(flow);parent.Controls.Add(group);
-    }
     Task SaveLog()
     {
         using var d=new SaveFileDialog{Filter="Текст|*.txt",FileName="polaris-log.txt"};
         if(d.ShowDialog(this)==DialogResult.OK)File.WriteAllText(d.FileName,log.Text);
         return Task.CompletedTask;
     }
-    void InvalidateUsb(){location=null;usbMode=null;liveCapacity=0;usbStatus.Text="USB: не проверено";}
+    void InvalidateUsb(){location=null;usbMode=null;liveCapacity=0;usbStatus.Text="Режим не проверен";}
     protected override void WndProc(ref Message m)
     {
         base.WndProc(ref m);
@@ -381,16 +241,16 @@ internal sealed class MainWindow : Form
     static void Field(FlowLayoutPanel p,string name,TextBox t){p.Controls.Add(new Label{Text=name,AutoSize=true});p.Controls.Add(t);}
     Button Make(string title,Func<Task> action)
     {
-        var b=new Button{Text=title,AutoSize=true,MinimumSize=new Size(0,34),Padding=new Padding(6,2,6,2)};buttons.Add(b);
+        var b=StyledButton(title);buttons.Add(b);
         b.Click+=async(_,_)=>{
             if(busy)return;busy=true;readStopRequested=false;EnableInputs(false);operationProgress.Style=ProgressBarStyle.Marquee;operationProgress.Visible=true;status.Text=title+"...";
             try{await action();status.Text="Завершено. Проверьте журнал.";}
             catch(OperationCanceledException){status.Text="Чтение остановлено";Append("Чтение остановлено оператором. Незавершённые файлы не являются полным дампом.\r\n");}
-            catch(Exception e){InvalidateUsb();confirmed.Checked=false;status.Text="Остановлено";Append("ОШИБКА: "+e.Message+"\r\n");MessageBox.Show(this,e.Message,"Операция остановлена");}
-            finally{busy=false;stopRead.Enabled=false;operationProgress.Visible=false;EnableInputs(true);}
+            catch(Exception e){InvalidateUsb();confirmed.Checked=false;status.Text="Остановлено";Append("ОШИБКА: "+e.Message+"\r\n");ShowJournal(true);MessageBox.Show(this,e.Message,"Операция остановлена",MessageBoxButtons.OK,MessageBoxIcon.Warning);}
+            finally{busy=false;stopRead.Enabled=false;operationProgress.Visible=false;EnableInputs(true);RefreshActionState();}
         };return b;
     }
-    void EnableInputs(bool v){foreach(var b in buttons)b.Enabled=v;foreach(var t in new[]{image,start,count,capacity})t.ReadOnly=!v;confirmed.Enabled=v;modelSelect.Enabled=v;loaderSelect.Enabled=v;}
+    void EnableInputs(bool v){foreach(var b in buttons)b.Enabled=v;foreach(var t in new[]{image,start,count,capacity})t.ReadOnly=!v;confirmed.Enabled=v;modelSelect.Enabled=v;loaderSelect.Enabled=v;foreach(var b in navigation)b.Enabled=v;if(v)RefreshActionState();}
     const int LogLimit=1024*1024;
     void Append(string text)
     {
@@ -705,6 +565,7 @@ internal sealed class MainWindow : Form
         var plan=await Task.Run(()=>{using var input=File.OpenRead(selected.Path);return LoaderCatalog.Validate(input,selected.Choice);});
         Append(plan.Summary()+"\r\n");
         await Identify();
+        if(usbMode!="MaskROM")throw new IOException("Временный Loader загружается только в MaskROM.");
         if(Ask("Загрузить выбранный Loader в RAM? Совместимость DDR/NAND не подтверждена. "+selected.Choice.Label))
         {
             confirmed.Checked=false;capacity.Clear();liveCapacity=0;
