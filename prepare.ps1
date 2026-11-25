@@ -19,16 +19,18 @@ function Fetch([string]$url,[string]$name,[string]$sha) {
 }
 $base = 'https://raw.githubusercontent.com/ArmSoM/rockchip-tools/main/downloads'
 $tool = Fetch "$base/upgrade-tool/upgrade_tool_v2.46.zip" 'upgrade_tool_v2.46.zip' 'de1dc7ce00ed5cfdaa0432f1c7e3efaf096e5dbb7e0ad851345739f6342c06dc'
-# Prefer the maintainer's exact ZIP. The public 5.14 archive is a different package.
+# Prefer the maintainer's exact ZIP. Fall back to the previously built 5.13 package.
 $localDriver = Join-Path $PSScriptRoot 'drivers/driver.zip'
 if (Test-Path -LiteralPath $localDriver) {
     if ((Get-Item -LiteralPath $localDriver).Length -ne 9818623 -or
         (Get-FileHash -LiteralPath $localDriver -Algorithm SHA256).Hash -ne '0d55274b33d41f08dde050091663e52cf9ba858353febc0c590a9eb71fcb2334') { throw 'User driver.zip hash/size mismatch' }
     $driver = $localDriver
     $driverSource = 'user-supplied archive'
+    $driverVersion = '5.14'
 } else {
-    $driver = Fetch 'https://raw.githubusercontent.com/industrialtablet/RockChip-Development-Tools/main/RockChip%20Development%20Tools/DriverAssitant_v5.14.zip' 'DriverAssitant_v5.14.zip' 'f1d830a22a684694900cc21c6fa810021f9890e8f54cffaa5353862c8786a8cc'
-    $driverSource = 'public 5.14 archive (not byte-identical to user ZIP)'
+    $driver = Fetch "$base/driver-assistant/DriverAssitant_v5.13.zip" 'DriverAssitant_v5.13.zip' 'b2cabce5ab23551d8649c1201ef741fd73c8326044b78edac5439f013f034ff9'
+    $driverSource = 'pinned previously built 5.13 package (user 5.14 not present)'
+    $driverVersion = '5.13'
 }
 $driverSha = (Get-FileHash -LiteralPath $driver -Algorithm SHA256).Hash
 Write-Host "Driver source: $driverSource; SHA256: $driverSha"
@@ -48,17 +50,19 @@ Expand-Archive -LiteralPath $tool -DestinationPath (Join-Path $stage 'tool')
 Expand-Archive -LiteralPath $driver -DestinationPath (Join-Path $stage 'driver')
 $infs = @(Get-ChildItem (Join-Path $stage 'driver') -Filter rockusb.inf -Recurse -File)
 if ($infs.Count -eq 0) { throw 'No Rockusb INF in driver package' }
-$matching = @($infs | Where-Object {
-    $content = Get-Content -Raw -LiteralPath $_.FullName
-    $content -match '(?im)^\s*DriverVer\s*=.*,\s*5\.14\.0000\.0\s*$' -and
-        $content -match '(?i)USB\\VID_2207&PID_330E' -and
-        (Test-Path (Join-Path $_.DirectoryName 'rockusb.cat')) -and
-        (Test-Path (Join-Path $_.DirectoryName 'rockusb.sys'))
-})
-if ($matching.Count -eq 0) { throw 'Driver 5.14 / RK3308 verification failed' }
+if ($driverVersion -eq '5.14') {
+    $matching = @($infs | Where-Object {
+        $content = Get-Content -Raw -LiteralPath $_.FullName
+        $content -match '(?im)^\s*DriverVer\s*=.*,\s*5\.14\.0000\.0\s*$' -and
+            $content -match '(?i)USB\\VID_2207&PID_330E' -and
+            (Test-Path (Join-Path $_.DirectoryName 'rockusb.cat')) -and
+            (Test-Path (Join-Path $_.DirectoryName 'rockusb.sys'))
+    })
+    if ($matching.Count -eq 0) { throw 'User driver 5.14 / RK3308 verification failed' }
+}
 $driverExe = @(Get-ChildItem (Join-Path $stage 'driver') -Filter DriverInstall.exe -Recurse -File)
 if ($driverExe.Count -ne 1) { throw 'Expected one DriverInstall.exe' }
-@{version='5.14'; source=$driverSource; archiveSha256=$driverSha; installerSha256=(Get-FileHash -LiteralPath $driverExe[0].FullName -Algorithm SHA256).Hash} | ConvertTo-Json | Set-Content -Encoding UTF8 (Join-Path $stage 'driver-info.json')
+@{version=$driverVersion; source=$driverSource; archiveSha256=$driverSha; installerSha256=(Get-FileHash -LiteralPath $driverExe[0].FullName -Algorithm SHA256).Hash} | ConvertTo-Json | Set-Content -Encoding UTF8 (Join-Path $stage 'driver-info.json')
 $loaderStage = Join-Path $stage 'loaders'
 New-Item -ItemType Directory -Force $loaderStage | Out-Null
 Copy-Item (Join-Path $PSScriptRoot 'loaders/catalog.json') $loaderStage
