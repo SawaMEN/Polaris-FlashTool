@@ -8,10 +8,10 @@ internal sealed record RecoveryIdentity(string Location,uint Capacity,string Fla
 }
 internal sealed record RecoveryPlan(RecoveryPackage Package,PermanentLoader Loader)
 {
-    public static RecoveryPlan Open(string directory)
+    public static RecoveryPlan Open(string directory,string model="PVCR 5003")
     {
-        var package=RecoveryPackage.Open(directory);
-        var loader=PermanentLoader.Open(directory);
+        var package=RecoveryPackage.Open(directory,model);
+        var loader=PermanentLoader.Open(directory,model);
         if(package.Manifest.Model!=loader.Profile.Model||
             !package.Manifest.Board.Equals(loader.Profile.Board,StringComparison.OrdinalIgnoreCase)||
             package.Manifest.CapacitySectors!=loader.Profile.CapacitySectors)
@@ -58,6 +58,13 @@ internal sealed record RecoveryPlan(RecoveryPackage Package,PermanentLoader Load
             Reject(()=>plan.Check(device with{Location="2"},device));
             Reject(()=>plan.Check(device with{Capabilities=new LoaderCapabilities(new byte[8])}));
             Save(profile with{Board="OTHER"});Reject(()=>Open(dir));
+            foreach(string model in Models.Supported)
+            {
+                File.WriteAllText(Path.Combine(dir,"manifest.json"),System.Text.Json.JsonSerializer.Serialize(manifest with{Model=model}));
+                Save(profile with{Model=model});Open(dir,model).Check(device);
+                string other=Models.Supported.First(x=>x!=model);Reject(()=>Open(dir,other));
+                Save(profile with{Model=other});Reject(()=>Open(dir,model));
+            }
         }
         finally{Directory.Delete(dir,true);}
     }

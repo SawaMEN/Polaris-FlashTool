@@ -1,1 +1,1 @@
-Reserved for the actual PVCR 5004 IQ Home donor images; no images or profile received yet.
+Eight user-provided partition images. Same sizes as PVCR 6001; trust.img and misc.img SHA256 match; six differ. Absolute LBA and hardware compatibility unknown. ZIP: 96882902 bytes; SHA256 bcacdd46acdc1ec76b88165cb4bf47633ffd440c5a7f51b4acdc0810bd475bdf.

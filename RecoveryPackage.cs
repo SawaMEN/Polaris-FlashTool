@@ -8,14 +8,14 @@ internal sealed record RecoveryEntry(string File, uint Lba, uint Sectors, string
 internal sealed record RecoveryPart(RecoveryEntry Entry, string Path);
 internal sealed record RecoveryPackage(RecoveryManifest Manifest, IReadOnlyList<RecoveryPart> Parts)
 {
-    public static RecoveryPackage Open(string dir)
+    public static RecoveryPackage Open(string dir,string model="PVCR 5003")
     {
         string path=System.IO.Path.Combine(dir,"manifest.json");
-        if(!File.Exists(path))throw new IOException("Встроенной проверенной прошивки PVCR 5003 пока нет. Запись заблокирована.");
+        if(!File.Exists(path))throw new IOException("Встроенной проверенной прошивки "+model+" пока нет. Запись заблокирована.");
         var m=JsonSerializer.Deserialize<RecoveryManifest>(File.ReadAllText(path),new JsonSerializerOptions{PropertyNameCaseInsensitive=true})??throw new IOException("Пустой manifest.");
-        if(m.Schema!=1||m.Model!="PVCR 5003"||m.SectorSize!=512||m.CapacitySectors==0||
+        if(m.Schema!=1||m.Model!=model||m.SectorSize!=512||m.CapacitySectors==0||
             string.IsNullOrWhiteSpace(m.Board)||string.IsNullOrWhiteSpace(m.Flash)||string.IsNullOrWhiteSpace(m.Source)||
-            m.Entries==null||m.Entries.Length==0||m.Entries.Length>128)throw new IOException("Некорректный профиль PVCR 5003.");
+            m.Entries==null||m.Entries.Length==0||m.Entries.Length>128||m.Entries.Any(x=>x==null))throw new IOException("Некорректный профиль "+model+".");
         var seen=new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         var parts=new List<RecoveryPart>();
         ulong end=0;
@@ -57,7 +57,8 @@ internal sealed record RecoveryPackage(RecoveryManifest Manifest, IReadOnlyList<
             Save(m with{Entries=new[]{e,e with{File="second.img"}}});Reject(()=>Open(dir));
             Save(m with{Entries=new[]{e with{Lba=2}}});Reject(()=>Open(dir));
             Save(m with{Entries=new[]{e with{File="../test.img"}}});Reject(()=>Open(dir));
-            Save(m with{Model="PVCR 6001"});Reject(()=>Open(dir));
+            Save(m with{Model="PVCR 6001"});Reject(()=>Open(dir));Open(dir,"PVCR 6001");
+            Save(m with{Model="PVCR 5004"});Open(dir,"PVCR 5004");Reject(()=>Open(dir,"PVCR 6001"));
             Save(m with{Entries=new[]{e with{Sha256=new string('0',64)}}});Reject(()=>Open(dir));
             Save(m);File.WriteAllBytes(System.IO.Path.Combine(dir,"test.img"),new byte[1]);Reject(()=>Open(dir));
         }

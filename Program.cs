@@ -8,7 +8,7 @@ internal static class Program
 {
     [STAThread] static void Main(string[] args)
     {
-        if(args.SequenceEqual(new[]{"--self-test"})){try{RecoveryPackage.SelfTest();RockUsbProtocol.SelfTest();FlashGeometry.SelfTest();PermanentLoader.SelfTest();PartitionLayout.SelfTest();SparseImage.SelfTest();BootArea.SelfTest();PhysicalNand.SelfTest();RockchipContainer.SelfTest();RecoveryPlan.SelfTest();MaskromBoot.SelfTest();NewIdb.SelfTest();DonorArchive.SelfTest();Environment.ExitCode=0;}catch{Environment.ExitCode=1;}return;}
+        if(args.SequenceEqual(new[]{"--self-test"})){try{RecoveryPackage.SelfTest();RockUsbProtocol.SelfTest();FlashGeometry.SelfTest();PermanentLoader.SelfTest();PartitionLayout.SelfTest();SparseImage.SelfTest();BootArea.SelfTest();PhysicalNand.SelfTest();RockchipContainer.SelfTest();RecoveryPlan.SelfTest();MaskromBoot.SelfTest();NewIdb.SelfTest();DonorArchive.SelfTest();Models.SelfTest();Environment.ExitCode=0;}catch{Environment.ExitCode=1;}return;}
         ApplicationConfiguration.Initialize();
         try { Application.Run(new MainWindow(EmbeddedTools.Open())); }
         catch (Exception ex) { MessageBox.Show(ex.Message, "Polaris Flash Tool"); }
@@ -17,6 +17,8 @@ internal static class Program
 internal sealed class MainWindow : Form
 {
     readonly EmbeddedTools assets;
+    readonly ComboBox modelSelect=new(){DropDownStyle=ComboBoxStyle.DropDownList,Width=170};
+    string SelectedModel()=>modelSelect.SelectedItem as string??throw new IOException("Сначала выберите модель Polaris.");
     readonly TextBox image = new() { Width=480 };
     readonly TextBox start = new() { Text="0x0", Width=110 };
     readonly TextBox count = new() { Width=110 };
@@ -33,14 +35,19 @@ internal sealed class MainWindow : Form
     public MainWindow(EmbeddedTools embedded)
     {
         assets=embedded;
-        Text="Polaris Flash Tool • RK3308 / USB • v0.11.1";
+        Text="Polaris Flash Tool • RK3308 / USB • v0.12";
         MinimumSize=new Size(850,650); Size=new Size(1050,800);
         StartPosition=FormStartPosition.CenterScreen; Font=new Font("Segoe UI",10);
         var root=new TableLayoutPanel { Dock=DockStyle.Fill, ColumnCount=1, RowCount=5, Padding=new Padding(12) };
         for(int i=0;i<3;i++) root.RowStyles.Add(new RowStyle(SizeType.AutoSize));
         root.RowStyles.Add(new RowStyle(SizeType.Percent,100)); root.RowStyles.Add(new RowStyle(SizeType.AutoSize));
         Controls.Add(root);
-        var setup=Flow(); setup.Controls.Add(new Label{Text="RAW IMG:",AutoSize=true}); setup.Controls.Add(image);
+        var setup=Flow();
+        setup.Controls.Add(new Label{Text="Модель Polaris:",AutoSize=true});
+        modelSelect.Items.AddRange(Models.Supported.Cast<object>().ToArray());
+        setup.Controls.Add(modelSelect);setup.SetFlowBreak(modelSelect,true);
+        modelSelect.SelectedIndexChanged+=(_,_)=>{confirmed.Checked=false;image.Clear();capacity.Clear();start.Text="0x0";count.Clear();};
+        setup.Controls.Add(new Label{Text="RAW IMG:",AutoSize=true}); setup.Controls.Add(image);
         setup.Controls.Add(Make("Обзор",()=>{using var d=new OpenFileDialog{Filter="RAW images|*.img;*.bin|Все файлы|*.*"}; if(d.ShowDialog(this)==DialogResult.OK) image.Text=d.FileName; return Task.CompletedTask;}));
         root.Controls.Add(setup,0,0);
         var diag=Flow();
@@ -70,7 +77,11 @@ internal sealed class MainWindow : Form
         diag.Controls.Add(Make("Мастер восстановления",()=>RecoverCore(true)));
         diag.Controls.Add(Make("IDB: создать legacy IMG",ExportLegacyIdb));
         diag.Controls.Add(Make("IDB: создать новый IMG",ExportNewIdb));
-        diag.Controls.Add(Make("PVCR 6001: архив донора",InspectDonor));
+        diag.Controls.Add(Make("Архив выбранной модели",InspectDonor));
+        diag.Controls.Add(Make("Сравнить 5004 / 6001",CompareDonors));
+        diag.Controls.Add(Make("Получить полный дамп",()=>CaptureDump(false)));
+        diag.Controls.Add(Make("Получить дамп и блоки",()=>CaptureDump(true)));
+        diag.Controls.Add(Make("Разделить RAW-дамп на блоки",SplitExistingDump));
         root.Controls.Add(diag,0,1);
         var rw=Flow();
         Field(rw,"Начальный LBA",start);Field(rw,"Секторов чтения",count);Field(rw,"Ёмкость, секторов",capacity);
@@ -96,7 +107,7 @@ internal sealed class MainWindow : Form
             finally{busy=false;EnableInputs(true);}
         };return b;
     }
-    void EnableInputs(bool v){foreach(var b in buttons)b.Enabled=v;foreach(var t in new[]{image,start,count,capacity})t.ReadOnly=!v;confirmed.Enabled=v;}
+    void EnableInputs(bool v){foreach(var b in buttons)b.Enabled=v;foreach(var t in new[]{image,start,count,capacity})t.ReadOnly=!v;confirmed.Enabled=v;modelSelect.Enabled=v;}
     void Append(string text){if(IsDisposed)return;if(InvokeRequired){BeginInvoke(new Action<string>(Append),text);return;}log.AppendText(text);}
     bool Ask(string text)=>MessageBox.Show(this,text,"Подтверждение",MessageBoxButtons.YesNo,MessageBoxIcon.Warning,MessageBoxDefaultButton.Button2)==DialogResult.Yes;
     string[] Target(params string[] args)=>location==null?throw new IOException("Сначала найдите USB."):new[]{"-s",location}.Concat(args).ToArray();
@@ -189,7 +200,8 @@ internal sealed class MainWindow : Form
     {
         // UL is not DB. Never reuse the generic RAM loader as a permanent loader.
         if(permanentAttempted)throw new IOException("UL уже запускался в этой сессии. Проверьте журнал и состояние устройства; автоматического повтора нет.");
-        var package=await Task.Run(()=>PermanentLoader.Open(assets.Firmware));
+        string model=SelectedModel(),dirForModel=Models.DirectoryFor(assets.Firmware,model);
+        var package=await Task.Run(()=>PermanentLoader.Open(dirForModel,model));
         Append(package.Summary()+"\r\n");
         if(!confirmed.Checked)throw new IOException("Подтвердите физическую ревизию платы, тип Flash и совместимость загрузчика.");
         await RequireFlash();
@@ -250,10 +262,10 @@ internal sealed class MainWindow : Form
         if(d.ShowDialog(this)!=DialogResult.OK)return;
         await RequireFlash();await ReadRaw(lba,sectors,d.FileName);Append("SHA256: "+await Hash(d.FileName)+"\r\n");
     }
-    RecoveryPackage Package()=>RecoveryPackage.Open(assets.Firmware);
     async Task InspectPackage()
     {
-        var package=await Task.Run(Package);
+        string model=SelectedModel(),dir=Models.DirectoryFor(assets.Firmware,model);
+        var package=await Task.Run(()=>RecoveryPackage.Open(dir,model));
         Append(package.Summary()+"\r\n");
     }
     async Task<RecoveryIdentity> ReadRecoveryIdentity()
@@ -268,6 +280,7 @@ internal sealed class MainWindow : Form
     Task Recover()=>RecoverCore(false);
     async Task RecoverCore(bool guided)
     {
+        string model=SelectedModel(),packageDir=Models.DirectoryFor(assets.Firmware,model);
         if(!guided&&!confirmed.Checked)throw new IOException("Подтвердите проверенную ревизию платы, тип памяти и ёмкость.");
         Append("Этап 1/4: диагностика USB (без записи). Если FlashInfo недоступен в MaskROM, загрузите подходящий RAM Loader отдельно.\r\n");
         var identity=await ReadRecoveryIdentity();
@@ -276,11 +289,11 @@ internal sealed class MainWindow : Form
         if(!guided&&Number(capacity.Text)!=cap)throw new IOException("Указанная ёмкость не соответствует FlashInfo.");
         capacity.Text=N(cap);
         Append("Этап 2/4: встроенный пакет и аппаратный профиль.\r\n");
-        var plan=await Task.Run(()=>RecoveryPlan.Open(assets.Firmware));
+        var plan=await Task.Run(()=>RecoveryPlan.Open(packageDir,model));
         var package=plan.Package;
         plan.Check(identity);
         Append(plan.Summary()+"\r\n");
-        if(!Ask("Сверьте физическую маркировку платы: "+package.Manifest.Board+"\nТип Flash: "+package.Manifest.Flash+"\nПрофиль и контрольные суммы не доказывают совместимость. Продолжить только при полном совпадении?"))return;
+        if(!Ask("Модель: "+model+"\nСверьте физическую маркировку платы: "+package.Manifest.Board+"\nТип Flash: "+package.Manifest.Flash+"\nПрофиль и контрольные суммы не доказывают совместимость. Продолжить только при полном совпадении?"))return;
         string loc=identity.Location;
         if(!Ask("Считать всю доступную логическую память перед восстановлением? Это не физический NAND-дамп с OOB."))return;
         string dir=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments),"PolarisFlashTool","Package_"+Guid.NewGuid().ToString("N"));
@@ -669,13 +682,16 @@ internal sealed class MainWindow : Form
     }
     async Task InspectDonor()
     {
-        string dir=Path.Combine(assets.Donors,"PVCR-6001");
-        var catalog=DonorArchive.Load(Path.Combine(dir,"catalog.json"));
+        string model=SelectedModel(),key=Models.DirectoryName(model);
+        string dir=Models.DirectoryFor(assets.Donors,model);
+        string catalogPath=Path.Combine(dir,"catalog.json");
+        if(!File.Exists(catalogPath))throw new IOException("Каталог "+model+" пока отсутствует.");
+        var catalog=DonorArchive.Load(catalogPath,model);
         Append(catalog.Summary()+"\r\n");
-        string path=Path.Combine(dir,"PVCR-6001-blocks.zip");
+        string path=Path.Combine(dir,key+"-blocks.zip");
         if(!File.Exists(path))
         {
-            Append("В EXE встроен только каталог PVCR 6001; ZIP не включён в эту сборку.\r\n");
+            Append("В EXE встроен только каталог "+model+"; ZIP не включён в эту сборку.\r\n");
             using var d=new OpenFileDialog{Filter="Архив донора ZIP|*.zip"};
             if(d.ShowDialog(this)!=DialogResult.OK)return;path=d.FileName;
         }
@@ -685,10 +701,85 @@ internal sealed class MainWindow : Form
         {
             using var folder=new FolderBrowserDialog{Description="Папка для донорских образов, не для автоматической прошивки"};
             if(folder.ShowDialog(this)!=DialogResult.OK)return;
-            target=Path.Combine(folder.SelectedPath,"PVCR6001-donor-"+Guid.NewGuid().ToString("N"));
+            target=Path.Combine(folder.SelectedPath,key+"-donor-"+Guid.NewGuid().ToString("N"));
         }
         await Task.Run(()=>DonorArchive.Verify(path,catalog,target,s=>Append(s+"\r\n")));
-        Append("Все образы совпадают с каталогом. Совместимость PVCR 5003 НЕ подтверждена.\r\n"+(target==null?"":"Извлечено: "+target+"\r\n"));
+        Append("Все образы совпадают с каталогом. Совместимость с конкретной платой НЕ подтверждена.\r\n"+(target==null?"":"Извлечено: "+target+"\r\n"));
+    }
+    Task CompareDonors()
+    {
+        DonorCatalog LoadModel(string model)=>DonorArchive.Load(Path.Combine(Models.DirectoryFor(assets.Donors,model),"catalog.json"),model);
+        Append(DonorArchive.Compare(LoadModel("PVCR 5004"),LoadModel("PVCR 6001"))+"\r\n");
+        return Task.CompletedTask;
+    }
+    async Task CaptureDump(bool split)
+    {
+        string model=SelectedModel();
+        using var folder=new FolderBrowserDialog{Description="Папка для локального дампа (может содержать идентификаторы и ключи)"};
+        if(folder.ShowDialog(this)!=DialogResult.OK)return;
+        var initial=await ReadRecoveryIdentity();
+        if(!initial.Capabilities.DirectLba||!initial.Capabilities.ReadLba||!initial.Capabilities.First4MiB)
+            throw new IOException("Loader не подтвердил прямое чтение всей логической области. Используйте подходящий Loader, не стирайте память.");
+        capacity.Text=N(initial.Capacity);
+        string dir=Path.Combine(folder.SelectedPath,Models.DirectoryName(model)+"-capture-"+Guid.NewGuid().ToString("N"));
+        long total=(long)initial.Capacity*512;
+        if(new DriveInfo(Path.GetPathRoot(dir)!).AvailableFreeSpace<total*(split?2:1))throw new IOException("Недостаточно места для дампа и блоков.");
+        if(!Ask(model+": считать "+total+" байт логической памяти? Модель выбрана вручную. Никаких команд записи/стирания. Не отключайте USB."))return;
+        Directory.CreateDirectory(dir);
+        string partial=Path.Combine(dir,"full-dump.img.partial"),dump=Path.Combine(dir,"full-dump.img");
+        string journal=Path.Combine(dir,"capture.txt");
+        await File.WriteAllTextAsync(journal,"Model (operator-selected): "+model+"\r\n"+initial.Summary()+"\r\nLogical LBA 0; no physical NAND/OOB.\r\nCAPTURE START\r\n");
+        void Check(RecoveryIdentity current)
+        {
+            if(current.Location!=initial.Location||current.Capacity!=initial.Capacity||
+                current.FlashId!=initial.FlashId||current.ChipInfo!=initial.ChipInfo||
+                !current.Capabilities.Raw.SequenceEqual(initial.Capabilities.Raw))
+                throw new IOException("Устройство изменилось во время чтения.");
+        }
+        try
+        {
+            // One CLI read per bounded range, checking identity between ranges.
+            using(var output=new FileStream(partial,FileMode.CreateNew,FileAccess.Write,FileShare.None))
+            {
+                for(uint done=0;done<initial.Capacity;)
+                {
+                    uint n=Math.Min(32768u,initial.Capacity-done);
+                    Check(await ReadRecoveryIdentity());
+                    string chunk=Path.Combine(dir,"chunk.partial");
+                    await ReadRaw(done,n,chunk);
+                    Check(await ReadRecoveryIdentity());
+                    using(var input=File.OpenRead(chunk))await input.CopyToAsync(output);
+                    File.Delete(chunk);done+=n;
+                    Append($"Дамп: {done}/{initial.Capacity} секторов, осталось {initial.Capacity-done}\r\n");
+                }
+                output.Flush(true);
+            }
+            if(new FileInfo(partial).Length!=total)throw new IOException("Неполный дамп.");
+            string sha=await Hash(partial);
+            File.Move(partial,dump);
+            await File.AppendAllTextAsync(journal,"CAPTURE COMPLETE SHA256 "+sha+"\r\n");
+            Append("Полный логический дамп: "+dump+"\r\nSHA256: "+sha+"\r\n");
+        }
+        catch{await File.AppendAllTextAsync(journal,"CAPTURE INCOMPLETE; partial files are not valid backups\r\n");throw;}
+        if(split)
+        {
+            try{string report=await Task.Run(()=>DumpExport.Split(dump,Path.Combine(dir,"blocks"),x=>Append(x+"\r\n")));Append(report+"\r\n");}
+            catch(InvalidDataException e){Append("Разделение пропущено: "+e.Message+"\r\nПолный дамп сохранён.\r\n");await File.AppendAllTextAsync(journal,"Split skipped: "+e.Message+"\r\n");}
+        }
+        if(Ask("Создать локальный ZIP дампа? Не публикуйте без проверки персональных данных."))
+        {
+            string zip=dir+".zip";
+            await Task.Run(()=>DumpExport.Archive(dir,zip));Append("ZIP: "+zip+"\r\nSHA256: "+await Hash(zip)+"\r\n");
+        }
+    }
+    async Task SplitExistingDump()
+    {
+        using var d=new OpenFileDialog{Filter="Полный логический RAW|*.img;*.bin;*.raw|Все файлы|*.*"};
+        if(d.ShowDialog(this)!=DialogResult.OK)return;
+        using var folder=new FolderBrowserDialog{Description="Папка для отдельных блоков"};
+        if(folder.ShowDialog(this)!=DialogResult.OK)return;
+        string path=d.FileName,dir=Path.Combine(folder.SelectedPath,"blocks-"+Guid.NewGuid().ToString("N"));
+        Append(await Task.Run(()=>DumpExport.Split(path,dir,x=>Append(x+"\r\n")))+"\r\n"+dir+"\r\n");
     }
     async Task Write()
     {

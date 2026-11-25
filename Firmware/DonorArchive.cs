@@ -13,15 +13,15 @@ internal sealed record DonorCatalog(int Schema,string Model,string Status,bool C
 internal static class DonorArchive
 {
     static void Need(bool ok,string msg){if(!ok)throw new InvalidDataException(msg);}
-    public static DonorCatalog Load(string file)
+    public static DonorCatalog Load(string file,string model)
     {
         if(new FileInfo(file).Length>65536)throw new InvalidDataException("Каталог слишком большой.");
         var c=JsonSerializer.Deserialize<DonorCatalog>(File.ReadAllText(file),new JsonSerializerOptions{PropertyNameCaseInsensitive=true})??throw new InvalidDataException("Пустой каталог.");
-        Validate(c);return c;
+        Validate(c);if(c.Model!=model)throw new InvalidDataException("Каталог не соответствует выбранной модели.");return c;
     }
     static void Validate(DonorCatalog c)
     {
-        Need(c.Schema==1&&c.Model=="PVCR 6001"&&c.Status=="donor-unverified"&&!c.CompatibleWithPVCR5003&&c.Addressing=="unknown"&&c.Entries!=null&&c.Entries.Length is >0 and <=128,"Недопустимый каталог донора.");
+        Need(c.Schema==1&&Models.Supported.Contains(c.Model,StringComparer.Ordinal)&&c.Status=="donor-unverified"&&!c.CompatibleWithPVCR5003&&c.Addressing=="unknown"&&c.Entries!=null&&c.Entries.Length is >0 and <=128,"Недопустимый каталог донора.");
         var names=new HashSet<string>(StringComparer.OrdinalIgnoreCase);long total=0;
         foreach(var e in c.Entries)
         {
@@ -36,7 +36,7 @@ internal static class DonorArchive
         using var zip=new ZipArchive(input,ZipArchiveMode.Read);
         VerifyZip(zip,catalog,output,progress);
     }
-    static void VerifyZip(ZipArchive zip,DonorCatalog catalog,string? output,Action<string>? progress)
+    static void VerifyZip(ZipArchive zip,DonorCatalog catalog,string? output,Action<string>? progress=null)
     {
         Validate(catalog);
         var expected=catalog.Entries.ToDictionary(e=>e.File,StringComparer.OrdinalIgnoreCase);
@@ -89,6 +89,21 @@ internal static class DonorArchive
             throw;
         }
     }
+    public static string Compare(DonorCatalog a,DonorCatalog b)
+    {
+        Validate(a);Validate(b);
+        var left=a.Entries.ToDictionary(x=>x.File,StringComparer.OrdinalIgnoreCase);
+        var right=b.Entries.ToDictionary(x=>x.File,StringComparer.OrdinalIgnoreCase);
+        var report=new List<string>{a.Model+" / "+b.Model};
+        foreach(string name in left.Keys.Union(right.Keys,StringComparer.OrdinalIgnoreCase).OrderBy(x=>x))
+        {
+            if(!left.TryGetValue(name,out var x)||!right.TryGetValue(name,out var y)){report.Add(name+": отсутствует в одном каталоге");continue;}
+            report.Add(name+": "+(x.Bytes==y.Bytes?"одинаковый размер":"разный размер")+"; "+
+                (x.Sha256.Equals(y.Sha256,StringComparison.OrdinalIgnoreCase)?"SHA256 совпадает":"SHA256 различается"));
+        }
+        report.Add("Совпадение SHA256 не подтверждает адреса или совместимость устройства.");
+        return string.Join("\r\n",report);
+    }
     public static void SelfTest()
     {
         byte[] data=new byte[512];string sha=Convert.ToHexString(SHA256.HashData(data));
@@ -105,6 +120,7 @@ internal static class DonorArchive
             try{VerifyZip(zip,c,null);if(reject)throw new Exception("Unsafe donor accepted");}
             catch(InvalidDataException){if(!reject)throw;}
         }
+        Validate(c with{Model="PVCR 5004"});Validate(c with{Model="PVCR 5003"});
         Test("boot.img",data,false);Test("../boot.img",data,true);
         data[0]=1;Test("boot.img",data,true);
         try{Validate(c with{CompatibleWithPVCR5003=true});throw new Exception("Donor marked compatible");}catch(InvalidDataException){}

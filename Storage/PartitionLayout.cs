@@ -125,6 +125,20 @@ internal static class PartitionLayout
         b.AppendLine("Диагностика только читает. Не подтверждает совместимость прошивки, целостность файловых систем или загрузчика.");
         return b.ToString();
     }
+    // Export only if both GPT copies agree. No conversion of mtdparts offsets.
+    public static async Task<IReadOnlyList<LayoutPartition>> ReadConfirmedGpt(uint capacity,Func<uint,uint,Task<byte[]>> read)
+    {
+        Need(capacity>=68,"Недостаточная ёмкость GPT.");
+        var primary=await ReadCopy(1,capacity,read);
+        var backup=await ReadCopy(capacity-1,capacity,read);
+        Need(primary.Data!=null&&backup.Data!=null,"Не подтверждены обе копии GPT. Сохранён полный дамп; автоматическая нарезка запрещена.");
+        var a=primary.Data!;var z=backup.Data!;
+        Need(a.Header.Disk==z.Header.Disk&&a.Header.First==z.Header.First&&a.Header.Last==z.Header.Last&&
+            a.Header.Count==z.Header.Count&&a.Header.EntrySize==z.Header.EntrySize&&a.TableHash==z.TableHash,
+            "Копии GPT различаются. Автоматическая нарезка запрещена.");
+        Need(a.Partitions.Count>0&&a.Partitions.Count<=128,"Нет разделов или превышен лимит 128.");
+        return a.Partitions;
+    }
     internal sealed record RepairRange(uint Lba,byte[] Data);
     public static async Task<IReadOnlyList<RepairRange>> BuildGptRepair(uint capacity,Func<uint,uint,Task<byte[]>> read)
     {
@@ -213,6 +227,7 @@ internal static class PartitionLayout
         async Task<byte[]> Read(uint lba,uint n){await Task.Yield();return lba switch{1=>primary,199=>backup,2=>table,167=>other,_=>throw new IOException("unexpected LBA")};}
         string Inspect()=>InspectGpt(cap,Read).GetAwaiter().GetResult();
         if(!Inspect().Contains("Обе копии согласованы"))throw new Exception("GPT copies");
+        if(ReadConfirmedGpt(cap,Read).GetAwaiter().GetResult().Single().Start!=40)throw new Exception("GPT export layout");
         primary[16]^=1;
         if(!Inspect().Contains("Одна корректная копия"))throw new Exception("GPT fallback");
         var repair=BuildGptRepair(cap,Read).GetAwaiter().GetResult();

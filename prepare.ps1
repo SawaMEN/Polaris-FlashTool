@@ -21,7 +21,7 @@ $base = 'https://raw.githubusercontent.com/ArmSoM/rockchip-tools/main/downloads'
 $tool = Fetch "$base/upgrade-tool/upgrade_tool_v2.46.zip" 'upgrade_tool_v2.46.zip' 'de1dc7ce00ed5cfdaa0432f1c7e3efaf096e5dbb7e0ad851345739f6342c06dc'
 $driver = Fetch "$base/driver-assistant/DriverAssitant_v5.13.zip" 'DriverAssitant_v5.13.zip' 'b2cabce5ab23551d8649c1201ef741fd73c8326044b78edac5439f013f034ff9'
 $loaderName = 'rk3308_loader_ddr589MHz_uart0_m0_v2.06.136sd.bin'
-$loader = Fetch "https://dl.radxa.com/rockpis/images/loader/$loaderName" $loaderName ''
+$loader = Fetch "https://dl.radxa.com/rockpis/images/loader/$loaderName" $loaderName 'bea6d295ca0f061e83eb98a3033eaa0f71ab6b84f9445aecb44fcf0b4b8e30dd'
 if ((Get-Item $loader).Length -lt 275000 -or (Get-Item $loader).Length -gt 285000) { throw 'Unexpected RK3308 loader length' }
 if (Test-Path $stage) { Remove-Item $stage -Recurse -Force }
 New-Item -ItemType Directory $stage | Out-Null
@@ -30,26 +30,30 @@ Expand-Archive -LiteralPath $driver -DestinationPath (Join-Path $stage 'driver')
 Copy-Item $loader (Join-Path $stage 'loader.bin')
 if (@(Get-ChildItem (Join-Path $stage 'tool') -Filter upgrade_tool.exe -Recurse -File).Count -ne 1) { throw 'Expected one upgrade_tool.exe' }
 if (@(Get-ChildItem (Join-Path $stage 'driver') -Filter DriverInstall.exe -Recurse -File).Count -ne 1) { throw 'Expected one DriverInstall.exe' }
-# Only a reviewed firmware package committed by the maintainer is embedded.
+# Model-specific reviewed recovery packages; never copy a donor as firmware.
 $firmware = Join-Path $PSScriptRoot 'firmware'
-if (Test-Path (Join-Path $firmware 'manifest.json')) {
-    Copy-Item -LiteralPath $firmware -Destination (Join-Path $stage 'firmware') -Recurse
-}
-# Donor catalog and optional archives are separate from active recovery firmware.
-$donors = Join-Path $stage 'donors'
-$donor6001 = Join-Path $donors 'PVCR-6001'
-New-Item -ItemType Directory -Force $donor6001 | Out-Null
-$source6001 = Join-Path $PSScriptRoot 'donors\PVCR-6001'
-Copy-Item (Join-Path $source6001 'catalog.json') $donor6001
-$archive = Join-Path $source6001 'PVCR-6001-blocks.zip'
-if (Test-Path -LiteralPath $archive) {
-    if ((Get-Item -LiteralPath $archive).Length -ne 145897161 -or
-        (Get-FileHash -LiteralPath $archive -Algorithm SHA256).Hash -ne '27f458f7a7b768c1af9c6485d61563ea04bc64be776086d437d13194c20c6a96') {
-        throw 'PVCR 6001 donor archive hash/size mismatch'
+foreach ($model in @('PVCR-5003','PVCR-5004','PVCR-6001')) {
+    $source = Join-Path $firmware $model
+    if (Test-Path (Join-Path $source 'manifest.json')) {
+        $target = Join-Path (Join-Path $stage 'firmware') $model
+        New-Item -ItemType Directory -Force $target | Out-Null
+        Copy-Item (Join-Path $source '*') $target -Recurse
     }
-    Copy-Item -LiteralPath $archive -Destination $donor6001
-} else {
-    Write-Host 'PVCR 6001 donor archive absent; embedding catalog only'
+}
+$specs = @(
+    @{Model='PVCR-6001'; Bytes=145897161; Sha='27f458f7a7b768c1af9c6485d61563ea04bc64be776086d437d13194c20c6a96'},
+    @{Model='PVCR-5004'; Bytes=96882902; Sha='bcacdd46acdc1ec76b88165cb4bf47633ffd440c5a7f51b4acdc0810bd475bdf'}
+)
+foreach ($spec in $specs) {
+    $source = Join-Path (Join-Path $PSScriptRoot 'donors') $spec.Model
+    $target = Join-Path (Join-Path $stage 'donors') $spec.Model
+    New-Item -ItemType Directory -Force $target | Out-Null
+    Copy-Item (Join-Path $source 'catalog.json') $target
+    $archive = Join-Path $source ($spec.Model+'-blocks.zip')
+    if (Test-Path -LiteralPath $archive) {
+        if ((Get-Item -LiteralPath $archive).Length -ne $spec.Bytes -or (Get-FileHash -LiteralPath $archive -Algorithm SHA256).Hash -ne $spec.Sha) { throw "Donor archive hash/size mismatch: $($spec.Model)" }
+        Copy-Item -LiteralPath $archive -Destination $target
+    } else { Write-Host "Donor archive absent: $($spec.Model); catalog only" }
 }
 $payload = Join-Path $PSScriptRoot 'payload.zip'
 if (Test-Path $payload) { Remove-Item $payload -Force }
