@@ -8,7 +8,7 @@ internal static class Program
 {
     [STAThread] static void Main(string[] args)
     {
-        if(args.SequenceEqual(new[]{"--self-test"})){try{RecoveryPackage.SelfTest();RockUsbProtocol.SelfTest();FlashGeometry.SelfTest();PermanentLoader.SelfTest();PartitionLayout.SelfTest();SparseImage.SelfTest();BootArea.SelfTest();PhysicalNand.SelfTest();RockchipContainer.SelfTest();RecoveryPlan.SelfTest();Environment.ExitCode=0;}catch{Environment.ExitCode=1;}return;}
+        if(args.SequenceEqual(new[]{"--self-test"})){try{RecoveryPackage.SelfTest();RockUsbProtocol.SelfTest();FlashGeometry.SelfTest();PermanentLoader.SelfTest();PartitionLayout.SelfTest();SparseImage.SelfTest();BootArea.SelfTest();PhysicalNand.SelfTest();RockchipContainer.SelfTest();RecoveryPlan.SelfTest();MaskromBoot.SelfTest();NewIdb.SelfTest();Environment.ExitCode=0;}catch{Environment.ExitCode=1;}return;}
         ApplicationConfiguration.Initialize();
         try { Application.Run(new MainWindow(EmbeddedTools.Open())); }
         catch (Exception ex) { MessageBox.Show(ex.Message, "Polaris Flash Tool"); }
@@ -33,7 +33,7 @@ internal sealed class MainWindow : Form
     public MainWindow(EmbeddedTools embedded)
     {
         assets=embedded;
-        Text="Polaris Flash Tool • RK3308 / USB • v0.10";
+        Text="Polaris Flash Tool • RK3308 / USB • v0.11";
         MinimumSize=new Size(850,650); Size=new Size(1050,800);
         StartPosition=FormStartPosition.CenterScreen; Font=new Font("Segoe UI",10);
         var root=new TableLayoutPanel { Dock=DockStyle.Fill, ColumnCount=1, RowCount=5, Padding=new Padding(12) };
@@ -47,7 +47,8 @@ internal sealed class MainWindow : Form
         diag.Controls.Add(Make("Установить драйвер",InstallDriver));
         diag.Controls.Add(Make("Найти USB",Identify));
         diag.Controls.Add(Make("Справка CLI",async()=>{await Run(new[]{"-h"},false);}));
-        diag.Controls.Add(Make("Загрузить Loader",Load));
+        diag.Controls.Add(Make("Загрузить Loader (CLI)",Load));
+        diag.Controls.Add(Make("MaskROM: Loader через WinUSB",LoadNative));
         diag.Controls.Add(Make("Чип / Flash",DiagnoseFlash));
         diag.Controls.Add(Make("Разделы (PL)",async()=>{await Identify();await Run(Target("pl"));}));
         diag.Controls.Add(Make("Перезагрузка",async()=>{await Identify();if(Ask("Перезагрузить устройство?")) await Run(Target("rd"));}));
@@ -68,6 +69,7 @@ internal sealed class MainWindow : Form
         diag.Controls.Add(Make("Rockchip: распаковать",()=>InspectRockchip(true)));
         diag.Controls.Add(Make("Мастер восстановления",()=>RecoverCore(true)));
         diag.Controls.Add(Make("IDB: создать legacy IMG",ExportLegacyIdb));
+        diag.Controls.Add(Make("IDB: создать новый IMG",ExportNewIdb));
         root.Controls.Add(diag,0,1);
         var rw=Flow();
         Field(rw,"Начальный LBA",start);Field(rw,"Секторов чтения",count);Field(rw,"Ёмкость, секторов",capacity);
@@ -137,6 +139,18 @@ internal sealed class MainWindow : Form
     {
         await Identify();
         if(Ask("Загрузить Loader в RAM? Совместимость DDR/NAND PVCR 5003 не подтверждена."))await Run(Target("db",assets.Loader));
+    }
+    async Task LoadNative()
+    {
+        var plan=await Task.Run(()=>{using var input=File.OpenRead(assets.Loader);return RamBootPlan.Read(input);});
+        Append(plan.Summary()+"\r\n");
+        if(!Ask("Экспериментальная передача встроенного RAM Loader через WinUSB. Подключите только один RK3308 в MaskROM. Совместимость DDR/NAND PVCR 5003 не подтверждена. Продолжить?"))return;
+        confirmed.Checked=false;location=null;liveCapacity=0;capacity.Clear();
+        await Task.Run(()=>{
+            using var usb=WinUsbTransport.OpenSingle(controlOnly:true);
+            MaskromBoot.Download(usb,plan,s=>Append(s+"\r\n"));
+        });
+        Append("Передача RAM Loader завершена. Запуск и доступ к Flash ещё не подтверждены. Выполните «RockUSB: диагностика» или «Чип / Flash». При ошибке не повторяйте автоматически.\r\n");
     }
     static uint Number(string text)
     {
@@ -636,6 +650,21 @@ internal sealed class MainWindow : Form
             return BootArea.Inspect(data);
         });
         Append("Создан экспериментальный IDB без адреса записи: "+dest+"\r\n"+report+"\r\n");
+    }
+    async Task ExportNewIdb()
+    {
+        using var d=new OpenFileDialog{Filter="Rockchip Loader|*.bin|Все файлы|*.*"};
+        if(d.ShowDialog(this)!=DialogResult.OK)return;
+        using var save=new SaveFileDialog{Filter="New IDB IMG|*.img",FileName="new-idb-unverified.img"};
+        if(save.ShowDialog(this)!=DialogResult.OK)return;
+        if(!Ask("Экспериментальный образ FlashHead + FlashData + FlashBoot. Без проверки подписи, NAND ECC/OOB или адреса. Только сохранить на ПК?"))return;
+        string path=d.FileName,dest=save.FileName;
+        await Task.Run(()=>{
+            using var input=File.OpenRead(path);byte[] bytes=NewIdb.Build(input);
+            using var output=new FileStream(dest,FileMode.CreateNew,FileAccess.Write,FileShare.None);
+            output.Write(bytes);output.Flush(true);
+        });
+        Append("Новый IDB: "+dest+"\r\nSHA256: "+await Hash(dest)+"\r\nНе является подтверждённым образом для записи.\r\n");
     }
     async Task Write()
     {

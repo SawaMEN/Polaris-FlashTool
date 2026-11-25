@@ -1,4 +1,4 @@
-# Polaris Flash Tool v0.10
+# Polaris Flash Tool v0.11
 
 Windows x64, C# / WinForms / .NET 8, без WSL.
 
@@ -45,3 +45,7 @@ GPT через USB или полный логический RAW-дамп: про
 ## v0.10 — мастер восстановления
 
 Мастер сначала считывает FlashInfo, FlashID, ChipInfo и Capability, затем проверяет встроенный пакет и отдельный профиль Loader. Согласованность платы, ёмкости, FlashID/ChipInfo и флагов Direct LBA/Read LBA/First 4 MiB обязательна. Физическую маркировку подтверждает оператор. Полный логический бэкап, запись по явному порядку manifest, повторное чтение и SHA256 каждого диапазона; повторная проверка USB-цели и профиля перед/после записи. Без проверенного пакета и loader-profile.json запись блокируется. Мастер не загружает неподтверждённый RAM Loader автоматически и не выполняет UL, физический IDB, erase или reboot. Отдельный экспорт legacy IDB из BOOT/LDR FlashData/FlashBoot, без FlashHead, с самопроверкой CRC, только на диск, без адреса записи. Новый IDB, ECC/OOB и подписи не реализованы. Проверка структуры Loader интегрирована в PermanentLoader. Синтетические тесты добавлены.
+
+## v0.11 — MaskROM через WinUSB и новый IDB
+
+Экспериментальная загрузка встроенного RAM Loader напрямую: BOOT/LDR CRC, стадии 471/472, vendor request 0x40/0x0c, CRC16 CCITT, границы 4094/4095/4096, задержки, проверка USB descriptor RK3308 и bcdUSB MaskROM. Передача не означает запуск Loader; проверить FlashInfo отдельно. WinUSB может быть несовместим с драйвером Rockchip; CLI сохранён, автоматического повтора/смены драйвера нет. Новый IDB экспортируется только на ПК из FlashHead/FlashData/FlashBoot с выравниванием 2048 и обработкой флага RC4 по upstream. Не проверяет подпись, содержимое FlashHead, физическое расположение, ECC/OOB, совместимость. Не записывается автоматически. Синтетические тесты включены. Источники: https://github.com/rockchip-linux/rkdeveloptool/blob/master/RKComm.cpp ; https://github.com/rockchip-linux/rkdeveloptool/blob/master/RKDevice.cpp ; https://github.com/rockchip-linux/rkdeveloptool/blob/master/RKScan.cpp ; https://github.com/rockchip-linux/rkdeveloptool/blob/master/main.cpp .

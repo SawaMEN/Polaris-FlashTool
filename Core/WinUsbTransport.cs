@@ -7,18 +7,32 @@ using Microsoft.Win32.SafeHandles;
 namespace PolarisFlashTool;
 
 // WinUSB only; does not install or replace an existing USB driver.
-internal sealed class WinUsbTransport:IRockUsbBulk,IDisposable
+internal sealed class WinUsbTransport:IRockUsbBulk,IMaskromControl,IDisposable
 {
     readonly SafeFileHandle file;
     IntPtr handle;
     byte input,output;
-    WinUsbTransport(string path)
+    public bool IsMaskrom {get;}
+    WinUsbTransport(string path,bool controlOnly)
     {
         file=CreateFile(path,0xc0000000,0,IntPtr.Zero,3,0x40000000,IntPtr.Zero);
         if(file.IsInvalid){file.Dispose();throw Error("CreateFile");}
         try
         {
             if(!WinUsb_Initialize(file,out handle))throw Error("WinUsb_Initialize (драйвер может не поддерживать WinUSB)");
+            byte[] device=new byte[18];
+            if(!WinUsb_GetDescriptor(handle,1,0,0,device,18,out uint got))throw Error("Get USB device descriptor");
+            if(got!=18||device[0]!=18||device[1]!=1||device[8]!=0x07||device[9]!=0x22||device[10]!=0x0e||device[11]!=0x33)
+                throw new IOException("USB descriptor не подтверждает RK3308.");
+            // Same bcdUSB low-bit convention as rkdeveloptool RKScan.cpp.
+            IsMaskrom=(device[2]&1)==0;
+            if(controlOnly)
+            {
+                if(!IsMaskrom)throw new IOException("Устройство не в MaskROM (bcdUSB).");
+                uint timeout=10000;
+                if(!WinUsb_SetPipePolicy(handle,0,3,4,ref timeout))throw Error("Control timeout");
+                return;
+            }
             if(!WinUsb_QueryInterfaceSettings(handle,0,out var d))throw Error("QueryInterface");
             if(d.InterfaceClass!=0xff)throw new IOException("Интерфейс не vendor-specific.");
             for(byte i=0;i<d.NumEndpoints;i++)
@@ -40,7 +54,7 @@ internal sealed class WinUsbTransport:IRockUsbBulk,IDisposable
         }
         catch{Dispose();throw;}
     }
-    public static WinUsbTransport OpenSingle()
+    public static WinUsbTransport OpenSingle(bool controlOnly=false)
     {
         var guids=new HashSet<Guid>{new("A5DCBF10-6530-11D2-901F-00C04FB951ED")};
         using(var root=Registry.LocalMachine.OpenSubKey(@"SYSTEM\CurrentControlSet\Enum\USB"))
@@ -70,7 +84,7 @@ internal sealed class WinUsbTransport:IRockUsbBulk,IDisposable
         var errors=new List<string>();
         foreach(string path in instances[0])
         {
-            try{return new WinUsbTransport(path);}
+            try{return new WinUsbTransport(path,controlOnly);}
             catch(Exception e) when(e is IOException or Win32Exception){errors.Add(e.Message);}
         }
         throw new IOException("WinUSB недоступен. Используйте встроенный CLI. "+string.Join("; ",errors));
@@ -102,6 +116,13 @@ internal sealed class WinUsbTransport:IRockUsbBulk,IDisposable
         }
         finally{SetupDiDestroyDeviceInfoList(set);}
     }
+    public int SendBoot(ushort index,byte[] data)
+    {
+        if(!IsMaskrom||index is not (0x471 or 0x472)||data.Length<1||data.Length>4096)throw new IOException("Недопустимый MaskROM control request.");
+        var setup=new ControlSetup{RequestType=0x40,Request=0x0c,Value=0,Index=index,Length=(ushort)data.Length};
+        if(!WinUsb_ControlTransfer(handle,setup,data,(uint)data.Length,out uint done,IntPtr.Zero))throw Error("MaskROM control transfer");
+        return checked((int)done);
+    }
     public void Send(byte[] data)
     {
         if(!WinUsb_WritePipe(handle,output,data,(uint)data.Length,out uint done,IntPtr.Zero))throw Error("Bulk OUT");
@@ -117,6 +138,9 @@ internal sealed class WinUsbTransport:IRockUsbBulk,IDisposable
     }
     public void Dispose(){if(handle!=IntPtr.Zero){WinUsb_Free(handle);handle=IntPtr.Zero;}file.Dispose();}
     static Win32Exception Error(string name)=>new(Marshal.GetLastWin32Error(),name+" (Win32 "+Marshal.GetLastWin32Error()+")");
+    [StructLayout(LayoutKind.Sequential,Pack=1)] struct ControlSetup{public byte RequestType,Request;public ushort Value,Index,Length;}
+    [DllImport("winusb.dll",SetLastError=true)] static extern bool WinUsb_GetDescriptor(IntPtr handle,byte type,byte index,ushort language,[Out] byte[] buffer,uint size,out uint transferred);
+    [DllImport("winusb.dll",SetLastError=true)] static extern bool WinUsb_ControlTransfer(IntPtr handle,ControlSetup setup,[In] byte[] data,uint size,out uint transferred,IntPtr overlapped);
     [StructLayout(LayoutKind.Sequential)] struct InterfaceData{public uint Size;public Guid Guid;public uint Flags;public IntPtr Reserved;}
     [StructLayout(LayoutKind.Sequential,Pack=1)] struct Descriptor{public byte Length,DescriptorType,InterfaceNumber,AlternateSetting,NumEndpoints,InterfaceClass,InterfaceSubClass,InterfaceProtocol,Interface;}
     [StructLayout(LayoutKind.Sequential)] struct Pipe{public int PipeType;public byte PipeId;public ushort MaximumPacketSize;public byte Interval;}
