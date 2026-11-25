@@ -8,7 +8,7 @@ internal static class Program
 {
     [STAThread] static void Main(string[] args)
     {
-        if(args.Length>=1&&args[0]=="--self-test"){try{RecoveryPackage.SelfTest();RockUsbProtocol.SelfTest();FlashGeometry.SelfTest();PermanentLoader.SelfTest();PartitionLayout.SelfTest();SparseImage.SelfTest();BootArea.SelfTest();PhysicalNand.SelfTest();RockchipContainer.SelfTest();RecoveryPlan.SelfTest();MaskromBoot.SelfTest();NewIdb.SelfTest();DonorArchive.SelfTest();Models.SelfTest();LoaderCatalog.SelfTest();ParameterDump.SelfTest();OperationLimits.SelfTest();LegacyIdbReader.SelfTest();DeviceDiagnostic.SelfTest();CaptureComparison.SelfTest();RecoveryDraft.SelfTest();RawImageGuard.SelfTest();BoundedOutput.SelfTest();Environment.ExitCode=0;}catch(Exception e){if(args.Length==2)File.WriteAllText(args[1],e.ToString());Environment.ExitCode=1;}return;}
+        if(args.Length>=1&&args[0]=="--self-test"){try{RecoveryPackage.SelfTest();RockUsbProtocol.SelfTest();FlashGeometry.SelfTest();PermanentLoader.SelfTest();PartitionLayout.SelfTest();SparseImage.SelfTest();BootArea.SelfTest();PhysicalNand.SelfTest();RockchipContainer.SelfTest();RecoveryPlan.SelfTest();MaskromBoot.SelfTest();NewIdb.SelfTest();DonorArchive.SelfTest();Models.SelfTest();LoaderCatalog.SelfTest();ParameterDump.SelfTest();OperationLimits.SelfTest();LegacyIdbReader.SelfTest();DeviceDiagnostic.SelfTest();CaptureComparison.SelfTest();RecoveryDraft.SelfTest();RawImageGuard.SelfTest();BoundedOutput.SelfTest();WindowsUsbInventory.SelfTest();Environment.ExitCode=0;}catch(Exception e){if(args.Length==2)File.WriteAllText(args[1],e.ToString());Environment.ExitCode=1;}return;}
         if(args.Length>=1&&(args[0]=="--asset-test"||args[0]=="--full-asset-test"))
         {
             try{EmbeddedAssetAudit.Check(args[0]=="--full-asset-test");Environment.ExitCode=0;}
@@ -23,6 +23,7 @@ internal static class Program
                 ApplicationConfiguration.Initialize();
                 extracted=EmbeddedTools.Open();
                 RuntimeReadiness.Check(extracted,args[0]=="--full-runtime-test");
+                WindowsUsbInventory.Scan();
                 using(var window=new MainWindow(extracted))window.VerifyConstructedUi();
                 extracted.Cleanup();Environment.ExitCode=0;
             }
@@ -86,7 +87,7 @@ internal sealed class MainWindow : Form
     public MainWindow(EmbeddedTools embedded)
     {
         assets=embedded;
-        Text="Polaris Flash Tool • RK3308 / USB • v0.22";
+        Text="Polaris Flash Tool • RK3308 / USB • v0.23";
         MinimumSize=new Size(920,660); Size=new Size(1120,800);
         StartPosition=FormStartPosition.CenterScreen; Font=new Font("Segoe UI",10);
         AutoScaleMode=AutoScaleMode.Dpi;
@@ -128,7 +129,7 @@ internal sealed class MainWindow : Form
 
         var connect=Page("Подключение","Подключите один RK3308 в MaskROM или Loader. Начните с установки драйвера и обнаружения USB.");
         Group(connect,"Комплексная проверка",("Диагностика одной кнопкой",DiagnoseDevice));
-        Group(connect,"USB и драйвер",("Установить драйвер",InstallDriver),("Найти USB",Identify),("Чип / Flash",DiagnoseFlash),("RockUSB: диагностика",NativeDiagnostics));
+        Group(connect,"USB и драйвер",("Драйвер Windows: проверка",InspectWindowsDriver),("USB: определить режим",DetectUsbMode),("Установить драйвер",InstallDriver),("Найти USB",Identify),("Чип / Flash",DiagnoseFlash),("RockUSB: диагностика",NativeDiagnostics));
         Group(connect,"Служебные команды",("Разделы (PL)",async()=>{await Identify();await Run(Target("pl"));}),("Справка CLI",async()=>{await Run(new[]{"-h"},false);}),("Перезагрузка",async()=>{await Identify();if(Ask("Перезагрузить устройство?")){try{await Run(Target("rd"));}finally{InvalidateUsb();}}}));
 
         var backup=Page("Резервное копирование","Чтение без записи. Полный логический дамп сохраняется даже при отсутствии GPT.");
@@ -363,7 +364,7 @@ internal sealed class MainWindow : Form
         // never launch a concurrent CLI or interrupt an active flash write.
         if(m.Msg==0x0219&&(m.WParam.ToInt64() is 7 or 0x8000 or 0x8004)&&!busy&&usbStatus!=null)
         {
-            if(location!=null){InvalidateUsb();confirmed.Checked=false;Append("USB-конфигурация изменилась. Повторите обнаружение устройства.\r\n");}
+            if(location!=null||usbMode!=null){InvalidateUsb();confirmed.Checked=false;Append("USB-конфигурация изменилась. Повторите обнаружение устройства.\r\n");}
         }
     }
     void ReportRead(uint done,uint total,string unit="секторов")
@@ -602,17 +603,41 @@ internal sealed class MainWindow : Form
             InvalidateUsb();
         }
     }
+    async Task InspectWindowsDriver()
+    {
+        var devices=await Task.Run(WindowsUsbInventory.Scan);
+        Append(WindowsUsbInventory.Report(devices)+"\r\n");
+        usbStatus.Text=devices.Count==1?"Windows: "+(string.IsNullOrWhiteSpace(devices[0].Service)?"нет службы драйвера":devices[0].Service):$"Windows: узлов RK3308 — {devices.Count}";
+    }
+    async Task DetectUsbMode()
+    {
+        InvalidateUsb();confirmed.Checked=false;
+        var devices=await Task.Run(WindowsUsbInventory.Scan);
+        Append(WindowsUsbInventory.Report(devices)+"\r\n");
+        if(devices.Count!=1||!devices[0].Ready)throw new IOException("Нужен один RK3308 с запущенным драйвером.");
+        string service=devices[0].Service;
+        if(service.Equals("WinUSB",StringComparison.OrdinalIgnoreCase))
+        {
+            bool maskrom=await Task.Run(()=>{using var transport=WinUsbTransport.OpenSingle(descriptorOnly:true);return transport.IsMaskrom;});
+            usbMode=maskrom?"MaskROM":"Loader";
+            usbStatus.Text="USB: WinUSB / "+usbMode;
+            Append("Режим по USB descriptor: "+usbMode+". LocationID CLI и доступ к Flash не подтверждены.\r\n");
+        }
+        else if(service.Equals("Rockusb",StringComparison.OrdinalIgnoreCase))await Identify();
+        else throw new IOException("Неизвестная служба драйвера. Автоматический выбор транспорта запрещён.");
+    }
     async Task InstallDriver()
     {
         var info=System.Text.Json.JsonSerializer.Deserialize<DriverInfo>(File.ReadAllText(assets.DriverInfo),new System.Text.Json.JsonSerializerOptions{PropertyNameCaseInsensitive=true})??throw new IOException("Нет сведений о драйвере.");
         if(info.Version is not ("5.14" or "5.13")||!string.Equals(await Hash(assets.Driver),info.InstallerSha256,StringComparison.OrdinalIgnoreCase))throw new IOException("Встроенный установщик не соответствует ожидаемому SHA256.");
         Append($"DriverAssistant {info.Version}; {info.Source}\r\nSHA256 archive: {info.ArchiveSha256}\r\n");
         if(!Ask("Запустить встроенный DriverAssistant "+info.Version+" с UAC? Он использует Rockusb, не WinUSB. Не отключайте проверку подписи Windows."))return;
-        driverInvoked=true;
+        InvalidateUsb();confirmed.Checked=false;driverInvoked=true;
         using var p=Process.Start(new ProcessStartInfo(assets.Driver){UseShellExecute=true,Verb="runas",WorkingDirectory=Path.GetDirectoryName(assets.Driver)!})??throw new IOException("Не удалось открыть установщик.");
         await p.WaitForExitAsync();
         Append("DriverAssistant завершён. Код: "+p.ExitCode+"\r\nПроверьте наличие RK3308 через «Найти USB». Код завершения сам по себе не подтверждает установку драйвера.\r\n");
         if(p.ExitCode!=0)throw new IOException("Проверьте установщик.");
+        Append(WindowsUsbInventory.Report(await Task.Run(WindowsUsbInventory.Scan))+"\r\n");
     }
     (LoaderChoice Choice,string Path) SelectedLoader()
     {

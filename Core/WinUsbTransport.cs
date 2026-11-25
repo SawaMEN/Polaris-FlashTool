@@ -13,7 +13,7 @@ internal sealed class WinUsbTransport:IRockUsbBulk,IMaskromControl,IDisposable
     IntPtr handle;
     byte input,output;
     public bool IsMaskrom {get;}
-    WinUsbTransport(string path,bool controlOnly)
+    WinUsbTransport(string path,bool controlOnly,bool descriptorOnly)
     {
         file=CreateFile(path,0xc0000000,0,IntPtr.Zero,3,0x40000000,IntPtr.Zero);
         if(file.IsInvalid){file.Dispose();throw Error("CreateFile");}
@@ -26,6 +26,7 @@ internal sealed class WinUsbTransport:IRockUsbBulk,IMaskromControl,IDisposable
                 throw new IOException("USB descriptor не подтверждает RK3308.");
             // Same bcdUSB low-bit convention as rkdeveloptool RKScan.cpp.
             IsMaskrom=(device[2]&1)==0;
+            if(descriptorOnly)return;
             if(controlOnly)
             {
                 if(!IsMaskrom)throw new IOException("Устройство не в MaskROM (bcdUSB).");
@@ -54,7 +55,7 @@ internal sealed class WinUsbTransport:IRockUsbBulk,IMaskromControl,IDisposable
         }
         catch{Dispose();throw;}
     }
-    public static WinUsbTransport OpenSingle(bool controlOnly=false)
+    public static WinUsbTransport OpenSingle(bool controlOnly=false,bool descriptorOnly=false)
     {
         var guids=new HashSet<Guid>{new("A5DCBF10-6530-11D2-901F-00C04FB951ED")};
         using(var root=Registry.LocalMachine.OpenSubKey(@"SYSTEM\CurrentControlSet\Enum\USB"))
@@ -84,7 +85,7 @@ internal sealed class WinUsbTransport:IRockUsbBulk,IMaskromControl,IDisposable
         var errors=new List<string>();
         foreach(string path in instances[0])
         {
-            try{return new WinUsbTransport(path,controlOnly);}
+            try{return new WinUsbTransport(path,controlOnly,descriptorOnly);}
             catch(Exception e) when(e is IOException or Win32Exception){errors.Add(e.Message);}
         }
         throw new IOException("WinUSB недоступен. Используйте встроенный CLI. "+string.Join("; ",errors));
