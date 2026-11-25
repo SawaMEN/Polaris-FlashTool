@@ -8,7 +8,7 @@ internal static class Program
 {
     [STAThread] static void Main(string[] args)
     {
-        if(args.SequenceEqual(new[]{"--self-test"})){try{RecoveryPackage.SelfTest();RockUsbProtocol.SelfTest();FlashGeometry.SelfTest();PermanentLoader.SelfTest();PartitionLayout.SelfTest();SparseImage.SelfTest();BootArea.SelfTest();PhysicalNand.SelfTest();RockchipContainer.SelfTest();Environment.ExitCode=0;}catch{Environment.ExitCode=1;}return;}
+        if(args.SequenceEqual(new[]{"--self-test"})){try{RecoveryPackage.SelfTest();RockUsbProtocol.SelfTest();FlashGeometry.SelfTest();PermanentLoader.SelfTest();PartitionLayout.SelfTest();SparseImage.SelfTest();BootArea.SelfTest();PhysicalNand.SelfTest();RockchipContainer.SelfTest();RecoveryPlan.SelfTest();Environment.ExitCode=0;}catch{Environment.ExitCode=1;}return;}
         ApplicationConfiguration.Initialize();
         try { Application.Run(new MainWindow(EmbeddedTools.Open())); }
         catch (Exception ex) { MessageBox.Show(ex.Message, "Polaris Flash Tool"); }
@@ -33,7 +33,7 @@ internal sealed class MainWindow : Form
     public MainWindow(EmbeddedTools embedded)
     {
         assets=embedded;
-        Text="Polaris Flash Tool • RK3308 / USB • v0.9";
+        Text="Polaris Flash Tool • RK3308 / USB • v0.10";
         MinimumSize=new Size(850,650); Size=new Size(1050,800);
         StartPosition=FormStartPosition.CenterScreen; Font=new Font("Segoe UI",10);
         var root=new TableLayoutPanel { Dock=DockStyle.Fill, ColumnCount=1, RowCount=5, Padding=new Padding(12) };
@@ -66,6 +66,8 @@ internal sealed class MainWindow : Form
         diag.Controls.Add(Make("NAND/OOB: карта маркеров",InspectPhysicalNand));
         diag.Controls.Add(Make("Rockchip: анализ BIN / IMG",()=>InspectRockchip(false)));
         diag.Controls.Add(Make("Rockchip: распаковать",()=>InspectRockchip(true)));
+        diag.Controls.Add(Make("Мастер восстановления",()=>RecoverCore(true)));
+        diag.Controls.Add(Make("IDB: создать legacy IMG",ExportLegacyIdb));
         root.Controls.Add(diag,0,1);
         var rw=Flow();
         Field(rw,"Начальный LBA",start);Field(rw,"Секторов чтения",count);Field(rw,"Ёмкость, секторов",capacity);
@@ -239,36 +241,56 @@ internal sealed class MainWindow : Form
         var package=await Task.Run(Package);
         Append(package.Summary()+"\r\n");
     }
-    async Task Recover()
+    async Task<RecoveryIdentity> ReadRecoveryIdentity()
     {
-        var package=await Task.Run(Package);
-        Append(package.Summary()+"\r\n");
-        uint cap=Number(capacity.Text);
-        if(cap!=package.Manifest.CapacitySectors)throw new IOException("Ёмкость устройства должна точно совпадать с проверенным пакетом.");
-        if(!confirmed.Checked)throw new IOException("Подтвердите проверенную ревизию платы, тип памяти и ёмкость.");
-        if(!Ask("Сверьте маркировку физической платы: "+package.Manifest.Board+"\nТип Flash: "+package.Manifest.Flash+"\nПродолжить только при полном совпадении?"))return;
-        await RequireFlash();
-        string? loc=location;
+        uint cap=await ProbeFlash();
+        string loc=location??throw new IOException("Нет USB location.");
+        string id=FlashGeometry.ParseCliFlashId(await Run(Target("rid")));
+        string chip=FlashGeometry.ParseCliChipInfo(await Run(Target("rci")));
+        var caps=BootArea.ParseCliCapability(await Run(Target("rcb")));
+        return new(loc,cap,id,chip,caps);
+    }
+    Task Recover()=>RecoverCore(false);
+    async Task RecoverCore(bool guided)
+    {
+        if(!guided&&!confirmed.Checked)throw new IOException("Подтвердите проверенную ревизию платы, тип памяти и ёмкость.");
+        Append("Этап 1/4: диагностика USB (без записи). Если FlashInfo недоступен в MaskROM, загрузите подходящий RAM Loader отдельно.\r\n");
+        var identity=await ReadRecoveryIdentity();
+        Append(identity.Summary()+"\r\n");
+        uint cap=identity.Capacity;
+        if(!guided&&Number(capacity.Text)!=cap)throw new IOException("Указанная ёмкость не соответствует FlashInfo.");
+        capacity.Text=N(cap);
+        Append("Этап 2/4: встроенный пакет и аппаратный профиль.\r\n");
+        var plan=await Task.Run(()=>RecoveryPlan.Open(assets.Firmware));
+        var package=plan.Package;
+        plan.Check(identity);
+        Append(plan.Summary()+"\r\n");
+        if(!Ask("Сверьте физическую маркировку платы: "+package.Manifest.Board+"\nТип Flash: "+package.Manifest.Flash+"\nПрофиль и контрольные суммы не доказывают совместимость. Продолжить только при полном совпадении?"))return;
+        string loc=identity.Location;
         if(!Ask("Считать всю доступную логическую память перед восстановлением? Это не физический NAND-дамп с OOB."))return;
         string dir=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments),"PolarisFlashTool","Package_"+Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(dir);
         if(new DriveInfo(Path.GetPathRoot(dir)!).AvailableFreeSpace<(long)cap*Sector*2)throw new IOException("Недостаточно места для копии и проверки.");
+        Append("Этап 3/4: полный логический бэкап.\r\n");
+        plan.Check(await ReadRecoveryIdentity(),identity);
         await ReadRaw(0,cap,Path.Combine(dir,"before-full.img"));
         string backupHash=await Hash(Path.Combine(dir,"before-full.img"));
         string journal=Path.Combine(dir,"operation.txt");
         await File.WriteAllTextAsync(journal,package.Summary()+"\r\nBackup SHA256: "+backupHash+"\r\nLocation: "+loc+"\r\n");
         Append("Полная логическая копия: "+dir+"\r\n");
         if(!Ask("Копия сохранена. Записать все образы из проверенного пакета?"))return;
+        confirmed.Checked=false;
+        Append("Этап 4/4: запись и контроль каждого диапазона.\r\n");
         int done=0;
         foreach(var part in package.Parts)
         {
             using var source=new FileStream(part.Path,FileMode.Open,FileAccess.Read,FileShare.Read);
             if(!string.Equals(await Hash(part.Path),part.Entry.Sha256,StringComparison.OrdinalIgnoreCase))throw new IOException("Изменился образ: "+part.Entry.File);
-            await RequireFlash();if(location!=loc)throw new IOException("USB-цель изменилась.");
+            plan.Check(await ReadRecoveryIdentity(),identity);
             LiveRange(part.Entry.Lba,part.Entry.Sectors);
             await File.AppendAllTextAsync(journal,"START "+part.Entry.File+"\r\n");
             await Run(Target("wl",N(part.Entry.Lba),part.Path));
-            await RequireFlash();if(location!=loc)throw new IOException("USB-цель изменилась после записи.");
+            plan.Check(await ReadRecoveryIdentity(),identity);
             string check=Path.Combine(dir,$"verify-{done:D3}.img");
             await ReadRaw(part.Entry.Lba,part.Entry.Sectors,check);
             if(!string.Equals(await Hash(check),part.Entry.Sha256,StringComparison.OrdinalIgnoreCase))throw new IOException("Проверка SHA256 не прошла. Не перезагружайте. Копия: "+dir);
@@ -599,6 +621,21 @@ internal sealed class MainWindow : Form
             return summary;
         });
         Append(report+"\r\n");
+    }
+    async Task ExportLegacyIdb()
+    {
+        using var d=new OpenFileDialog{Filter="Rockchip Loader|*.bin|Все файлы|*.*"};
+        if(d.ShowDialog(this)!=DialogResult.OK)return;
+        using var save=new SaveFileDialog{Filter="Legacy IDB IMG|*.img",FileName="legacy-idb-unverified.img"};
+        if(save.ShowDialog(this)!=DialogResult.OK)return;
+        string path=d.FileName,dest=save.FileName;
+        if(!Ask("Создать экспериментальный legacy IDB на ПК? Это не физический NAND-образ, не содержит OOB/ECC и не подтверждает совместимость. Не записывать без проверки."))return;
+        string report=await Task.Run(()=>{
+            using var input=File.OpenRead(path);byte[] data=BootArea.BuildLegacy(input);
+            using(var output=new FileStream(dest,FileMode.CreateNew,FileAccess.Write,FileShare.None)){output.Write(data);output.Flush(true);}
+            return BootArea.Inspect(data);
+        });
+        Append("Создан экспериментальный IDB без адреса записи: "+dest+"\r\n"+report+"\r\n");
     }
     async Task Write()
     {

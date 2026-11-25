@@ -94,6 +94,47 @@ internal static class BootArea
         sb.AppendLine("Только логический RAW: физические копии, ECC/OOB и дефектные блоки не определены. Никаких операций записи.");
         return sb.ToString();
     }
+    // Build the supported legacy RK28 IDB representation as an offline file only.
+    // No addresses, no physical placement, no OOB/ECC, no signed/new IDB conversion.
+    public static byte[] BuildLegacy(Stream input)
+    {
+        var container=RockchipContainer.Parse(input);
+        if(container.Format is not ("BOOT" or "LDR"))throw new InvalidDataException("Нужен отдельный Loader BOOT/LDR.");
+        byte[] flags=new byte[2];input.Position=43;input.ReadExactly(flags);
+        if(flags[0]!=0||flags[1]>1)throw new InvalidDataException("Подписанные или неизвестные флаги Loader не поддерживаются.");
+        var roles=container.Parts.Where(x=>x.Kind=="Loader").ToArray();
+        if(roles.Length!=2||roles.Any(x=>x.Name.Equals("FlashHead",StringComparison.OrdinalIgnoreCase)))
+            throw new InvalidDataException("Поддерживается только legacy Loader с FlashData и FlashBoot, без FlashHead.");
+        byte[] Component(string role)
+        {
+            var part=roles.SingleOrDefault(x=>x.Name.Equals(role,StringComparison.OrdinalIgnoreCase))??throw new InvalidDataException("Нет "+role);
+            if(part.Length<=0||part.Length>4*1024*1024||part.Length%512!=0)throw new InvalidDataException("Неподдерживаемый размер "+role);
+            input.Position=part.Offset;byte[] data=new byte[(int)part.Length];input.ReadExactly(data);return data;
+        }
+        byte[] d=Component("FlashData"),b=Component("FlashBoot");
+        int ds=((d.Length+2047)/2048)*4,bs=((b.Length+2047)/2048)*4;
+        if((long)(4+ds+bs)*512>4*1024*1024)throw new InvalidDataException("IDB превышает лимит анализатора.");
+        byte[] result=new byte[(4+ds+bs)*512];
+        var zero=result.AsSpan(0,512);var one=result.AsSpan(512,512);
+        var two=result.AsSpan(1024,512);var three=result.AsSpan(1536,512);
+        W32(zero,0,LegacyMagic);W32(zero,8,flags[1]);W16(zero,12,4);W16(zero,14,4);
+        W16(zero,506,(ushort)ds);W16(zero,508,(ushort)(ds+bs));
+        W16(one,0,12);W16(one,2,0xffff);W32(one,10,0x38324b52);
+        new byte[]{0x56,0x43,0}.CopyTo(two[491..]);new byte[]{0x43,0x52,0x43,0}.CopyTo(two[506..]);
+        W16(two,494,Crc16(zero));W16(two,496,Crc16(one));W16(two,510,Crc16(three));
+        if(flags[1]!=0)
+        {
+            foreach(byte[] component in new[]{d,b})
+                for(int i=0;i<component.Length;i+=512)Descramble(component.AsSpan(i,512)).CopyTo(component,i);
+        }
+        d.CopyTo(result,2048);b.CopyTo(result,(4+ds)*512);
+        W32(two,498,RockCrc32(result.AsSpan(2048)));
+        foreach(int i in new[]{0,2,3})Descramble(result.AsSpan(i*512,512)).CopyTo(result,i*512);
+        var check=Scan(result).FirstOrDefault(x=>x.Lba==0);
+        if(check==null||!check.HeaderValid||!check.SectorCrcValid||check.PayloadState!="CRC32 совпадает")
+            throw new IOException("Самопроверка созданного IDB не пройдена.");
+        return result;
+    }
     public static void SelfTest()
     {
         if(Crc16("123456789"u8)!=0x31c3||RockCrc32("123456789"u8)!=0x89a1897f)throw new Exception("Rock CRC");
@@ -108,5 +149,9 @@ internal static class BootArea
         dump[2048]^=1;if(Scan(dump).Single().PayloadState!="CRC32 не совпадает")throw new Exception("IDB payload CRC");
         dump[1024+494]^=1;if(Scan(dump).Single().SectorCrcValid)throw new Exception("IDB header CRC");
         if(Scan(new byte[2048]).Count!=0)throw new Exception("Empty IDB");
+        using var loader=new MemoryStream(RockchipContainer.TestLoader());
+        var generated=BuildLegacy(loader);var candidate=Scan(generated).Single(x=>x.Lba==0);
+        if(generated.Length!=12*512||!candidate.SectorCrcValid||candidate.PayloadState!="CRC32 совпадает"||generated[2048]!=1||generated[4096]!=2)throw new Exception("Legacy IDB generation");
+        try{BuildLegacy(new MemoryStream(RockchipContainer.TestLoader(true)));throw new Exception("New IDB accepted");}catch(InvalidDataException){}
     }
 }

@@ -1,4 +1,4 @@
-# Polaris Flash Tool v0.9
+# Polaris Flash Tool v0.10
 
 Windows x64, C# / WinForms / .NET 8, без WSL.
 
@@ -12,7 +12,7 @@ CLI и драйвер проверяются по опубликованным S
 
 Источники: https://github.com/ArmSoM/rockchip-tools/blob/main/catalog.json ; https://blog.armsom.org/articles/rockchip-tool-upgrade-tool/ ; https://dl.radxa.com/rockpis/images/loader/
 
-Сборка и аппаратные тесты пока не подтверждены. GitHub Actions предназначен для проверки сборки и создания артефакта Windows.
+Сборки v0.2–v0.9 и их предусмотренные автоматические тесты прошли CI; аппаратные тесты не подтверждены. GitHub Actions предназначен для проверки сборки и создания артефакта Windows.
 
 ## v0.3
 
@@ -41,3 +41,7 @@ GPT через USB или полный логический RAW-дамп: про
 ## v0.9 — контейнеры Rockchip
 
 Анализ и распаковка BOOT/LDR (таблицы 471/472/Loader, FlashBoot/FlashData/FlashHead, CRC32), RKFW (заголовок, MD5, вложенный Loader и firmware, совпадение поля ChipType), классический RKAF (до 16 записей, CRC32, 32-битные размеры). Извлечение на ПК с безопасными именами, SHA256 и отчётом. Поля адресов в архиве не считаются адресами NAND. Компоненты извлекаются в оригинальном виде, без изменения RC4 или подписи. Не поддержаны расширенные RKAF, SSFW, проверка цифровой подписи и автоматическая установка контейнера. Синтетические тесты включены. Источники: https://github.com/rockchip-linux/rkdeveloptool/blob/master/RKBoot.h ; https://github.com/rockchip-linux/rkdeveloptool/blob/master/RKImage.cpp ; https://github.com/neo-technologies/rockchip-mkbootimg/blob/master/rkafp.h .
+
+## v0.10 — мастер восстановления
+
+Мастер сначала считывает FlashInfo, FlashID, ChipInfo и Capability, затем проверяет встроенный пакет и отдельный профиль Loader. Согласованность платы, ёмкости, FlashID/ChipInfo и флагов Direct LBA/Read LBA/First 4 MiB обязательна. Физическую маркировку подтверждает оператор. Полный логический бэкап, запись по явному порядку manifest, повторное чтение и SHA256 каждого диапазона; повторная проверка USB-цели и профиля перед/после записи. Без проверенного пакета и loader-profile.json запись блокируется. Мастер не загружает неподтверждённый RAM Loader автоматически и не выполняет UL, физический IDB, erase или reboot. Отдельный экспорт legacy IDB из BOOT/LDR FlashData/FlashBoot, без FlashHead, с самопроверкой CRC, только на диск, без адреса записи. Новый IDB, ECC/OOB и подписи не реализованы. Проверка структуры Loader интегрирована в PermanentLoader. Синтетические тесты добавлены.

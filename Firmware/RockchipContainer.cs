@@ -180,6 +180,22 @@ internal static class RockchipContainer
         File.WriteAllLines(Path.Combine(directory,"report.txt"),report);
         return directory;
     }
+    // Synthetic test fixture; never embedded in the firmware payload.
+    internal static byte[] TestLoader(bool withHead=false)
+    {
+        string[] names=withHead?new[]{"FlashData","FlashBoot","FlashHead"}:new[]{"FlashData","FlashBoot"};
+        byte[] b=new byte[BootHead+names.Length*BootEntry+names.Length*512+4];
+        "BOOT"u8.CopyTo(b);W16(b,4,BootHead);W32(b,21,0x1234);
+        b[37]=(byte)names.Length;W32(b,38,BootHead);b[42]=BootEntry;
+        for(int i=0;i<names.Length;i++)
+        {
+            int e=BootHead+i*BootEntry,at=BootHead+names.Length*BootEntry+i*512;
+            b[e]=BootEntry;W32(b,e+1,4);Encoding.Unicode.GetBytes(names[i]).CopyTo(b,e+5);
+            W32(b,e+45,(uint)at);W32(b,e+49,512);b[at]=(byte)(i+1);
+        }
+        using var stream=new MemoryStream(b);W32(b,b.Length-4,Crc(stream,0,b.Length-4));
+        return b;
+    }
     public static void SelfTest()
     {
         byte[] boot=new byte[BootHead+BootEntry+512+4];

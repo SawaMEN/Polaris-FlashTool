@@ -21,6 +21,12 @@ internal sealed record PermanentLoader(LoaderProfile Profile,string Path)
         using var input=File.OpenRead(path);
         if(input.Length<1024||input.Length>32*1024*1024)throw new IOException("Недопустимый размер Loader.");
         if(!Convert.ToHexString(SHA256.HashData(input)).Equals(m.Sha256,StringComparison.OrdinalIgnoreCase))throw new IOException("SHA256 Loader не совпадает.");
+        input.Position=0;
+        var parsed=RockchipContainer.Parse(input);
+        if(parsed.Format is not ("BOOT" or "LDR")||
+            !parsed.Parts.Any(x=>x.Kind=="Loader"&&x.Name.Equals("FlashBoot",StringComparison.OrdinalIgnoreCase))||
+            !parsed.Parts.Any(x=>x.Kind=="Loader"&&x.Name.Equals("FlashData",StringComparison.OrdinalIgnoreCase)))
+            throw new IOException("Не подтверждена структура FlashBoot/FlashData постоянного Loader.");
         return new(m,path);
     }
     public static bool SupportsNoReset(string help)=>Regex.IsMatch(help,@"(?im)^\s*(?:UpgradeLoader\s*:\s*)?UL\s+[^\r\n]*-noreset(?:\b|\])");
@@ -33,7 +39,7 @@ internal sealed record PermanentLoader(LoaderProfile Profile,string Path)
         {
             void Reject(Action a){try{a();}catch(IOException){return;}throw new Exception("Expected loader rejection");}
             Reject(()=>Open(dir));
-            byte[] data=new byte[1024];data[0]=1;
+            byte[] data=RockchipContainer.TestLoader();
             File.WriteAllBytes(System.IO.Path.Combine(dir,"verified.bin"),data);
             var m=new LoaderProfile(1,"PVCR 5003","synthetic only","synthetic only","verified.bin",Convert.ToHexString(SHA256.HashData(data)),100,"98DA901576","524B3330303801000000000000000000");
             void Save(LoaderProfile p)=>File.WriteAllText(System.IO.Path.Combine(dir,"loader-profile.json"),JsonSerializer.Serialize(p));
@@ -41,6 +47,11 @@ internal sealed record PermanentLoader(LoaderProfile Profile,string Path)
             Save(m with{Model="PVCR 6001"});Reject(()=>Open(dir));
             Save(m with{File="../verified.bin"});Reject(()=>Open(dir));
             Save(m with{Sha256=new string('A',64)});Reject(()=>Open(dir));
+            byte[] invalid=new byte[1024];
+            File.WriteAllBytes(System.IO.Path.Combine(dir,"verified.bin"),invalid);
+            Save(m with{Sha256=Convert.ToHexString(SHA256.HashData(invalid))});
+            Reject(()=>Open(dir));
+            File.WriteAllBytes(System.IO.Path.Combine(dir,"verified.bin"),data);Save(m);
             if(!SupportsNoReset("UpgradeLoader: UL <Loader> [-noreset]\r\n")||SupportsNoReset("UpgradeLoader: UL <Loader>\n")||SupportsNoReset("DB <Loader> -noreset"))throw new Exception("UL help gating");
         }
         finally{Directory.Delete(dir,true);}
