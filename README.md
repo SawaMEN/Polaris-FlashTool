@@ -1,4 +1,4 @@
-# Polaris Flash Tool v0.11
+# Polaris Flash Tool v0.11.1
 
 Windows x64, C# / WinForms / .NET 8, без WSL.
 
@@ -49,3 +49,7 @@ GPT через USB или полный логический RAW-дамп: про
 ## v0.11 — MaskROM через WinUSB и новый IDB
 
 Экспериментальная загрузка встроенного RAM Loader напрямую: BOOT/LDR CRC, стадии 471/472, vendor request 0x40/0x0c, CRC16 CCITT, границы 4094/4095/4096, задержки, проверка USB descriptor RK3308 и bcdUSB MaskROM. Передача не означает запуск Loader; проверить FlashInfo отдельно. WinUSB может быть несовместим с драйвером Rockchip; CLI сохранён, автоматического повтора/смены драйвера нет. Новый IDB экспортируется только на ПК из FlashHead/FlashData/FlashBoot с выравниванием 2048 и обработкой флага RC4 по upstream. Не проверяет подпись, содержимое FlashHead, физическое расположение, ECC/OOB, совместимость. Не записывается автоматически. Синтетические тесты включены. Источники: https://github.com/rockchip-linux/rkdeveloptool/blob/master/RKComm.cpp ; https://github.com/rockchip-linux/rkdeveloptool/blob/master/RKDevice.cpp ; https://github.com/rockchip-linux/rkdeveloptool/blob/master/RKScan.cpp ; https://github.com/rockchip-linux/rkdeveloptool/blob/master/main.cpp .
+
+## v0.11.1 — каталог доноров Polaris
+
+Добавлен каталог фактических 8 образов PVCR 6001, проверка размера и SHA256 каждого файла ZIP, безопасное извлечение в отдельную папку. Не нужен 7-Zip. Каталог встроен всегда; архив включается в EXE при наличии проверенного ZIP в `donors/PVCR-6001/`. Без архива CI включает только каталог; UI может открыть ZIP отдельно. Бинарный архив не загружен в GitHub. Никаких адресов LBA, автоматической совместимости или записи доноров. PVCR 5004 и оригинальный PVCR 5003 ожидаются. См. donors/README.md.

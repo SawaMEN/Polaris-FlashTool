@@ -6,3 +6,8 @@ publish/
 payload.zip
 *.user
 .vs/
+
+# Donor binaries may contain device data; keep out of regular Git.
+donors/**/*.zip
+donors/**/*.img
+donors/**/*.bin

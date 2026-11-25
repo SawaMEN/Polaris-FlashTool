@@ -8,7 +8,7 @@ internal static class Program
 {
     [STAThread] static void Main(string[] args)
     {
-        if(args.SequenceEqual(new[]{"--self-test"})){try{RecoveryPackage.SelfTest();RockUsbProtocol.SelfTest();FlashGeometry.SelfTest();PermanentLoader.SelfTest();PartitionLayout.SelfTest();SparseImage.SelfTest();BootArea.SelfTest();PhysicalNand.SelfTest();RockchipContainer.SelfTest();RecoveryPlan.SelfTest();MaskromBoot.SelfTest();NewIdb.SelfTest();Environment.ExitCode=0;}catch{Environment.ExitCode=1;}return;}
+        if(args.SequenceEqual(new[]{"--self-test"})){try{RecoveryPackage.SelfTest();RockUsbProtocol.SelfTest();FlashGeometry.SelfTest();PermanentLoader.SelfTest();PartitionLayout.SelfTest();SparseImage.SelfTest();BootArea.SelfTest();PhysicalNand.SelfTest();RockchipContainer.SelfTest();RecoveryPlan.SelfTest();MaskromBoot.SelfTest();NewIdb.SelfTest();DonorArchive.SelfTest();Environment.ExitCode=0;}catch{Environment.ExitCode=1;}return;}
         ApplicationConfiguration.Initialize();
         try { Application.Run(new MainWindow(EmbeddedTools.Open())); }
         catch (Exception ex) { MessageBox.Show(ex.Message, "Polaris Flash Tool"); }
@@ -33,7 +33,7 @@ internal sealed class MainWindow : Form
     public MainWindow(EmbeddedTools embedded)
     {
         assets=embedded;
-        Text="Polaris Flash Tool • RK3308 / USB • v0.11";
+        Text="Polaris Flash Tool • RK3308 / USB • v0.11.1";
         MinimumSize=new Size(850,650); Size=new Size(1050,800);
         StartPosition=FormStartPosition.CenterScreen; Font=new Font("Segoe UI",10);
         var root=new TableLayoutPanel { Dock=DockStyle.Fill, ColumnCount=1, RowCount=5, Padding=new Padding(12) };
@@ -70,6 +70,7 @@ internal sealed class MainWindow : Form
         diag.Controls.Add(Make("Мастер восстановления",()=>RecoverCore(true)));
         diag.Controls.Add(Make("IDB: создать legacy IMG",ExportLegacyIdb));
         diag.Controls.Add(Make("IDB: создать новый IMG",ExportNewIdb));
+        diag.Controls.Add(Make("PVCR 6001: архив донора",InspectDonor));
         root.Controls.Add(diag,0,1);
         var rw=Flow();
         Field(rw,"Начальный LBA",start);Field(rw,"Секторов чтения",count);Field(rw,"Ёмкость, секторов",capacity);
@@ -665,6 +666,29 @@ internal sealed class MainWindow : Form
             output.Write(bytes);output.Flush(true);
         });
         Append("Новый IDB: "+dest+"\r\nSHA256: "+await Hash(dest)+"\r\nНе является подтверждённым образом для записи.\r\n");
+    }
+    async Task InspectDonor()
+    {
+        string dir=Path.Combine(assets.Donors,"PVCR-6001");
+        var catalog=DonorArchive.Load(Path.Combine(dir,"catalog.json"));
+        Append(catalog.Summary()+"\r\n");
+        string path=Path.Combine(dir,"PVCR-6001-blocks.zip");
+        if(!File.Exists(path))
+        {
+            Append("В EXE встроен только каталог PVCR 6001; ZIP не включён в эту сборку.\r\n");
+            using var d=new OpenFileDialog{Filter="Архив донора ZIP|*.zip"};
+            if(d.ShowDialog(this)!=DialogResult.OK)return;path=d.FileName;
+        }
+        bool extract=Ask("Извлечь проверенный донорский архив на ПК? Нет — только проверить SHA256. Прошивка не выполняется.");
+        string? target=null;
+        if(extract)
+        {
+            using var folder=new FolderBrowserDialog{Description="Папка для донорских образов, не для автоматической прошивки"};
+            if(folder.ShowDialog(this)!=DialogResult.OK)return;
+            target=Path.Combine(folder.SelectedPath,"PVCR6001-donor-"+Guid.NewGuid().ToString("N"));
+        }
+        await Task.Run(()=>DonorArchive.Verify(path,catalog,target,s=>Append(s+"\r\n")));
+        Append("Все образы совпадают с каталогом. Совместимость PVCR 5003 НЕ подтверждена.\r\n"+(target==null?"":"Извлечено: "+target+"\r\n"));
     }
     async Task Write()
     {

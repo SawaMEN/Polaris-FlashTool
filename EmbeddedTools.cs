@@ -1,7 +1,7 @@
 using System.IO.Compression;
 using System.Reflection;
 namespace PolarisFlashTool;
-internal sealed record EmbeddedTools(string Cli, string Driver, string Loader, string Firmware)
+internal sealed record EmbeddedTools(string Cli, string Driver, string Loader, string Firmware, string Donors)
 {
     public static EmbeddedTools Open()
     {
@@ -13,7 +13,7 @@ internal sealed record EmbeddedTools(string Cli, string Driver, string Loader, s
             using var zip = new ZipArchive(payload, ZipArchiveMode.Read);
             zip.ExtractToDirectory(dir);
             string Find(string root, string name) => Directory.EnumerateFiles(Path.Combine(dir,root), name, SearchOption.AllDirectories).Single();
-            return new EmbeddedTools(Find("tool","upgrade_tool.exe"), Find("driver","DriverInstall.exe"), Path.Combine(dir,"loader.bin"), Path.Combine(dir,"firmware"));
+            return new EmbeddedTools(Find("tool","upgrade_tool.exe"), Find("driver","DriverInstall.exe"), Path.Combine(dir,"loader.bin"), Path.Combine(dir,"firmware"), Path.Combine(dir,"donors"));
         } catch { try { Directory.Delete(dir,true); } catch {} throw; }
     }
 }

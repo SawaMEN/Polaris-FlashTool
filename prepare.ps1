@@ -35,6 +35,22 @@ $firmware = Join-Path $PSScriptRoot 'firmware'
 if (Test-Path (Join-Path $firmware 'manifest.json')) {
     Copy-Item -LiteralPath $firmware -Destination (Join-Path $stage 'firmware') -Recurse
 }
+# Donor catalog and optional archives are separate from active recovery firmware.
+$donors = Join-Path $stage 'donors'
+$donor6001 = Join-Path $donors 'PVCR-6001'
+New-Item -ItemType Directory -Force $donor6001 | Out-Null
+$source6001 = Join-Path $PSScriptRoot 'donors\PVCR-6001'
+Copy-Item (Join-Path $source6001 'catalog.json') $donor6001
+$archive = Join-Path $source6001 'PVCR-6001-blocks.zip'
+if (Test-Path -LiteralPath $archive) {
+    if ((Get-Item -LiteralPath $archive).Length -ne 145897161 -or
+        (Get-FileHash -LiteralPath $archive -Algorithm SHA256).Hash -ne '27f458f7a7b768c1af9c6485d61563ea04bc64be776086d437d13194c20c6a96') {
+        throw 'PVCR 6001 donor archive hash/size mismatch'
+    }
+    Copy-Item -LiteralPath $archive -Destination $donor6001
+} else {
+    Write-Host 'PVCR 6001 donor archive absent; embedding catalog only'
+}
 $payload = Join-Path $PSScriptRoot 'payload.zip'
 if (Test-Path $payload) { Remove-Item $payload -Force }
 Add-Type -AssemblyName System.IO.Compression.FileSystem
