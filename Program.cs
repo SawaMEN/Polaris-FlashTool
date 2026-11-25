@@ -8,7 +8,7 @@ internal static class Program
 {
     [STAThread] static void Main(string[] args)
     {
-        if(args.Length>=1&&args[0]=="--self-test"){try{RecoveryPackage.SelfTest();RockUsbProtocol.SelfTest();FlashGeometry.SelfTest();PermanentLoader.SelfTest();PartitionLayout.SelfTest();SparseImage.SelfTest();BootArea.SelfTest();PhysicalNand.SelfTest();RockchipContainer.SelfTest();RecoveryPlan.SelfTest();MaskromBoot.SelfTest();NewIdb.SelfTest();DonorArchive.SelfTest();Models.SelfTest();LoaderCatalog.SelfTest();ParameterDump.SelfTest();OperationLimits.SelfTest();Environment.ExitCode=0;}catch(Exception e){if(args.Length==2)File.WriteAllText(args[1],e.ToString());Environment.ExitCode=1;}return;}
+        if(args.Length>=1&&args[0]=="--self-test"){try{RecoveryPackage.SelfTest();RockUsbProtocol.SelfTest();FlashGeometry.SelfTest();PermanentLoader.SelfTest();PartitionLayout.SelfTest();SparseImage.SelfTest();BootArea.SelfTest();PhysicalNand.SelfTest();RockchipContainer.SelfTest();RecoveryPlan.SelfTest();MaskromBoot.SelfTest();NewIdb.SelfTest();DonorArchive.SelfTest();Models.SelfTest();LoaderCatalog.SelfTest();ParameterDump.SelfTest();OperationLimits.SelfTest();LegacyIdbReader.SelfTest();Environment.ExitCode=0;}catch(Exception e){if(args.Length==2)File.WriteAllText(args[1],e.ToString());Environment.ExitCode=1;}return;}
         if(args.Length>=1&&args[0]=="--ui-self-test")
         {
             try { ApplicationConfiguration.Initialize(); MainWindow.UiSelfTest(); Environment.ExitCode=0; }
@@ -50,7 +50,7 @@ internal sealed class MainWindow : Form
     public MainWindow(EmbeddedTools embedded)
     {
         assets=embedded;
-        Text="Polaris Flash Tool • RK3308 / USB • v0.15";
+        Text="Polaris Flash Tool • RK3308 / USB • v0.16";
         MinimumSize=new Size(920,660); Size=new Size(1120,800);
         StartPosition=FormStartPosition.CenterScreen; Font=new Font("Segoe UI",10);
         AutoScaleMode=AutoScaleMode.Dpi;
@@ -120,7 +120,7 @@ internal sealed class MainWindow : Form
 
         var diag=Page("Диагностика","Проверки структуры разделов, загрузочной области и файловых контейнеров.");
         Group(diag,"GPT / Parameter",("GPT: диагностика USB",InspectDeviceGpt),("GPT: анализ дампа",InspectDumpGpt),("Parameter: анализ файла",InspectParameter),("GPT: создать файлы ремонта",ExportGptRepair));
-        Group(diag,"Физический дамп",("NAND/OOB: карта маркеров",InspectPhysicalNand));
+        Group(diag,"Физический дамп",("NAND/OOB: карта маркеров",()=>InspectPhysicalNand(false)),("NAND/OOB: сравнить два дампа",()=>InspectPhysicalNand(true)),("IDB: чтение 528 байт (WinUSB)",CaptureLegacyIdb));
         Group(diag,"Форматы образов",("Sparse IMG → RAW",ConvertSparse),("Rockchip: анализ BIN / IMG",()=>InspectRockchip(false)),("Rockchip: распаковать",()=>InspectRockchip(true)));
 
         var catalog=Page("База прошивок","Каталоги хранятся отдельно от проверенных пакетов восстановления.");
@@ -735,10 +735,18 @@ internal sealed class MainWindow : Form
         });
         Append(report+"\r\n");
     }
-    async Task InspectPhysicalNand()
+    async Task InspectPhysicalNand(bool compare)
     {
         using var d=new OpenFileDialog{Filter="Физический NAND dump с OOB|*.bin;*.raw;*.img|Все файлы|*.*"};
         if(d.ShowDialog(this)!=DialogResult.OK)return;
+        string? other=null;
+        if(compare)
+        {
+            using var second=new OpenFileDialog{Title="Второй независимый физический дамп",Filter="NAND/OOB|*.bin;*.raw;*.img|Все файлы|*.*"};
+            if(second.ShowDialog(this)!=DialogResult.OK)return;
+            other=second.FileName;
+            if(Path.GetFullPath(d.FileName).Equals(Path.GetFullPath(other),StringComparison.OrdinalIgnoreCase))throw new IOException("Выберите два отдельных дампа.");
+        }
         using var form=new Form{Text="Подтверждённая геометрия NAND",Size=new Size(580,420),StartPosition=FormStartPosition.CenterParent,MinimizeBox=false,MaximizeBox=false,FormBorderStyle=FormBorderStyle.FixedDialog};
         var grid=new TableLayoutPanel{Dock=DockStyle.Fill,ColumnCount=2,Padding=new Padding(12),AutoScroll=true};
         grid.ColumnStyles.Add(new ColumnStyle(SizeType.Percent,68));grid.ColumnStyles.Add(new ColumnStyle(SizeType.Percent,32));form.Controls.Add(grid);
@@ -765,7 +773,7 @@ internal sealed class MainWindow : Form
         var layout=new NandDumpLayout(Num(page),Num(oob),Num(pages),Num(offset),Num(width),
             marker.Text.Split(',').Select(x=>checked((int)Number(x))).ToArray());
         string path=d.FileName;
-        using var save=new SaveFileDialog{Filter="CSV|*.csv",FileName="nand-markers.csv"};
+        using var save=new SaveFileDialog{Filter="CSV|*.csv",FileName=compare?"nand-compare.csv":"nand-markers.csv"};
         if(save.ShowDialog(this)!=DialogResult.OK)return;
         string csv=save.FileName;
         if(File.Exists(csv))throw new IOException("Выберите новый CSV.");
@@ -773,11 +781,70 @@ internal sealed class MainWindow : Form
             using var input=File.OpenRead(path);
             using var output=new FileStream(csv+".partial",FileMode.CreateNew,FileAccess.Write,FileShare.None);
             using var writer=new StreamWriter(output);
-            var result=PhysicalNand.Scan(input,layout,writer,(n,total)=>Append($"NAND: {n}/{total} блоков\r\n"));
+            void Progress(long n,long total)=>Append($"NAND: {n}/{total} блоков; осталось {total-n}\r\n");
+            string result;
+            if(other!=null)
+            {
+                using var second=File.OpenRead(other);
+                result=PhysicalNand.Compare(input,second,layout,writer,Progress);
+            }
+            else result=PhysicalNand.Scan(input,layout,writer,Progress);
             writer.Flush();output.Flush(true);writer.Dispose();output.Dispose();File.Move(csv+".partial",csv);
             return result;
         });
         Append(summary+"\r\nCSV: "+csv+"\r\n");
+    }
+    async Task CaptureLegacyIdb()
+    {
+        string model=SelectedModel();
+        using var form=new Form{Text="Legacy ReadSector — только чтение",Size=new Size(560,290),StartPosition=FormStartPosition.CenterParent,FormBorderStyle=FormBorderStyle.FixedDialog,MaximizeBox=false,MinimizeBox=false};
+        var panel=new FlowLayoutPanel{Dock=DockStyle.Fill,FlowDirection=FlowDirection.TopDown,WrapContents=false,Padding=new Padding(12)};form.Controls.Add(panel);
+        panel.Controls.Add(new Label{Text="Адрес и количество записей интерфейса IDB (не физические страницы NAND).",AutoSize=true,MaximumSize=new Size(500,0)});
+        panel.Controls.Add(new Label{Text="Начальный адрес (не LBA)",AutoSize=true});var addr=new TextBox{Text="0x0",Width=160};panel.Controls.Add(addr);
+        panel.Controls.Add(new Label{Text="Количество записей 528 байт, до 8192",AutoSize=true});var cnt=new TextBox{Text="32",Width=160};panel.Controls.Add(cnt);
+        var agree=new CheckBox{Text="Экспериментальный формат legacy rkflashtool. Совместимость RK3308/Loader не подтверждена.",AutoSize=true,MaximumSize=new Size(500,0)};panel.Controls.Add(agree);
+        var ok=new Button{Text="Читать",DialogResult=DialogResult.OK,AutoSize=true};panel.Controls.Add(ok);form.AcceptButton=ok;
+        if(form.ShowDialog(this)!=DialogResult.OK)return;
+        if(!agree.Checked)throw new IOException("Подтвердите экспериментальный режим.");
+        uint address=Number(addr.Text),records=Number(cnt.Text);
+        if(records==0||records>8192||(ulong)address+records>(1UL<<32))throw new IOException("Недопустимый диапазон IDB.");
+        using var folder=new FolderBrowserDialog{Description="Папка для локального экспериментального IDB"};
+        if(folder.ShowDialog(this)!=DialogResult.OK)return;
+        string dir=Path.Combine(folder.SelectedPath,Models.DirectoryName(model)+"-legacy-idb-"+Guid.NewGuid().ToString("N"));
+        if(new DriveInfo(Path.GetPathRoot(dir)!).AvailableFreeSpace<(long)records*528+1024*1024)throw new IOException("Недостаточно места.");
+        Directory.CreateDirectory(dir);
+        string path=Path.Combine(dir,"idb-528-records.bin"),journal=Path.Combine(dir,"capture.txt");
+        stopRead.Enabled=true;ReportRead(0,records);
+        try
+        {
+            await Task.Run(()=>{
+                using var transport=WinUsbTransport.OpenSingle();
+                if(transport.IsMaskrom)throw new IOException("Сначала загрузите RAM Loader; режим MaskROM не поддерживается этой операцией.");
+                var usb=new RockUsbProtocol(transport);
+                var geometry=FlashGeometry.Parse(usb.FlashInfo(),usb.FlashId());
+                if(geometry.FlashId.StartsWith("454D4D43",StringComparison.Ordinal))throw new IOException("Обнаружен eMMC marker; legacy NAND IDB не читается.");
+                string chip=Convert.ToHexString(usb.ChipInfo()),caps=Convert.ToHexString(usb.Capability());
+                File.WriteAllText(journal,$"Model (operator-selected): {model}\r\n{geometry.Summary()}\r\nChipInfo: {chip}\r\nCapability: {caps}\r\nLegacy ReadSector 0x04, 528-byte records, start={address}, count={records}\r\nNOT a full physical NAND/OOB dump.\r\nSTART\r\n");
+                var reader=new LegacyIdbReader(transport);
+                using(var output=new FileStream(path+".partial",FileMode.CreateNew,FileAccess.Write,FileShare.None))
+                {
+                    for(uint done=0;done<records;)
+                    {
+                        if(readStopRequested)throw new OperationCanceledException();
+                        ushort n=(ushort)Math.Min((uint)LegacyIdbReader.MaxRecords,records-done);
+                        output.Write(reader.Read(checked(address+done),n));done+=n;
+                        ReportRead(done,records);
+                    }
+                    output.Flush(true);
+                }
+                if(new FileInfo(path+".partial").Length!=(long)records*LegacyIdbReader.RecordBytes)throw new IOException("Неполный IDB.");
+                File.Move(path+".partial",path);
+            });
+            string sha=await Hash(path);await File.AppendAllTextAsync(journal,"COMPLETE SHA256 "+sha+"\r\n");
+            Append("IDB записи: "+path+"\r\nSHA256: "+sha+"\r\nНе использовать как физический дамп NAND или готовую прошивку.\r\n");
+        }
+        catch{if(File.Exists(journal))await File.AppendAllTextAsync(journal,"INCOMPLETE OR UNVERIFIED; no automatic retry\r\n");throw;}
+        finally{stopRead.Enabled=false;InvalidateUsb();}
     }
     async Task InspectRockchip(bool extract)
     {
