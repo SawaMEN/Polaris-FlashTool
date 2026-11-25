@@ -34,11 +34,11 @@ internal static class CaptureComparison
         if(h.Length>=1082&&h[1080]==0x53&&h[1081]==0xef)return "ext2/3/4 (сигнатура)";
         return "RAW / неизвестно";
     }
-    internal static ObservedPartition Observe(Stream input,string name,uint lba,uint sectors)
+    internal static ObservedPartition Observe(Stream input,string name,uint lba,uint sectors,byte[]? scratch=null)
     {
         long size=(long)sectors*512,left=size;
         int headSize=(int)Math.Min(size,4096);
-        byte[] head=new byte[headSize],buffer=new byte[1024*1024];
+        byte[] head=new byte[headSize],buffer=scratch??new byte[1024*1024];
         using var hash=IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
         bool zero=true,ff=true;int copied=0;
         while(left>0)
@@ -58,14 +58,14 @@ internal static class CaptureComparison
         var m=JsonSerializer.Deserialize<CaptureLayout>(File.ReadAllText(path),new JsonSerializerOptions{PropertyNameCaseInsensitive=true})??throw new InvalidDataException("Пустой JSON захвата.");
         Validate(m);
         string dir=Path.GetDirectoryName(Path.GetFullPath(path))!;
-        var results=new List<ObservedPartition>();
+        var results=new List<ObservedPartition>();byte[] scratch=new byte[1024*1024];
         foreach(var e in m.Entries)
         {
             string file=Path.Combine(dir,e.File);
             Need((File.GetAttributes(file)&FileAttributes.ReparsePoint)==0,"Ссылка вместо IMG: "+e.File);
             using var input=new FileStream(file,FileMode.Open,FileAccess.Read,FileShare.Read);
             Need(input.Length==e.Bytes,"Размер IMG не совпадает: "+e.File);
-            var p=Observe(input,e.Name,e.Lba,e.Sectors);
+            var p=Observe(input,e.Name,e.Lba,e.Sectors,scratch);
             Need(p.Sha256.Equals(e.Sha256,StringComparison.OrdinalIgnoreCase),"SHA256 IMG не совпадает: "+e.File);
             results.Add(p);progress?.Invoke($"Проверено {results.Count}/{m.Entries.Length}; осталось {m.Entries.Length-results.Count}: {e.Name}");
         }
@@ -82,11 +82,11 @@ internal static class CaptureComparison
             byte[] b=new byte[checked((int)count*512)];input.Position=(long)lba*512;await input.ReadExactlyAsync(b);return b;
         }
         var layout=await PartitionLayout.ReadConfirmedGpt(cap,Read);
-        var results=new List<ObservedPartition>();
+        var results=new List<ObservedPartition>();byte[] scratch=new byte[1024*1024];
         foreach(var e in layout.OrderBy(x=>x.Start))
         {
             input.Position=(long)e.Start*512;
-            results.Add(Observe(input,e.Name,e.Start,e.Sectors));
+            results.Add(Observe(input,e.Name,e.Start,e.Sectors,scratch));
             progress?.Invoke($"Разделы: {results.Count}/{layout.Count}; осталось {layout.Count-results.Count}: {e.Name}");
         }
         return (cap,results);

@@ -29,11 +29,7 @@ internal sealed record RecoveryDraft(int Schema,string Status,string Model,strin
     }
     static void CheckRaw(Stream s,uint sectors)
     {
-        Need(s.Length==(long)sectors*512,"Размер IMG не соответствует числу секторов.");
-        byte[] h=new byte[8];s.ReadExactly(h);s.Position=0;
-        Need(!h.AsSpan().StartsWith(new byte[]{0x3a,0xff,0x26,0xed})&&!h.AsSpan().StartsWith("RKFW"u8)&&
-            !h.AsSpan().StartsWith("RKAF"u8)&&!h.AsSpan().StartsWith("BOOT"u8)&&!h.AsSpan().StartsWith("LDR "u8)&&
-            !(h[0]==0x50&&h[1]==0x4b)&&!(h[0]==0x1f&&h[1]==0x8b),"Контейнер нельзя использовать как RAW.");
+        Need(RawImageGuard.Check(s)==sectors,"Размер IMG не соответствует числу секторов.");
     }
     public static RecoveryDraft Create(string dir,string model,string board,string source,uint capacity,string flash,string chip,IReadOnlyList<DraftInput> rows,Action<string>? progress=null)
     {

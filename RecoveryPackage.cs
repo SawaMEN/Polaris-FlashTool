@@ -32,9 +32,7 @@ internal sealed record RecoveryPackage(RecoveryManifest Manifest, IReadOnlyList<
         {
             string file=System.IO.Path.Combine(dir,e.File);
             using var s=File.OpenRead(file);
-            if(s.Length!=(long)e.Sectors*512)throw new IOException("Размер не совпадает: "+e.File);
-            byte[] h=new byte[4];s.ReadExactly(h);s.Position=0;
-            if(h.SequenceEqual(new byte[]{0x3a,0xff,0x26,0xed})||h.SequenceEqual(new byte[]{0x52,0x4b,0x46,0x57})||h.SequenceEqual(new byte[]{0x52,0x4b,0x41,0x46})||(h[0]==0x50&&h[1]==0x4b)||(h[0]==0x1f&&h[1]==0x8b))throw new IOException("Образ не RAW: "+e.File);
+            if(RawImageGuard.Check(s)!=e.Sectors)throw new IOException("Размер не совпадает: "+e.File);
             if(!string.Equals(Convert.ToHexString(SHA256.HashData(s)),e.Sha256,StringComparison.OrdinalIgnoreCase))throw new IOException("SHA256 не совпадает: "+e.File);
             parts.Add(new(e,file));
         }

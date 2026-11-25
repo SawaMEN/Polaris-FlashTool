@@ -13,6 +13,6 @@ if (-not $exe -or -not ((& $exe --list-sdks) -match '^8\.')) {
     $exe = Join-Path $sdk 'dotnet.exe'
     if (!(Test-Path $exe)) { throw 'SDK installation failed' }
 }
-& $exe publish PolarisFlashTool.csproj -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -p:DebugType=None -p:DebugSymbols=false -o publish
+& $exe publish PolarisFlashTool.csproj -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true -p:EnableCompressionInSingleFile=true -p:PublishTrimmed=false -p:IncludeNativeLibrariesForSelfExtract=true -p:DebugType=None -p:DebugSymbols=false -o publish
 if ($LASTEXITCODE -ne 0) { throw 'Build failed' }
 if (!(Test-Path 'publish\PolarisFlashTool.exe')) { throw 'EXE not found' }
