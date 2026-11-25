@@ -197,12 +197,12 @@ internal sealed class MainWindow : Form
             if(location!=null){InvalidateUsb();confirmed.Checked=false;Append("USB-конфигурация изменилась. Повторите обнаружение устройства.\r\n");}
         }
     }
-    void ReportRead(uint done,uint total)
+    void ReportRead(uint done,uint total,string unit="секторов")
     {
-        if(InvokeRequired){BeginInvoke(new Action<uint,uint>(ReportRead),done,total);return;}
+        if(InvokeRequired){BeginInvoke(new Action<uint,uint,string>(ReportRead),done,total,unit);return;}
         operationProgress.Style=ProgressBarStyle.Continuous;
         operationProgress.Value=OperationLimits.Percent(done,total);
-        if(!readStopRequested)status.Text=$"Чтение: {done:N0} / {total:N0} секторов; осталось {total-done:N0}";
+        if(!readStopRequested)status.Text=$"Чтение: {done:N0} / {total:N0} {unit}; осталось {total-done:N0}";
     }
     static FlowLayoutPanel Flow()=>new(){Dock=DockStyle.Top,AutoSize=true,WrapContents=true,Padding=new Padding(0,5,0,5)};
     static void Field(FlowLayoutPanel p,string name,TextBox t){p.Controls.Add(new Label{Text=name,AutoSize=true});p.Controls.Add(t);}
@@ -814,7 +814,7 @@ internal sealed class MainWindow : Form
         if(new DriveInfo(Path.GetPathRoot(dir)!).AvailableFreeSpace<(long)records*528+1024*1024)throw new IOException("Недостаточно места.");
         Directory.CreateDirectory(dir);
         string path=Path.Combine(dir,"idb-528-records.bin"),journal=Path.Combine(dir,"capture.txt");
-        stopRead.Enabled=true;ReportRead(0,records);
+        stopRead.Enabled=true;ReportRead(0,records,"записей IDB");
         try
         {
             await Task.Run(()=>{
@@ -833,7 +833,7 @@ internal sealed class MainWindow : Form
                         if(readStopRequested)throw new OperationCanceledException();
                         ushort n=(ushort)Math.Min((uint)LegacyIdbReader.MaxRecords,records-done);
                         output.Write(reader.Read(checked(address+done),n));done+=n;
-                        ReportRead(done,records);
+                        ReportRead(done,records,"записей IDB");
                     }
                     output.Flush(true);
                 }
