@@ -22,7 +22,9 @@ internal sealed record PermanentLoader(LoaderProfile Profile,string Path)
         if(input.Length<1024||input.Length>32*1024*1024)throw new IOException("Недопустимый размер Loader.");
         if(!Convert.ToHexString(SHA256.HashData(input)).Equals(m.Sha256,StringComparison.OrdinalIgnoreCase))throw new IOException("SHA256 Loader не совпадает.");
         input.Position=0;
-        var parsed=RockchipContainer.Parse(input);
+        ContainerInfo parsed;
+        try{parsed=RockchipContainer.Parse(input);}
+        catch(InvalidDataException e){throw new IOException("Некорректный контейнер постоянного Loader.",e);}
         if(parsed.Format is not ("BOOT" or "LDR")||
             !parsed.Parts.Any(x=>x.Kind=="Loader"&&x.Name.Equals("FlashBoot",StringComparison.OrdinalIgnoreCase))||
             !parsed.Parts.Any(x=>x.Kind=="Loader"&&x.Name.Equals("FlashData",StringComparison.OrdinalIgnoreCase)))
