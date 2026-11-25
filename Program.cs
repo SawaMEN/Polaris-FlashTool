@@ -8,7 +8,7 @@ internal static class Program
 {
     [STAThread] static void Main(string[] args)
     {
-        if(args.SequenceEqual(new[]{"--self-test"})){try{RecoveryPackage.SelfTest();RockUsbProtocol.SelfTest();FlashGeometry.SelfTest();PermanentLoader.SelfTest();PartitionLayout.SelfTest();Environment.ExitCode=0;}catch{Environment.ExitCode=1;}return;}
+        if(args.SequenceEqual(new[]{"--self-test"})){try{RecoveryPackage.SelfTest();RockUsbProtocol.SelfTest();FlashGeometry.SelfTest();PermanentLoader.SelfTest();PartitionLayout.SelfTest();SparseImage.SelfTest();Environment.ExitCode=0;}catch{Environment.ExitCode=1;}return;}
         ApplicationConfiguration.Initialize();
         try { Application.Run(new MainWindow(EmbeddedTools.Open())); }
         catch (Exception ex) { MessageBox.Show(ex.Message, "Polaris Flash Tool"); }
@@ -33,7 +33,7 @@ internal sealed class MainWindow : Form
     public MainWindow(EmbeddedTools embedded)
     {
         assets=embedded;
-        Text="Polaris Flash Tool • RK3308 / USB • v0.6";
+        Text="Polaris Flash Tool • RK3308 / USB • v0.7";
         MinimumSize=new Size(850,650); Size=new Size(1050,800);
         StartPosition=FormStartPosition.CenterScreen; Font=new Font("Segoe UI",10);
         var root=new TableLayoutPanel { Dock=DockStyle.Fill, ColumnCount=1, RowCount=5, Padding=new Padding(12) };
@@ -59,12 +59,15 @@ internal sealed class MainWindow : Form
         diag.Controls.Add(Make("GPT: диагностика USB",InspectDeviceGpt));
         diag.Controls.Add(Make("GPT: анализ дампа",InspectDumpGpt));
         diag.Controls.Add(Make("Parameter: анализ файла",InspectParameter));
+        diag.Controls.Add(Make("GPT: создать файлы ремонта",ExportGptRepair));
+        diag.Controls.Add(Make("Sparse IMG → RAW",ConvertSparse));
         root.Controls.Add(diag,0,1);
         var rw=Flow();
         Field(rw,"Начальный LBA",start);Field(rw,"Секторов чтения",count);Field(rw,"Ёмкость, секторов",capacity);
         rw.SetFlowBreak(capacity,true);rw.Controls.Add(confirmed);rw.SetFlowBreak(confirmed,true);
         rw.Controls.Add(Make("Считать в файл",Read));
         rw.Controls.Add(Make("Записать + проверить",Write));
+        rw.Controls.Add(Make("RockUSB: запись + проверка",NativeWrite));
         rw.Controls.Add(Make("Сохранить журнал",()=>{using var d=new SaveFileDialog{Filter="Текст|*.txt",FileName="polaris-log.txt"};if(d.ShowDialog(this)==DialogResult.OK) File.WriteAllText(d.FileName,log.Text);return Task.CompletedTask;}));
         root.Controls.Add(rw,0,2);root.Controls.Add(log,0,3);root.Controls.Add(status,0,4);
         foreach(var t in new[]{image,start,capacity}) t.TextChanged+=(_,_)=>confirmed.Checked=false;
@@ -373,6 +376,124 @@ internal sealed class MainWindow : Form
                 PartitionLayout.Format(entries)+"\r\nДля записи требуется проверить базу смещений, тип Flash и соответствие платы.";
         });
         Append(report+"\r\n");
+    }
+    async Task ExportGptRepair()
+    {
+        using var d=new OpenFileDialog{Filter="Полный RAW-дамп|*.img;*.bin;*.raw|Все файлы|*.*"};
+        if(d.ShowDialog(this)!=DialogResult.OK)return;
+        using var folder=new FolderBrowserDialog{Description="Папка для файлов ремонта (без записи в USB)"};
+        if(folder.ShowDialog(this)!=DialogResult.OK)return;
+        string path=d.FileName,dest=folder.SelectedPath;
+        string report=await Task.Run(async()=>{
+            using var input=new FileStream(path,FileMode.Open,FileAccess.Read,FileShare.Read);
+            if(input.Length<68*512||input.Length%512!=0||input.Length/512>uint.MaxValue)throw new IOException("Нужен полный логический дамп.");
+            uint cap=(uint)(input.Length/512);
+            async Task<byte[]> Read(uint lba,uint count)
+            {
+                if((ulong)lba+count>cap)throw new IOException("Чтение за пределами дампа.");
+                input.Position=(long)lba*512;
+                byte[] b=new byte[checked((int)count*512)];await input.ReadExactlyAsync(b);return b;
+            }
+            var ranges=await PartitionLayout.BuildGptRepair(cap,Read);
+            string dir=Path.Combine(dest,"GPT-repair-"+Guid.NewGuid().ToString("N"));Directory.CreateDirectory(dir);
+            var plan=new List<string>{"GPT repair from "+path,"Capacity sectors: "+cap,"No PMBR / no NAND IDB / no automatic write."};
+            foreach(var r in ranges)
+            {
+                string name=$"lba_{r.Lba:X}.img";await File.WriteAllBytesAsync(Path.Combine(dir,name),r.Data);
+                plan.Add($"{name} LBA=0x{r.Lba:X} sectors={r.Data.Length/512} SHA256={Convert.ToHexString(SHA256.HashData(r.Data))}");
+            }
+            await File.WriteAllLinesAsync(Path.Combine(dir,"plan.txt"),plan);
+            return "Файлы ремонта GPT: "+dir+"\r\n"+string.Join("\r\n",plan);
+        });
+        Append(report+"\r\n");
+    }
+    async Task ConvertSparse()
+    {
+        using var d=new OpenFileDialog{Filter="Android Sparse IMG|*.img;*.sparse|Все файлы|*.*"};
+        if(d.ShowDialog(this)!=DialogResult.OK)return;
+        using var save=new SaveFileDialog{Filter="RAW IMG|*.img",FileName=Path.GetFileNameWithoutExtension(d.FileName)+".raw.img"};
+        if(save.ShowDialog(this)!=DialogResult.OK)return;
+        string src=d.FileName,dst=save.FileName;
+        if(File.Exists(dst))throw new IOException("Выберите новый файл.");
+        if(!Ask("DONT_CARE будет заполнен нулями. Создать RAW на ПК, без записи в USB?"))return;
+        await Task.Run(()=>{
+            using var input=File.OpenRead(src);
+            long size=SparseImage.ExpandedLength(input);
+            if(new DriveInfo(Path.GetPathRoot(dst)!).AvailableFreeSpace<size)throw new IOException("Недостаточно места.");
+            string partial=dst+".partial";
+            using(var output=new FileStream(partial,FileMode.CreateNew,FileAccess.Write,FileShare.None))
+            {
+                SparseImage.Expand(input,output,size,(a,b)=>Append($"Sparse: {a}/{b} байт\r\n"));output.Flush(true);
+            }
+            File.Move(partial,dst);
+        });
+        Append("RAW: "+dst+"\r\nSHA256: "+await Hash(dst)+"\r\n");
+    }
+    async Task NativeWrite()
+    {
+        if(!confirmed.Checked)throw new IOException("Подтвердите разметку, ревизию и совместимость.");
+        uint lba=Number(start.Text),cap=Number(capacity.Text);
+        string path=Path.GetFullPath(image.Text.Trim());
+        if(!Ask("Экспериментальная запись WinUSB. Будет сохранён и проверен исходный диапазон, затем выполнена запись с проверкой. Не отключайте питание. Продолжить?"))return;
+        confirmed.Checked=false;
+        await Task.Run(()=>{
+            using var source=new FileStream(path,FileMode.Open,FileAccess.Read,FileShare.Read);
+            long size=source.Length;
+            if(size<=0||size%512!=0||size/512>uint.MaxValue)throw new IOException("Нужен RAW, кратный 512 байтам.");
+            byte[] h=new byte[4];source.ReadExactly(h);source.Position=0;
+            if(h.SequenceEqual(new byte[]{0x3a,0xff,0x26,0xed})||h.SequenceEqual(new byte[]{0x52,0x4b,0x46,0x57})||h.SequenceEqual(new byte[]{0x52,0x4b,0x41,0x46})||(h[0]==0x50&&h[1]==0x4b)||(h[0]==0x1f&&h[1]==0x8b))throw new IOException("Контейнер нельзя писать как RAW.");
+            uint sectors=(uint)(size/512);
+            using var transport=WinUsbTransport.OpenSingle();
+            var usb=new RockUsbProtocol(transport);
+            var g=FlashGeometry.Parse(usb.FlashInfo(),usb.FlashId());
+            if(g.Sectors!=cap||(ulong)lba+sectors>g.Sectors)throw new IOException("Ёмкость или диапазон не совпадает.");
+            string dir=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments),"PolarisFlashTool","Native_"+Guid.NewGuid().ToString("N"));
+            Directory.CreateDirectory(dir);
+            if(new DriveInfo(Path.GetPathRoot(dir)!).AvailableFreeSpace<size)throw new IOException("Недостаточно места для копии.");
+            string backup=Path.Combine(dir,"before.img"),journal=Path.Combine(dir,"operation.txt");
+            string expected=Convert.ToHexString(SHA256.HashData(source));source.Position=0;
+            File.WriteAllText(journal,$"Source: {path}\r\nLBA: {lba}\r\nSectors: {sectors}\r\n{g.Summary()}\r\nSource SHA256: {expected}\r\n");
+            // Same exclusive USB handle across backup, write and readback; no reconnect/retry.
+            using(var b=new FileStream(backup,FileMode.CreateNew,FileAccess.Write,FileShare.None))
+            {
+                for(uint done=0;done<sectors;)
+                {
+                    ushort n=(ushort)Math.Min(128u,sectors-done);
+                    b.Write(usb.ReadLba(checked(lba+done),n));done+=n;
+                    if(done==sectors||done%8192==0)Append($"Бэкап: {done}/{sectors}\r\n");
+                }
+                b.Flush(true);
+            }
+            using(var b=File.OpenRead(backup))
+            {
+                if(b.Length!=size)throw new IOException("Неполный бэкап.");
+                File.AppendAllText(journal,"Backup SHA256: "+Convert.ToHexString(SHA256.HashData(b))+"\r\n");
+            }
+            Append("Бэкап сохранён: "+backup+"\r\n");
+            File.AppendAllText(journal,"WRITE START\r\n");
+            try
+            {
+                for(uint done=0;done<sectors;)
+                {
+                    ushort n=(ushort)Math.Min(128u,sectors-done);
+                    byte[] block=new byte[n*512];source.ReadExactly(block);
+                    usb.WriteLba(checked(lba+done),block);done+=n;
+                    if(done==sectors||done%8192==0)Append($"Запись: {done}/{sectors}\r\n");
+                }
+                using var hash=IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
+                for(uint done=0;done<sectors;)
+                {
+                    ushort n=(ushort)Math.Min(128u,sectors-done);
+                    hash.AppendData(usb.ReadLba(checked(lba+done),n));done+=n;
+                    if(done==sectors||done%8192==0)Append($"Проверка: {done}/{sectors}\r\n");
+                }
+                string actual=Convert.ToHexString(hash.GetHashAndReset());
+                File.AppendAllText(journal,"Readback SHA256: "+actual+"\r\n");
+                if(actual!=expected)throw new IOException("SHA256 не совпал. Не перезагружайте.");
+                File.AppendAllText(journal,"VERIFIED\r\n");Append("SHA256 совпал. Загрузка устройства не проверена.\r\n");
+            }
+            catch{File.AppendAllText(journal,"WRITE RESULT UNCERTAIN; NO AUTOMATIC RETRY\r\n");throw;}
+        });
     }
     async Task Write()
     {

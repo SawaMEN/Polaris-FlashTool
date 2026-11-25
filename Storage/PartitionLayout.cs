@@ -125,6 +125,31 @@ internal static class PartitionLayout
         b.AppendLine("Диагностика только читает. Не подтверждает совместимость прошивки, целостность файловых систем или загрузчика.");
         return b.ToString();
     }
+    internal sealed record RepairRange(uint Lba,byte[] Data);
+    public static async Task<IReadOnlyList<RepairRange>> BuildGptRepair(uint capacity,Func<uint,uint,Task<byte[]>> read)
+    {
+        Need(capacity>=68,"Недостаточная ёмкость GPT.");
+        var primary=await ReadCopy(1,capacity,read);
+        var backup=await ReadCopy(capacity-1,capacity,read);
+        Need((primary.Data==null)!=(backup.Data==null),"Для генерации нужна ровно одна корректная копия GPT; при двух или ни одной запись не планируется.");
+        var valid=(primary.Data??backup.Data)!;var h=valid.Header;
+        byte[] source=await read(h.Position,1);
+        Need(ParseHeader(source,h.Position,capacity)==h,"Исходный заголовок изменился.");
+        uint count=(uint)(((ulong)h.Count*h.EntrySize+511)/512);
+        byte[] table=await read(h.Table,count);
+        ParseEntries(h,table);
+        Need(Convert.ToHexString(SHA256.HashData(table.AsSpan(0,checked((int)((ulong)h.Count*h.EntrySize)))))==valid.TableHash,"Исходная таблица изменилась.");
+        // Standard mirror locations, only if they fit entirely in the reserved region.
+        uint position=h.Alternate,tableLba=position==1?2:checked(position-count);
+        byte[] target=(byte[])source.Clone();
+        Need(U32(target,12)==92,"Расширенные заголовки GPT требуют ручного анализа.");
+        Array.Clear(target,92,target.Length-92);
+        W64(target,24,position);W64(target,32,h.Position);W64(target,72,tableLba);
+        W32(target,16,0);W32(target,16,Crc32(target.AsSpan(0,92)));
+        var rebuilt=ParseHeader(target,position,capacity);ParseEntries(rebuilt,table);
+        // Write array first, header last; PMBR intentionally excluded.
+        return new[]{new RepairRange(tableLba,table),new RepairRange(position,target)};
+    }
     static uint Number(string s)
     {
         bool hex=s.StartsWith("0x",StringComparison.OrdinalIgnoreCase);
@@ -190,6 +215,15 @@ internal static class PartitionLayout
         if(!Inspect().Contains("Обе копии согласованы"))throw new Exception("GPT copies");
         primary[16]^=1;
         if(!Inspect().Contains("Одна корректная копия"))throw new Exception("GPT fallback");
+        var repair=BuildGptRepair(cap,Read).GetAwaiter().GetResult();
+        if(repair.Count!=2||repair[0].Lba!=2||repair[1].Lba!=1)throw new Exception("GPT repair ranges");
+        primary=repair[1].Data;
+        if(!Inspect().Contains("Обе копии согласованы"))throw new Exception("GPT repair result");
+        backup[16]^=1;
+        repair=BuildGptRepair(cap,Read).GetAwaiter().GetResult();
+        if(repair[0].Lba!=167||repair[1].Lba!=199)throw new Exception("Backup repair ranges");
+        backup=repair[1].Data;
+        if(!Inspect().Contains("Обе копии согласованы"))throw new Exception("Backup repair result");
         primary=HeaderBytes(1,199,2,table);
         W64(other,40,50);backup=HeaderBytes(199,1,167,other);
         if(!Inspect().Contains("КОНФЛИКТ"))throw new Exception("GPT disagreement");

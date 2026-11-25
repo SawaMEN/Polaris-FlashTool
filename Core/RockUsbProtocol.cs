@@ -3,9 +3,9 @@ using System.Security.Cryptography;
 
 namespace PolarisFlashTool;
 
-// Independent read-only implementation of the RockUSB BOT wire format.
+// Independent implementation of the RockUSB BOT wire format.
 // Protocol reference: https://github.com/rockchip-linux/rkdeveloptool/blob/master/RKComm.h
-// and RKComm.cpp. No write, erase, efuse, reset or generic command API exposed.
+// and RKComm.cpp. No erase, efuse, reset or generic command API exposed.
 internal interface IRockUsbBulk
 {
     void Send(byte[] data);
@@ -24,13 +24,33 @@ internal sealed class RockUsbProtocol(IRockUsbBulk io)
         if(count==0||count>128||(ulong)start+count>(1UL<<32))throw new ArgumentOutOfRangeException(nameof(count));
         return Query(0x14,count*512,count*512,start,count);
     }
+    public void WriteLba(uint start,byte[] data)
+    {
+        if(data.Length==0||data.Length%512!=0||data.Length>65536||(ulong)start+(uint)(data.Length/512)>(1UL<<32))
+            throw new ArgumentOutOfRangeException(nameof(data));
+        if(failed)throw new IOException("RockUSB session invalid; reconnect.");
+        try
+        {
+            uint tag=BinaryPrimitives.ReadUInt32LittleEndian(RandomNumberGenerator.GetBytes(4));
+            io.Send(Packet(0x15,tag,data.Length,start,(ushort)(data.Length/512)));
+            io.Send(data);
+            CheckStatus(io.Receive(13),tag);
+        }
+        catch{failed=true;throw;}
+    }
+    static void CheckStatus(byte[] status,uint tag)
+    {
+        if(status.Length!=13||BinaryPrimitives.ReadUInt32LittleEndian(status)!=CswSignature||
+            BinaryPrimitives.ReadUInt32LittleEndian(status.AsSpan(4))!=tag||status[12]!=0||
+            BinaryPrimitives.ReadUInt32LittleEndian(status.AsSpan(8))!=0)throw new IOException("RockUSB CSW invalid, failed or incomplete.");
+    }
     static byte[] Packet(byte opcode,uint tag,int size,uint address,ushort count)
     {
         byte[] b=new byte[31];
         BinaryPrimitives.WriteUInt32LittleEndian(b,CbwSignature);
         BinaryPrimitives.WriteUInt32LittleEndian(b.AsSpan(4),tag);
         BinaryPrimitives.WriteUInt32LittleEndian(b.AsSpan(8),checked((uint)size));
-        b[12]=0x80;b[14]=(byte)(opcode==0x14?10:6);b[15]=opcode;
+        b[12]=(byte)(opcode==0x15?0:0x80);b[14]=(byte)(opcode is 0x14 or 0x15?10:6);b[15]=opcode;
         BinaryPrimitives.WriteUInt32BigEndian(b.AsSpan(17),address);
         BinaryPrimitives.WriteUInt16BigEndian(b.AsSpan(22),count);
         return b;
@@ -46,9 +66,7 @@ internal sealed class RockUsbProtocol(IRockUsbBulk io)
             if(data.Length<(minimum==0?size:minimum)||data.Length>maximum)throw new IOException("Unexpected RockUSB response size.");
             if(data.Length==13&&BinaryPrimitives.ReadUInt32LittleEndian(data)==CswSignature)throw new IOException("RockUSB returned status instead of data.");
             byte[] status=io.Receive(13);
-            if(status.Length!=13||BinaryPrimitives.ReadUInt32LittleEndian(status)!=CswSignature||
-                BinaryPrimitives.ReadUInt32LittleEndian(status.AsSpan(4))!=tag||status[12]!=0||
-                BinaryPrimitives.ReadUInt32LittleEndian(status.AsSpan(8))!=0)throw new IOException("RockUSB CSW invalid, failed or incomplete.");
+            CheckStatus(status,tag);
             return data;
         }
         catch{failed=true;throw;}
@@ -57,6 +75,15 @@ internal sealed class RockUsbProtocol(IRockUsbBulk io)
     {
         var b=Packet(0x14,0x12345678,1024,0x01020304,2);
         if(Convert.ToHexString(b)!="55534243785634120004000080000A14000102030400000200000000000000")throw new Exception("CBW encoding");
+        var w=Packet(0x15,0x12345678,512,0x01020304,1);
+        if(Convert.ToHexString(w)!="55534243785634120002000000000A15000102030400000100000000000000")throw new Exception("Write CBW encoding");
+        var write=new Fake();var writer=new RockUsbProtocol(write);
+        byte[] payload=new byte[512];payload[7]=0x42;writer.WriteLba(5,payload);
+        if(write.Sends!=2||!payload.SequenceEqual(write.Payload))throw new Exception("Write payload");
+        var badWrite=new Fake{Mode="status"};var badWriter=new RockUsbProtocol(badWrite);
+        try{badWriter.WriteLba(5,payload);throw new Exception("Failed write accepted");}catch(IOException){}
+        try{badWriter.WriteLba(5,payload);throw new Exception("Failed write retried");}catch(IOException){}
+        if(badWrite.Sends!=2)throw new Exception("Write session reused");
         var good=new Fake();var usb=new RockUsbProtocol(good);
         if(usb.ChipInfo().Length!=16||usb.FlashInfo().Length!=11||usb.ReadLba(1,2).Length!=1024)throw new Exception("Read");
         void Reject(Action a){try{a();}catch(IOException){return;}throw new Exception("Invalid response accepted");}
@@ -73,7 +100,13 @@ internal sealed class RockUsbProtocol(IRockUsbBulk io)
         public int Sends;
         byte[] command=[];
         int phase;
-        public void Send(byte[] data){command=data;phase=0;Sends++;}
+        public byte[] Payload=[];
+        public void Send(byte[] data)
+        {
+            Sends++;
+            if(command.Length==31&&command[15]==0x15&&phase==0){Payload=(byte[])data.Clone();phase=1;return;}
+            command=data;phase=0;
+        }
         public byte[] Receive(int maximum)
         {
             if(phase++==0)return new byte[Mode=="short"?1:checked((int)BinaryPrimitives.ReadUInt32LittleEndian(command.AsSpan(8)))];
