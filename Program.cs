@@ -8,7 +8,7 @@ internal static class Program
 {
     [STAThread] static void Main(string[] args)
     {
-        if(args.Length>=1&&args[0]=="--self-test"){try{RecoveryPackage.SelfTest();RockUsbProtocol.SelfTest();FlashGeometry.SelfTest();PermanentLoader.SelfTest();PartitionLayout.SelfTest();SparseImage.SelfTest();BootArea.SelfTest();PhysicalNand.SelfTest();RockchipContainer.SelfTest();RecoveryPlan.SelfTest();MaskromBoot.SelfTest();NewIdb.SelfTest();DonorArchive.SelfTest();Models.SelfTest();LoaderCatalog.SelfTest();ParameterDump.SelfTest();OperationLimits.SelfTest();LegacyIdbReader.SelfTest();DeviceDiagnostic.SelfTest();Environment.ExitCode=0;}catch(Exception e){if(args.Length==2)File.WriteAllText(args[1],e.ToString());Environment.ExitCode=1;}return;}
+        if(args.Length>=1&&args[0]=="--self-test"){try{RecoveryPackage.SelfTest();RockUsbProtocol.SelfTest();FlashGeometry.SelfTest();PermanentLoader.SelfTest();PartitionLayout.SelfTest();SparseImage.SelfTest();BootArea.SelfTest();PhysicalNand.SelfTest();RockchipContainer.SelfTest();RecoveryPlan.SelfTest();MaskromBoot.SelfTest();NewIdb.SelfTest();DonorArchive.SelfTest();Models.SelfTest();LoaderCatalog.SelfTest();ParameterDump.SelfTest();OperationLimits.SelfTest();LegacyIdbReader.SelfTest();DeviceDiagnostic.SelfTest();CaptureComparison.SelfTest();Environment.ExitCode=0;}catch(Exception e){if(args.Length==2)File.WriteAllText(args[1],e.ToString());Environment.ExitCode=1;}return;}
         if(args.Length>=1&&(args[0]=="--asset-test"||args[0]=="--full-asset-test"))
         {
             try{EmbeddedAssetAudit.Check(args[0]=="--full-asset-test");Environment.ExitCode=0;}
@@ -86,7 +86,7 @@ internal sealed class MainWindow : Form
     public MainWindow(EmbeddedTools embedded)
     {
         assets=embedded;
-        Text="Polaris Flash Tool • RK3308 / USB • v0.19";
+        Text="Polaris Flash Tool • RK3308 / USB • v0.20";
         MinimumSize=new Size(920,660); Size=new Size(1120,800);
         StartPosition=FormStartPosition.CenterScreen; Font=new Font("Segoe UI",10);
         AutoScaleMode=AutoScaleMode.Dpi;
@@ -134,9 +134,11 @@ internal sealed class MainWindow : Form
         var backup=Page("Резервное копирование","Чтение без записи. Полный логический дамп сохраняется даже при отсутствии GPT.");
         Group(backup,"Получение дампа с устройства",("Получить полный дамп",()=>CaptureDump(false)),("Получить дамп и блоки",()=>CaptureDump(true)));
         Group(backup,"Извлечение блоков из сохранённого RAW",("Разделить RAW-дамп на блоки",SplitExistingDump),("Parameter: поиск в дампе",FindParameterInDump),("Parameter: извлечь блоки",SplitParameterDump));
+        Group(backup,"Сравнение с базой Polaris",("Сравнить RAW-дамп (GPT)",()=>CompareCapture(true)),("Сравнить извлечённые блоки",()=>CompareCapture(false)));
         Hint(backup,"Ручное чтение диапазона LBA доступно на вкладке «LBA». Физический NAND/OOB не равен логическому дампу.");
 
         var firmware=Page("Восстановление","Только отдельный проверенный пакет выбранной модели. Донорские ZIP не являются готовой прошивкой.");
+        Group(firmware,"Подготовка плана (без записи)",("План проверки по захвату",()=>CompareCapture(false)));
         Group(firmware,"Проверка и восстановление",("Встроенная прошивка: проверка",InspectPackage),("Мастер восстановления",()=>RecoverCore(true)),("Восстановить из пакета",Recover));
         Hint(firmware,"Перед записью требуется подтверждение платы, FlashID, ChipInfo, ёмкости и полный логический бэкап.");
         var manual=Page("LBA","Ручные операции с логическими секторами по 512 байт. Не используйте неподтверждённые адреса.");
@@ -179,6 +181,39 @@ internal sealed class MainWindow : Form
         foreach(var t in new[]{image,start,capacity}) t.TextChanged+=(_,_)=>confirmed.Checked=false;
         FormClosing+=(_,e)=>{if(busy){e.Cancel=true;MessageBox.Show("Дождитесь завершения операции. Не отключайте USB.");}};
         Append("Подключите только один Rockchip (2207:330E). Закройте RKDevTool. Адреса Polaris не заданы. Сектор 512 байт.\r\n");
+    }
+    async Task CompareCapture(bool raw)
+    {
+        string model=SelectedModel();
+        using var d=new OpenFileDialog{Title=raw?"Полный логический RAW с LBA 0":"Каталог извлечённых блоков",Filter=raw?"RAW|*.img;*.bin;*.raw|Все файлы|*.*":"Каталог захвата|capture-layout.json"};
+        if(d.ShowDialog(this)!=DialogResult.OK)return;
+        using var save=new SaveFileDialog{Filter="Текст|*.txt",FileName=Models.DirectoryName(model)+"-comparison.txt"};
+        if(save.ShowDialog(this)!=DialogResult.OK)return;
+        string path=d.FileName,dest=Path.GetFullPath(save.FileName);
+        if(File.Exists(dest)||File.Exists(dest+".partial"))throw new IOException("Выберите новое имя отчёта.");
+        string report=await Task.Run(async()=>{
+            var catalogs=new List<DonorCatalog>();
+            foreach(string candidate in Models.Supported)
+            {
+                string catalog=Path.Combine(Models.DirectoryFor(assets.Donors,candidate),"catalog.json");
+                if(File.Exists(catalog))catalogs.Add(DonorArchive.Load(catalog,candidate));
+            }
+            if(catalogs.Count==0)throw new IOException("Нет каталогов для сравнения.");
+            void Progress(string s)=>Append(s+"\r\n");
+            if(raw)
+            {
+                var result=await CaptureComparison.OpenRaw(path,Progress);
+                return CaptureComparison.Render(model,"logical-gpt (обе копии согласованы)",result.Capacity,result.Parts,catalogs);
+            }
+            var capture=CaptureComparison.OpenCapture(path,Progress);
+            return CaptureComparison.Render(model,capture.Layout.Addressing+" (из JSON захвата, хеши IMG перепроверены)",capture.Layout.CapacitySectors,capture.Parts,catalogs);
+        });
+        using(var output=new FileStream(dest+".partial",FileMode.CreateNew,FileAccess.Write,FileShare.None))
+        {
+            byte[] bytes=System.Text.Encoding.UTF8.GetBytes(report);output.Write(bytes);output.Flush(true);
+        }
+        File.Move(dest+".partial",dest);
+        Append(report+"\r\nОтчёт: "+dest+"\r\n");
     }
     async Task CheckRuntime()
     {
