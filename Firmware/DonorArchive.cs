@@ -1,3 +1,4 @@
+using System.Diagnostics.CodeAnalysis;
 using System.IO.Compression;
 using System.Security.Cryptography;
 using System.Text.Json;
@@ -12,7 +13,7 @@ internal sealed record DonorCatalog(int Schema,string Model,string Status,bool C
 }
 internal static class DonorArchive
 {
-    static void Need(bool ok,string msg){if(!ok)throw new InvalidDataException(msg);}
+    static void Need([DoesNotReturnIf(false)] bool ok,string msg){if(!ok)throw new InvalidDataException(msg);}
     public static DonorCatalog Load(string file,string model)
     {
         if(new FileInfo(file).Length>65536)throw new InvalidDataException("Каталог слишком большой.");

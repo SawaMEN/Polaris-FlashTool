@@ -1,3 +1,4 @@
+using System.Diagnostics.CodeAnalysis;
 using System.Security.Cryptography;
 using System.Text.Json;
 using System.Text.RegularExpressions;
@@ -9,7 +10,7 @@ internal sealed record DraftInput(string Name,uint Lba,uint Sectors,string Path)
 internal sealed record RecoveryDraft(int Schema,string Status,string Model,string Board,string Source,uint CapacitySectors,string FlashId,string ChipInfo,DraftRange[] Entries)
 {
     static readonly JsonSerializerOptions Json=new(){PropertyNameCaseInsensitive=true,WriteIndented=true};
-    static void Need(bool ok,string detail){if(!ok)throw new InvalidDataException(detail);}
+    static void Need([DoesNotReturnIf(false)] bool ok,string detail){if(!ok)throw new InvalidDataException(detail);}
     static bool Hex(string? s,int n)=>s!=null&&s.Length==n&&Regex.IsMatch(s,@"\A[0-9a-fA-F]+\z")&&!s.All(c=>c=='0')&&!s.All(c=>char.ToUpperInvariant(c)=='F');
     static bool Label(string? s)=>!string.IsNullOrWhiteSpace(s)&&s.Length<=256&&!s.Any(char.IsControl);
     internal void Validate()
