@@ -21,7 +21,7 @@ internal sealed class DeviceDiagnosticReport(string model)
     }
     public string Render()
     {
-        var b=new StringBuilder($"Polaris Flash Tool — диагностика\r\nUTC: {DateTime.UtcNow:O}\r\nМодель (выбрана оператором): {model}\r\nТолько чтение. Без RAM Loader, записи, erase, reboot.\r\n");
+        var b=new StringBuilder($"Polaris Flash Tool — диагностика\r\nВерсия: {typeof(DeviceDiagnosticReport).Assembly.GetName().Version?.ToString(3)}\r\nUTC: {DateTime.UtcNow:O}\r\nМодель (выбрана оператором): {model}\r\nТолько чтение. Без RAM Loader, записи, erase, reboot.\r\n");
         b.AppendLine($"Этапов: {Total}; обработано: {checks.Count}; подтверждено: {checks.Count(c=>c.State==DiagnosticState.Confirmed)}; предупреждений: {checks.Count(c=>c.State==DiagnosticState.Warning)}; ошибок: {checks.Count(c=>c.State==DiagnosticState.Failed)}; пропущено: {checks.Count(c=>c.State==DiagnosticState.Skipped)}; осталось: {Total-checks.Count}.");
         foreach(var c in checks)
         {
@@ -70,6 +70,6 @@ internal static class DeviceDiagnostic
         report.Add(DiagnosticState.Confirmed,"MaskROM");report.Add(DiagnosticState.Warning,"No Flash");
         report.SkipUntil(6,"USB checks stopped");report.Add(DiagnosticState.Skipped,"No profile");
         string text=report.Render();
-        if(report.Checks.Count!=7||!text.Contains("пропущено: 5")||!text.Contains("осталось: 0")||!text.Contains("RAM Loader"))throw new Exception("Diagnostic report");
+        if(report.Checks.Count!=7||!text.Contains("пропущено: 5")||!text.Contains("осталось: 0")||!text.Contains("RAM Loader")||!text.Contains("Версия:"))throw new Exception("Diagnostic report");
     }
 }

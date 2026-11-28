@@ -431,18 +431,26 @@ internal sealed partial class MainWindow : Form
             {
                 try
                 {
-                    uint n=Math.Min(identity.Capacity,65536u);
-                    prefix=await ReadChecked(0,n);
-                    uint sample=Math.Min(n,64u);
-                    var again=await ReadChecked(0,sample);
-                    var first=DeviceDiagnostic.Samples(prefix.AsSpan(0,checked((int)sample*512)).ToArray(),again);
-                    // Repeat a second small range near the end of the storage.
-                    uint tail=identity.Capacity-sample;
-                    var last=DeviceDiagnostic.Samples(await ReadChecked(tail,sample),await ReadChecked(tail,sample));
-                    var state=first.State==DiagnosticState.Failed||last.State==DiagnosticState.Failed?DiagnosticState.Failed:
-                        first.State==DiagnosticState.Warning||last.State==DiagnosticState.Warning?DiagnosticState.Warning:DiagnosticState.Confirmed;
-                    Add(state,$"Начало LBA 0: {first.Detail}\r\nКонец LBA {tail}: {last.Detail}\r\nИсследуемый префикс: {prefix.Length} байт; SHA256 {DeviceDiagnostic.Digest(prefix)}.");
-                    if(state==DiagnosticState.Failed){usbSafe=false;prefix=null;}
+                    uint n = Math.Min(identity.Capacity, 65536u);
+                    uint sample = Math.Min(n, 64u);
+                    uint tail = identity.Capacity - sample;
+                    byte[] firstBytes = await ReadChecked(0, sample);
+                    var first = DeviceDiagnostic.Samples(firstBytes, await ReadChecked(0, sample));
+                    if (first.State == DiagnosticState.Failed)
+                        throw new IOException($"Начало LBA 0: {first.Detail} Анализ разметки остановлен.");
+
+                    var last = DeviceDiagnostic.Samples(await ReadChecked(tail, sample), await ReadChecked(tail, sample));
+                    string details = $"Начало LBA 0: {first.Detail}\r\nКонец LBA {tail}: {last.Detail}";
+                    if (last.State == DiagnosticState.Failed)
+                        throw new IOException(details + "\r\nАнализ разметки остановлен.");
+
+                    prefix = await ReadChecked(0, n);
+                    if (!prefix.AsSpan(0, firstBytes.Length).SequenceEqual(firstBytes))
+                        throw new IOException(details + "\r\nНачало большой выборки отличается от коротких чтений. Анализ разметки остановлен.");
+
+                    var state = first.State == DiagnosticState.Warning || last.State == DiagnosticState.Warning
+                        ? DiagnosticState.Warning : DiagnosticState.Confirmed;
+                    Add(state, $"{details}\r\nИсследуемый префикс: {prefix.Length} байт; SHA256 {DeviceDiagnostic.Digest(prefix)}.");
                 }
                 catch(Exception e){usbSafe=false;prefix=null;Add(DiagnosticState.Failed,e.Message);}
             }
