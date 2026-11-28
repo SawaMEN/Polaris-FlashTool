@@ -50,14 +50,59 @@ internal static class DumpExport
     }
     public static void Archive(string folder,string path)
     {
-        // Capture directories are private and may contain identity/token data. No upload.
-        if(File.Exists(path))throw new IOException("ZIP уже существует.");
-        long bytes=Directory.EnumerateFiles(folder,"*",SearchOption.AllDirectories).Sum(p=>new FileInfo(p).Length);
+        string source=Path.GetFullPath(folder);
+        string destination=Path.GetFullPath(path);
+        string relative=Path.GetRelativePath(source,destination);
+        bool outside=Path.IsPathRooted(relative)||relative.StartsWith(
+            ".."+Path.DirectorySeparatorChar,StringComparison.Ordinal);
+        if(!outside)throw new IOException("Сохраните ZIP за пределами папки дампа.");
+        if(File.Exists(destination))throw new IOException("ZIP уже существует.");
+
+        long bytes=Directory.EnumerateFiles(source,"*",SearchOption.AllDirectories).Sum(p=>new FileInfo(p).Length);
         long reserve=checked(bytes+bytes/50+16*1024*1024);
-        if(new DriveInfo(Path.GetPathRoot(Path.GetFullPath(path))!).AvailableFreeSpace<reserve)throw new IOException("Недостаточно места для ZIP; исходный дамп сохранён.");
-        string partial=path+".partial";
-        if(File.Exists(partial))throw new IOException("Незавершённый ZIP уже существует.");
-        ZipFile.CreateFromDirectory(folder,partial,CompressionLevel.Optimal,false);
-        File.Move(partial,path);
+        if(new DriveInfo(Path.GetPathRoot(destination)!).AvailableFreeSpace<reserve)
+            throw new IOException("Недостаточно места для ZIP; исходный дамп сохранён.");
+
+        string partial=destination+"."+Guid.NewGuid().ToString("N")+".partial";
+        try
+        {
+            ZipFile.CreateFromDirectory(source,partial,CompressionLevel.Optimal,false);
+            File.Move(partial,destination);
+        }
+        finally
+        {
+            try{File.Delete(partial);}
+            catch(Exception e) when(e is IOException or UnauthorizedAccessException){}
+        }
+    }
+
+    public static void SelfTest()
+    {
+        string root=Path.Combine(Path.GetTempPath(),"Polaris-archive-test-"+Guid.NewGuid().ToString("N"));
+        string source=Path.Combine(root,"capture");
+        Directory.CreateDirectory(source);
+        try
+        {
+            string dump=Path.Combine(source,"full-dump.img");
+            string archive=Path.Combine(root,"capture.zip");
+            File.WriteAllText(dump,"test dump");
+
+            void Reject(string path)
+            {
+                try{Archive(source,path);}
+                catch(IOException){return;}
+                throw new Exception("Unsafe archive path accepted.");
+            }
+
+            Reject(Path.Combine(source,"capture.zip"));
+            Archive(source,archive);
+            Reject(archive);
+            using var zip=ZipFile.OpenRead(archive);
+            using var content=new StreamReader(zip.Entries.Single().Open());
+            if(zip.Entries[0].FullName!="full-dump.img"||content.ReadToEnd()!="test dump"||
+                Directory.EnumerateFiles(root,"*.partial").Any())
+                throw new Exception("Dump archive validation failed.");
+        }
+        finally{Directory.Delete(root,true);}
     }
 }

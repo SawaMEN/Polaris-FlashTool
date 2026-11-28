@@ -16,3 +16,20 @@ if (-not $exe -or -not ((& $exe --list-sdks) -match '^8\.')) {
 & $exe publish PolarisFlashTool.csproj -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true -p:EnableCompressionInSingleFile=true -p:PublishTrimmed=false -p:IncludeNativeLibrariesForSelfExtract=true -p:DebugType=None -p:DebugSymbols=false -o publish
 if ($LASTEXITCODE -ne 0) { throw 'Build failed' }
 if (!(Test-Path 'publish\PolarisFlashTool.exe')) { throw 'EXE not found' }
+
+$reports = Join-Path $PSScriptRoot '.cache\test-reports'
+New-Item -ItemType Directory -Force -Path $reports | Out-Null
+$assetMode = '--asset-test'
+if ($env:POLARIS_REQUIRE_FULL_ASSETS -eq '1') { $assetMode = '--full-asset-test' }
+$runtimeMode = '--runtime-test'
+if ($env:POLARIS_REQUIRE_FULL_ASSETS -eq '1') { $runtimeMode = '--full-runtime-test' }
+foreach ($mode in @('--self-test','--ui-self-test',$assetMode,$runtimeMode)) {
+  $report = Join-Path $reports ($mode.TrimStart('-') + '-error.txt')
+  if (Test-Path -LiteralPath $report) { Remove-Item -LiteralPath $report }
+  $p = Start-Process -FilePath (Resolve-Path 'publish/PolarisFlashTool.exe') -ArgumentList @($mode, ('"' + $report + '"')) -Wait -PassThru
+  if ($p.ExitCode -ne 0) {
+    if (Test-Path $report) { Get-Content $report }
+    throw "Test failed: $mode"
+  }
+  Write-Host "Passed: $mode"
+}

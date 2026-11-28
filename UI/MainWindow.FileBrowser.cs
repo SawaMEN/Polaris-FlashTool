@@ -19,7 +19,7 @@ internal sealed partial class MainWindow
         try
         {
             left=await Task.Run(()=>FirmwareImage.OpenDonor(assets,selected,partition,Path.Combine(temp,"left.img")));
-            var files=await Task.Run(left.List);
+            var files=await Task.Run(()=>left.List().Where(e=>e.Kind=="Файл").ToArray());
             using var dialog=new Form{Text=selected+" — "+partition+" — "+left.Format,Size=new Size(1000,650),MinimumSize=new Size(720,460),StartPosition=FormStartPosition.CenterParent,Font=Font,BackColor=Canvas};
             var root=new TableLayoutPanel{Dock=DockStyle.Fill,ColumnCount=1,RowCount=4,Padding=new Padding(14)};
             root.RowStyles.Add(new RowStyle(SizeType.AutoSize));root.RowStyles.Add(new RowStyle(SizeType.Percent,55));root.RowStyles.Add(new RowStyle(SizeType.Percent,45));root.RowStyles.Add(new RowStyle(SizeType.AutoSize));dialog.Controls.Add(root);
@@ -28,10 +28,10 @@ internal sealed partial class MainWindow
             var preview=new TextBox{Dock=DockStyle.Fill,Multiline=true,ReadOnly=true,ScrollBars=ScrollBars.Both,WordWrap=false,Font=new Font("Consolas",10)};root.Controls.Add(preview,0,2);
             var actions=Flow();var view=StyledButton("Посмотреть",true);var compare=StyledButton("Сравнить с "+other);var export=StyledButton("Сохранить файл");var close=StyledButton("Закрыть");close.DialogResult=DialogResult.OK;
             foreach(var b in new[]{view,compare,export,close})actions.Controls.Add(b);root.Controls.Add(actions,0,3);
-            var visible=new List<FirmwareFile>();IReadOnlyList<FirmwareFile>? otherFiles=null;bool working=false;
+            var visible=new List<FirmwareFile>();Dictionary<string,FirmwareFile>? otherFiles=null;bool working=false;
             void Refresh()
             {
-                visible=files.Where(e=>e.Kind=="Файл"&&e.Path.Contains(filter.Text,StringComparison.OrdinalIgnoreCase)).ToList();
+                visible=files.Where(e=>e.Path.Contains(filter.Text,StringComparison.OrdinalIgnoreCase)).ToList();
                 list.BeginUpdate();list.Items.Clear();list.Items.AddRange(visible.Select(e=>(object)$"{e.Path}  [{e.Size:N0} байт]").ToArray());list.EndUpdate();
             }
             filter.TextChanged+=(_,_)=>Refresh();Refresh();
@@ -53,9 +53,25 @@ internal sealed partial class MainWindow
             });
             compare.Click+=async(_,_)=>await Perform(async file=>{
                 preview.Text="Проверка второго образа…";
-                if(right==null){right=await Task.Run(()=>FirmwareImage.OpenDonor(assets,other,partition,Path.Combine(temp,"right.img")));otherFiles=await Task.Run(right.List);}
-                var match=otherFiles!.SingleOrDefault(e=>e.Path==file.Path&&e.Kind=="Файл");
-                if(match==null){preview.Text="В "+other+" такой файл отсутствует.";return;}
+                if(right==null)
+                {
+                    string path=Path.Combine(temp,Guid.NewGuid().ToString("N")+".img");
+                    var candidate=await Task.Run(()=>FirmwareImage.OpenDonor(assets,other,partition,path));
+                    try
+                    {
+                        otherFiles=await Task.Run(()=>candidate.List().Where(e=>e.Kind=="Файл")
+                            .ToDictionary(e=>e.Path,StringComparer.Ordinal));
+                        right=candidate;
+                    }
+                    catch
+                    {
+                        candidate.Dispose();
+                        try{File.Delete(path);}
+                        catch(Exception e) when(e is IOException or UnauthorizedAccessException){}
+                        throw;
+                    }
+                }
+                if(!otherFiles!.TryGetValue(file.Path,out var match)){preview.Text="В "+other+" такой файл отсутствует.";return;}
                 var a=await Task.Run(()=>left.Read(file));var b=await Task.Run(()=>right.Read(match));
                 preview.Text=file.Path+"\r\n"+selected+": "+a.Length+" байт, "+FirmwareImage.Digest(a)+"\r\n"+other+": "+b.Length+" байт, "+FirmwareImage.Digest(b)+"\r\n"+(a.AsSpan().SequenceEqual(b)?"Содержимое идентично.":"Содержимое различается. Это не признак повреждения.")+
                     "\r\n\r\n--- "+selected+" ---\r\n"+Preview(a)+"\r\n\r\n--- "+other+" ---\r\n"+Preview(b);
@@ -69,6 +85,6 @@ internal sealed partial class MainWindow
             });
             dialog.FormClosing+=(_,e)=>{if(working)e.Cancel=true;};dialog.ShowDialog(this);
         }
-        finally{left?.Dispose();right?.Dispose();try{Directory.Delete(temp,true);}catch(IOException){Append("Не удалось очистить временную папку образов.\r\n");}}
+        finally{left?.Dispose();right?.Dispose();try{Directory.Delete(temp,true);}catch(Exception e) when(e is IOException or UnauthorizedAccessException){Append("Не удалось очистить временную папку образов.\r\n");}}
     }
 }

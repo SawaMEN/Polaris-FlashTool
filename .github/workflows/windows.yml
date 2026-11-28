@@ -34,7 +34,7 @@ jobs:
           "sha=$sha" | Out-File -FilePath $env:GITHUB_OUTPUT -Encoding utf8 -Append
       - name: Resolve pinned source assets
         id: assets
-        if: github.event_name != 'pull_request' && (github.ref == 'refs/heads/main' || github.event_name == 'release')
+        if: github.ref == 'refs/heads/main' || github.event_name == 'release' || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository)
         shell: powershell
         env:
           GH_TOKEN: ${{ github.token }}
@@ -42,24 +42,12 @@ jobs:
       - uses: actions/setup-dotnet@v4
         with:
           dotnet-version: '8.0.x'
-      - name: Build Windows executable
+      - name: Build and test Windows executable
         shell: powershell
         run: ./build.ps1
-      - name: Run recovery, UI and embedded asset tests
+      - name: Record executable checksum and build metadata
         shell: powershell
         run: |
-          $assetMode = '--asset-test'
-          if ($env:POLARIS_REQUIRE_FULL_ASSETS -eq '1') { $assetMode = '--full-asset-test' }
-          $runtimeMode = '--runtime-test'
-          if ($env:POLARIS_REQUIRE_FULL_ASSETS -eq '1') { $runtimeMode = '--full-runtime-test' }
-          foreach ($mode in @('--self-test','--ui-self-test',$assetMode,$runtimeMode)) {
-            $report = Join-Path $PWD ($mode.TrimStart('-') + '-error.txt')
-            $p = Start-Process -FilePath (Resolve-Path 'publish/PolarisFlashTool.exe') -ArgumentList @($mode, ('"' + $report + '"')) -Wait -PassThru
-            if ($p.ExitCode -ne 0) {
-              if (Test-Path $report) { Get-Content $report }
-              throw "Test failed: $mode"
-            }
-          }
           $hash = (Get-FileHash 'publish/PolarisFlashTool.exe' -Algorithm SHA256).Hash.ToLowerInvariant()
           "$hash  PolarisFlashTool.exe" | Set-Content -Encoding ascii 'publish/SHA256SUMS.txt'
           Get-Content 'publish/SHA256SUMS.txt'

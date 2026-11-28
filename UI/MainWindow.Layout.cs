@@ -329,7 +329,7 @@ internal sealed partial class MainWindow
         var manual=Card(advanced,"Ручное чтение LBA");
         var rw=CardActions(manual);Field(rw,"Начальный LBA",start);Field(rw,"Секторов",count);Field(rw,"Ёмкость",capacity);
         var read=CardActions(manual);read.Controls.Add(Make("Читать CLI",Read));read.Controls.Add(Make("Читать WinUSB",NativeRead));
-        Group(advanced,"Резервное копирование вручную",("CLI: один проход",()=>CaptureDump(false)),("CLI: дамп и блоки",()=>CaptureDump(true)),("WinUSB: двойное чтение",()=>CaptureNative(false)));
+        Group(advanced,"Полный дамп через выбранный транспорт",("Rockchip CLI",()=>CaptureUnified(false,ReadBackend.RockchipCli)),("WinUSB",()=>CaptureUnified(false,ReadBackend.WinUsb)));
         Group(advanced,"Разметка и сравнение",("GPT: проверка USB",InspectDeviceGpt),("GPT: анализ дампа",InspectDumpGpt),("GPT: файлы ремонта",ExportGptRepair),
             ("Разделить RAW",SplitExistingDump),("Parameter: поиск",FindParameterInDump),("Parameter: извлечение",SplitParameterDump),("Parameter: анализ",InspectParameter),
             ("Сравнить RAW с базой",()=>CompareCapture(true)),("Сравнить блоки с базой",()=>CompareCapture(false)));

@@ -8,7 +8,7 @@ internal static class Program
 {
     [STAThread] static void Main(string[] args)
     {
-        if(args.Length>=1&&args[0]=="--self-test"){try{RecoveryPackage.SelfTest();RockUsbProtocol.SelfTest();FlashGeometry.SelfTest();PermanentLoader.SelfTest();PartitionLayout.SelfTest();SparseImage.SelfTest();BootArea.SelfTest();PhysicalNand.SelfTest();RockchipContainer.SelfTest();RecoveryPlan.SelfTest();MaskromBoot.SelfTest();NewIdb.SelfTest();DonorArchive.SelfTest();Models.SelfTest();LoaderCatalog.SelfTest();ParameterDump.SelfTest();OperationLimits.SelfTest();LegacyIdbReader.SelfTest();DeviceDiagnostic.SelfTest();CaptureComparison.SelfTest();RecoveryDraft.SelfTest();RawImageGuard.SelfTest();BoundedOutput.SelfTest();WindowsUsbInventory.SelfTest();NativeCapture.SelfTest();ReadTransportSelector.SelfTest();VerifiedWrite.SelfTest();BackupRecord.SelfTest();LegacyIdbEcc.SelfTest();DonorHardwareEvidence.SelfTest();RecoveryHints.SelfTest();CompatibilityReview.SelfTest();FirmwareConfiguration.SelfTest();Environment.ExitCode=0;}catch(Exception e){if(args.Length==2)File.WriteAllText(args[1],e.ToString());Environment.ExitCode=1;}return;}
+        if(args.Length>=1&&args[0]=="--self-test"){try{RecoveryPackage.SelfTest();RockUsbProtocol.SelfTest();FlashGeometry.SelfTest();PermanentLoader.SelfTest();PartitionLayout.SelfTest();SparseImage.SelfTest();BootArea.SelfTest();PhysicalNand.SelfTest();RockchipContainer.SelfTest();RecoveryPlan.SelfTest();MaskromBoot.SelfTest();NewIdb.SelfTest();DonorArchive.SelfTest();Models.SelfTest();LoaderCatalog.SelfTest();ParameterDump.SelfTest();OperationLimits.SelfTest();LegacyIdbReader.SelfTest();DeviceDiagnostic.SelfTest();CaptureComparison.SelfTest();RecoveryDraft.SelfTest();RawImageGuard.SelfTest();BoundedOutput.SelfTest();WindowsUsbInventory.SelfTest();NativeCapture.SelfTest();DumpExport.SelfTest();ReadTransportSelector.SelfTest();VerifiedWrite.SelfTest();BackupRecord.SelfTest();LegacyIdbEcc.SelfTest();DonorHardwareEvidence.SelfTest();RecoveryHints.SelfTest();CompatibilityReview.SelfTest();FirmwareConfiguration.SelfTest();Environment.ExitCode=0;}catch(Exception e){if(args.Length==2)File.WriteAllText(args[1],e.ToString());Environment.ExitCode=1;}return;}
         if(args.Length>=1&&(args[0]=="--asset-test"||args[0]=="--full-asset-test"))
         {
             try{EmbeddedAssetAudit.Check(args[0]=="--full-asset-test");Environment.ExitCode=0;}
@@ -49,9 +49,10 @@ internal static class Program
         try
         {
             runtime=EmbeddedTools.Open();
+            cleanup=true;
             using var window=new MainWindow(runtime);
-            Application.Run(window);
-            cleanup=window.CanCleanupResources;
+            try { Application.Run(window); }
+            finally { cleanup=window.CanCleanupResources; }
         }
         catch (Exception ex) { MessageBox.Show(ex.Message, "Polaris Flash Tool"); }
         finally
@@ -1250,7 +1251,6 @@ internal sealed partial class MainWindow : Form
         Append(await Task.Run(()=>DumpExport.Split(Path.Combine(root,"full-dump.img"),dir,s=>Append(s+"\r\n")))+"\r\n");
         Append("Блоки сохранены: "+dir+"\r\nМожно подготовить черновик. Для записи требуется проверенный RecoveryPlan; метаданные копии не дают автоматического разрешения.\r\n");
     }
-    Task CaptureNative(bool split)=>CaptureUnified(split,ReadBackend.WinUsb);
     async Task CaptureUnified(bool split,ReadBackend? required=null)
     {
         string model=SelectedModel();
@@ -1284,8 +1284,15 @@ internal sealed partial class MainWindow : Form
         {
             stopRead.Enabled=false;InvalidateUsb();
             // Preserve any partial range on failure, never treat it as a complete capture.
-            if(Directory.Exists(temp)&&!Directory.EnumerateFileSystemEntries(temp).Any())Directory.Delete(temp);
-            if(Directory.Exists(dir)&&!Directory.EnumerateFileSystemEntries(dir).Any())Directory.Delete(dir);
+            try
+            {
+                if(Directory.Exists(temp)&&!Directory.EnumerateFileSystemEntries(temp).Any())Directory.Delete(temp);
+                if(Directory.Exists(dir)&&!Directory.EnumerateFileSystemEntries(dir).Any())Directory.Delete(dir);
+            }
+            catch(Exception e) when(e is IOException or UnauthorizedAccessException)
+            {
+                Append("Не удалось очистить временную папку: "+e.Message+"\r\n");
+            }
         }
         operationProgress.Style=ProgressBarStyle.Marquee;
         if(split)
@@ -1296,74 +1303,6 @@ internal sealed partial class MainWindow : Form
         if(Ask("Создать локальный ZIP? Дамп может содержать уникальные данные устройства."))
         {
             string zip=dir+".zip";await Task.Run(()=>DumpExport.Archive(dir,zip));Append("ZIP: "+zip+"\r\n");
-        }
-    }
-    async Task CaptureDump(bool split)
-    {
-        string model=SelectedModel();
-        using var folder=new FolderBrowserDialog{Description="Папка для локального дампа (может содержать идентификаторы и ключи)"};
-        if(folder.ShowDialog(this)!=DialogResult.OK)return;
-        var initial=await ReadRecoveryIdentity();
-        if(!initial.Capabilities.DirectLba||!initial.Capabilities.ReadLba||!initial.Capabilities.First4MiB)
-            throw new IOException("Loader не подтвердил прямое чтение всей логической области. Используйте подходящий Loader, не стирайте память.");
-        capacity.Text=N(initial.Capacity);
-        string dir=Path.Combine(folder.SelectedPath,Models.DirectoryName(model)+"-capture-"+Guid.NewGuid().ToString("N"));
-        long total=(long)initial.Capacity*512;
-        if(new DriveInfo(Path.GetPathRoot(dir)!).AvailableFreeSpace<OperationLimits.CaptureSpace(total,split))throw new IOException("Недостаточно места для дампа и блоков.");
-        if(!Ask(model+": считать "+total+" байт логической памяти? Модель выбрана вручную. Никаких команд записи/стирания. Не отключайте USB."))return;
-        Directory.CreateDirectory(dir);
-        string partial=Path.Combine(dir,"full-dump.img.partial"),dump=Path.Combine(dir,"full-dump.img");
-        string journal=Path.Combine(dir,"capture.txt");
-        await File.WriteAllTextAsync(journal,"Model (operator-selected): "+model+"\r\n"+initial.Summary()+"\r\nLogical LBA 0; no physical NAND/OOB.\r\nCAPTURE START\r\n");
-        void Check(RecoveryIdentity current)
-        {
-            if(current.Location!=initial.Location||current.Capacity!=initial.Capacity||
-                current.FlashId!=initial.FlashId||current.ChipInfo!=initial.ChipInfo||
-                !current.Capabilities.Raw.SequenceEqual(initial.Capabilities.Raw))
-                throw new IOException("Устройство изменилось во время чтения.");
-        }
-        stopRead.Enabled=true;ReportRead(0,initial.Capacity);
-        uint completed=0;
-        try
-        {
-            // One CLI read per bounded range, checking identity between ranges.
-            using(var output=new FileStream(partial,FileMode.CreateNew,FileAccess.Write,FileShare.None))
-            {
-                for(uint done=0;done<initial.Capacity;)
-                {
-                    if(readStopRequested)throw new OperationCanceledException();
-                    uint n=Math.Min(OperationLimits.ChunkSectors,initial.Capacity-done);
-                    Check(await ReadRecoveryIdentity());
-                    string chunk=Path.Combine(dir,"chunk.partial");
-                    await ReadRaw(done,n,chunk);
-                    Check(await ReadRecoveryIdentity());
-                    using(var input=File.OpenRead(chunk))await input.CopyToAsync(output);
-                    File.Delete(chunk);done+=n;completed=done;
-                    output.Flush(true);
-                    ReportRead(done,initial.Capacity);
-                    await File.AppendAllTextAsync(journal,$"CAPTURE PROGRESS {done}/{initial.Capacity}\r\n");
-                    Append($"Дамп: {done}/{initial.Capacity} секторов, осталось {initial.Capacity-done}\r\n");
-                }
-                output.Flush(true);
-            }
-            if(new FileInfo(partial).Length!=total)throw new IOException("Неполный дамп.");
-            string sha=await Hash(partial);
-            File.Move(partial,dump);
-            await File.AppendAllTextAsync(journal,"CAPTURE COMPLETE SHA256 "+sha+"\r\n");
-            Append("Полный логический дамп: "+dump+"\r\nSHA256: "+sha+"\r\n");
-        }
-        catch{await File.AppendAllTextAsync(journal,$"CAPTURE INCOMPLETE; {completed}/{initial.Capacity} sectors appended; partial files are not valid backups\r\n");throw;}
-        finally{stopRead.Enabled=false;}
-        operationProgress.Style=ProgressBarStyle.Marquee;
-        if(split)
-        {
-            try{string report=await Task.Run(()=>DumpExport.Split(dump,Path.Combine(dir,"blocks"),x=>Append(x+"\r\n")));Append(report+"\r\n");}
-            catch(InvalidDataException e){Append("Разделение пропущено: "+e.Message+"\r\nПолный дамп сохранён.\r\n");await File.AppendAllTextAsync(journal,"Split skipped: "+e.Message+"\r\n");}
-        }
-        if(Ask("Создать локальный ZIP дампа? Не публикуйте без проверки персональных данных."))
-        {
-            string zip=dir+".zip";
-            await Task.Run(()=>DumpExport.Archive(dir,zip));Append("ZIP: "+zip+"\r\nSHA256: "+await Hash(zip)+"\r\n");
         }
     }
     async Task SplitExistingDump()
