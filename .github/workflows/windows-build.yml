@@ -5,7 +5,7 @@ on:
       source_ref:
         required: true
         type: string
-      full:
+      resolve_assets:
         type: boolean
         default: false
       publish:
@@ -22,7 +22,7 @@ jobs:
           lfs: true
           persist-credentials: false
       - name: Resolve pinned source assets
-        if: inputs.full
+        if: inputs.resolve_assets
         shell: powershell
         env:
           GH_TOKEN: ${{ github.token }}

@@ -17,7 +17,7 @@ jobs:
     uses: ./.github/workflows/windows-build.yml
     with:
       source_ref: ${{ github.sha }}
-      full: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository }}
+      resolve_assets: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository }}
   publish:
     if: (github.event_name == 'release' && github.event.release.tag_name == 'source-assets') || ((github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/main')
     permissions:
@@ -25,5 +25,5 @@ jobs:
     uses: ./.github/workflows/windows-build.yml
     with:
       source_ref: ${{ github.event_name == 'release' && 'main' || github.sha }}
-      full: true
+      resolve_assets: true
       publish: true

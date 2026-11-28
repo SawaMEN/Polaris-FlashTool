@@ -11,7 +11,6 @@ if (!$version -or $exe.Length -le 0) { throw 'Invalid executable metadata' }
 $hash = (Get-FileHash -LiteralPath $exe.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
 Write-Host "PolarisFlashTool.exe $version ($($exe.Length) bytes) SHA-256 $hash"
 if ($ValidateOnly) { return }
-if ($env:POLARIS_REQUIRE_FULL_ASSETS -ne '1') { throw 'Publish requires a tested full build' }
 
 function Invoke-GitHubCli {
     $result = & gh @args
@@ -25,12 +24,18 @@ if ($current -ne $commit) {
     return
 }
 
-$tag = 'windows-full-preview'
-$title = 'Polaris Flash Tool — Windows x64'
+$tag = 'windows-driver-preview'
+$title = 'Polaris Flash Tool — Windows x64 (без донорских образов)'
+$assets = 'Встроены Rockchip Upgrade Tool и два RAM Loader.'
+if ($env:POLARIS_REQUIRE_FULL_ASSETS -eq '1') {
+    $tag = 'windows-full-preview'
+    $title = 'Polaris Flash Tool — Windows x64'
+    $assets = 'Встроены Rockchip Upgrade Tool, два RAM Loader и донорские образы PVCR 5004/6001.'
+}
 $notes = @"
 Версия: $version
 
-Скачайте PolarisFlashTool.exe и запустите. Драйвер Rockusb 5.14 устанавливается кнопкой «Установить драйвер». Загрузчики, Rockchip Upgrade Tool и донорские образы PVCR 5004/6001 уже встроены.
+Скачайте PolarisFlashTool.exe и запустите. Драйвер Rockusb 5.14 устанавливается кнопкой «Установить драйвер». $assets
 
 Тестовая версия. Аппаратная совместимость и восстановление ещё не подтверждены. Оригинальная прошивка PVCR 5003 отсутствует.
 
