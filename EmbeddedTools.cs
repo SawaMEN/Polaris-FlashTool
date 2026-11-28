@@ -1,7 +1,7 @@
 using System.IO.Compression;
 using System.Reflection;
 namespace PolarisFlashTool;
-internal sealed record EmbeddedTools(string Cli, string Driver, string Loader, string Firmware, string Donors, string DriverInfo)
+internal sealed record EmbeddedTools(string Cli, string DriverDirectory, string Loader, string Firmware, string Donors)
 {
     internal string? OwnedRoot {get; private init;}
     internal void Cleanup()
@@ -22,7 +22,7 @@ internal sealed record EmbeddedTools(string Cli, string Driver, string Loader, s
                 throw new IOException("Недостаточно места для встроенных компонентов.");
             zip.ExtractToDirectory(dir);
             string Find(string root, string name) => Directory.EnumerateFiles(Path.Combine(dir,root), name, SearchOption.AllDirectories).Single();
-            return new EmbeddedTools(Find("tool","upgrade_tool.exe"), Find("driver","DriverInstall.exe"), Path.Combine(dir,"loaders"), Path.Combine(dir,"firmware"), Path.Combine(dir,"donors"),Path.Combine(dir,"driver-info.json")){OwnedRoot=dir};
+            return new EmbeddedTools(Find("tool","upgrade_tool.exe"), Path.Combine(dir,"driver"), Path.Combine(dir,"loaders"), Path.Combine(dir,"firmware"), Path.Combine(dir,"donors")){OwnedRoot=dir};
         } catch { try { Directory.Delete(dir,true); } catch {} throw; }
     }
 }

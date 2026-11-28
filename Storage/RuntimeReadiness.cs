@@ -1,6 +1,5 @@
 using System.Security.Cryptography;
 using System.Text;
-using System.Text.Json;
 
 namespace PolarisFlashTool;
 
@@ -18,11 +17,8 @@ internal static class RuntimeReadiness
         Need(File.Exists(assets.Cli)&&new FileInfo(assets.Cli).Length>0,"Встроенный Rockchip CLI отсутствует.");
         using(var cli=File.OpenRead(assets.Cli)){Need(cli.ReadByte()==0x4d&&cli.ReadByte()==0x5a,"Некорректный заголовок CLI.");}
         Pass("Rockchip CLI","файл распакован, SHA256 "+Hash(assets.Cli));
-        var info=JsonSerializer.Deserialize<DriverInfo>(File.ReadAllText(assets.DriverInfo),new JsonSerializerOptions{PropertyNameCaseInsensitive=true})??throw new IOException("Отсутствуют сведения о драйвере.");
-        Need(info.Version is "5.13" or "5.14","Неизвестная версия драйвера.");
-        Need(Hash(assets.Driver).Equals(info.InstallerSha256,StringComparison.OrdinalIgnoreCase),"Нарушена целостность установщика драйвера.");
-        if(requireFull)Need(info.Version=="5.14"&&info.ArchiveSha256.Equals("0d55274b33d41f08dde050091663e52cf9ba858353febc0c590a9eb71fcb2334",StringComparison.OrdinalIgnoreCase),"Полная сборка требует исходный 5.14.");
-        Pass("DriverAssistant",info.Version+"; "+info.Source+"; подпись и установка в Windows здесь не проверяются");
+        string driverVersion = RockusbPackage.Verify(name => File.OpenRead(Path.Combine(assets.DriverDirectory, name)));
+        Pass("Rockusb", driverVersion + " · INF, CAT и SYS проверены по SHA-256");
         foreach(var choice in LoaderCatalog.Choices)
         {
             using var input=File.OpenRead(Path.Combine(assets.Loader,choice.File));

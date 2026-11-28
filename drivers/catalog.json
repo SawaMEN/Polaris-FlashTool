@@ -1,19 +1,17 @@
 {
-  "schema": 1,
   "version": "5.14.0000.0",
-  "infDate": "2024-05-20",
-  "hardwareId": "USB\\VID_2207&PID_330E",
-  "service": "Rockusb",
-  "userArchive": {
-    "file": "driver.zip",
-    "bytes": 9818623,
-    "sha256": "0d55274b33d41f08dde050091663e52cf9ba858353febc0c590a9eb71fcb2334",
-    "installerSha256": "ea4e5f9b0e8d3d24c35e3d31c1054ee61a5f29c4dce9e0179dbf23b0014b6381"
-  },
-  "fallbackArchive": {
-    "version": "5.13",
-    "url": "https://raw.githubusercontent.com/ArmSoM/rockchip-tools/main/downloads/driver-assistant/DriverAssitant_v5.13.zip",
-    "sha256": "b2cabce5ab23551d8649c1201ef741fd73c8326044b78edac5439f013f034ff9",
-    "identicalToUserArchive": false
-  }
+  "files": [
+    {
+      "name": "rockusb.inf",
+      "sha256": "fd9ab315f9fde7b6f036761844bc3a0807fc72b74171be2d6c8dad74da93bcc7"
+    },
+    {
+      "name": "rockusb.cat",
+      "sha256": "bbcce164e88fefa81dc15ff238a5d5343a99d08007dd23103625bbbd73d7a6fd"
+    },
+    {
+      "name": "rockusb.sys",
+      "sha256": "ac095074b9aaa649f795d1075010c073582421535021af069743c5df9d93fda8"
+    }
+  ]
 }

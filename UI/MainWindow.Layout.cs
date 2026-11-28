@@ -156,9 +156,8 @@ internal sealed partial class MainWindow
         usbState=RecoveryHints.Classify(nodes);
         if(nodes.Count==1&&!nodes[0].Ready&&nodes[0].Problem==28)
         {
-            Append("Драйвер не установлен. Используйте кнопку «Установить драйвер».\r\n");
-            MessageBox.Show(this,"Windows не нашла драйвер. Нажмите «Установить драйвер», затем повторите подключение.","USB");
-            return;
+            if (!await InstallDriver()) return;
+            nodes = await Task.Run(WindowsUsbInventory.Scan);
         }
         var backend=ReadTransportSelector.Select(nodes);
         await DetectUsbMode();
@@ -359,7 +358,7 @@ internal sealed partial class MainWindow
     internal static void UiSelfTest()
     {
         string absent=Path.Combine(Path.GetTempPath(),"Polaris-ui-"+Guid.NewGuid().ToString("N"));
-        using var window=new MainWindow(new EmbeddedTools(absent,absent,absent,absent,absent,absent));
+        using var window=new MainWindow(new EmbeddedTools(absent,absent,absent,absent,absent));
         window.VerifyConstructedUi();
         if(window.modelSelect.SelectedIndex!=-1||window.loaderSelect.SelectedIndex!=0||window.recoveryButtons.Any(b=>b.Enabled)||window.modelButtons.Any(b=>b.Enabled))
             throw new Exception("Unsafe defaults.");

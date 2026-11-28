@@ -61,7 +61,6 @@ internal static class Program
         }
     }
 }
-internal sealed record DriverInfo(string Version,string Source,string ArchiveSha256,string InstallerSha256);
 internal sealed partial class MainWindow : Form
 {
     readonly EmbeddedTools assets;
@@ -84,8 +83,7 @@ internal sealed partial class MainWindow : Form
     bool permanentAttempted;
     bool busy;
     bool cliQuarantined;
-    bool driverInvoked;
-    internal bool CanCleanupResources=>!busy&&!cliQuarantined&&!driverInvoked;
+    internal bool CanCleanupResources=>!busy&&!cliQuarantined;
     volatile bool readStopRequested;
     readonly Button stopRead=new(){Text="Остановить чтение",AutoSize=true,Enabled=false};
     const uint Sector=512;
@@ -557,18 +555,71 @@ internal sealed partial class MainWindow : Form
         else if(service.Equals("Rockusb",StringComparison.OrdinalIgnoreCase))await Identify();
         else throw new IOException("Неизвестная служба драйвера. Автоматический выбор транспорта запрещён.");
     }
-    async Task InstallDriver()
+    async Task<bool> InstallDriver()
     {
-        var info=System.Text.Json.JsonSerializer.Deserialize<DriverInfo>(File.ReadAllText(assets.DriverInfo),new System.Text.Json.JsonSerializerOptions{PropertyNameCaseInsensitive=true})??throw new IOException("Нет сведений о драйвере.");
-        if(info.Version is not ("5.14" or "5.13")||!string.Equals(await Hash(assets.Driver),info.InstallerSha256,StringComparison.OrdinalIgnoreCase))throw new IOException("Встроенный установщик не соответствует ожидаемому SHA256.");
-        Append($"DriverAssistant {info.Version}; {info.Source}\r\nSHA256 archive: {info.ArchiveSha256}\r\n");
-        if(!Ask("Запустить встроенный DriverAssistant "+info.Version+" с UAC? Он использует Rockusb, не WinUSB. Не отключайте проверку подписи Windows."))return;
-        InvalidateUsb();confirmed.Checked=false;driverInvoked=true;
-        using var p=Process.Start(new ProcessStartInfo(assets.Driver){UseShellExecute=true,Verb="runas",WorkingDirectory=Path.GetDirectoryName(assets.Driver)!})??throw new IOException("Не удалось открыть установщик.");
-        await p.WaitForExitAsync();
-        Append("DriverAssistant завершён. Код: "+p.ExitCode+"\r\nПроверьте наличие RK3308 через «Найти USB». Код завершения сам по себе не подтверждает установку драйвера.\r\n");
-        if(p.ExitCode!=0)throw new IOException("Проверьте установщик.");
-        Append(WindowsUsbInventory.Report(await Task.Run(WindowsUsbInventory.Scan))+"\r\n");
+        if (System.Runtime.InteropServices.RuntimeInformation.OSArchitecture != System.Runtime.InteropServices.Architecture.X64)
+            throw new IOException("Встроенный драйвер Rockusb предназначен для Windows x64.");
+
+        string version = await Task.Run(() =>
+            RockusbPackage.Verify(name => File.OpenRead(Path.Combine(assets.DriverDirectory, name))));
+        var before = await Task.Run(WindowsUsbInventory.Scan);
+        if (RockusbPackage.IsActive(before, version))
+        {
+            Append(WindowsUsbInventory.Report(before) + "\r\n");
+            MessageBox.Show(this, "Актуальный драйвер Rockusb уже работает.", "Драйвер USB");
+            return true;
+        }
+        if (!Ask($"Установить Rockusb {version}? Подтвердите запрос Windows на повышение прав."))
+            return false;
+
+        InvalidateUsb();
+        confirmed.Checked = false;
+        var startInfo = new ProcessStartInfo(Path.Combine(Environment.SystemDirectory, "pnputil.exe"))
+        {
+            UseShellExecute = true,
+            Verb = "runas",
+            WindowStyle = ProcessWindowStyle.Hidden
+        };
+        startInfo.ArgumentList.Add("/add-driver");
+        startInfo.ArgumentList.Add(Path.Combine(assets.DriverDirectory, "rockusb.inf"));
+        startInfo.ArgumentList.Add("/install");
+
+        int exitCode;
+        try
+        {
+            using var process = Process.Start(startInfo) ?? throw new IOException("Не удалось запустить установку драйвера.");
+            await process.WaitForExitAsync();
+            exitCode = process.ExitCode;
+        }
+        catch (System.ComponentModel.Win32Exception ex) when (ex.NativeErrorCode == 1223)
+        {
+            Append("Установка драйвера отменена.\r\n");
+            return false;
+        }
+
+        Append($"Установка Rockusb {version}: код Windows {exitCode}.\r\n");
+        if (exitCode == 3010)
+        {
+            MessageBox.Show(this, "Для завершения установки перезагрузите Windows.", "Драйвер USB");
+            return false;
+        }
+        if (exitCode is not (0 or 259))
+            throw new IOException($"Windows не установила Rockusb. Код: {exitCode}. Подробности в журнале Windows setupapi.dev.log.");
+
+        var after = await Task.Run(WindowsUsbInventory.Scan);
+        Append(WindowsUsbInventory.Report(after) + "\r\n");
+        if (RockusbPackage.IsActive(after, version))
+        {
+            usbStatus.Text = "USB: Rockusb " + after[0].Version;
+            MessageBox.Show(this, $"RK3308 использует Rockusb {after[0].Version}.", "Драйвер USB");
+            return true;
+        }
+
+        string message = after.Count == 0
+            ? "Подключите пылесос и нажмите «Подготовить подключение», чтобы проверить драйвер."
+            : "Windows пока не подтвердила Rockusb нужной версии на одном устройстве. Переподключите пылесос и нажмите «Проверить драйвер».";
+        MessageBox.Show(this, message, "Драйвер USB");
+        return false;
     }
     (LoaderChoice Choice,string Path) SelectedLoader()
     {
