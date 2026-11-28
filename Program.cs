@@ -68,7 +68,6 @@ internal sealed partial class MainWindow : Form
     readonly ComboBox loaderSelect=new(){DropDownStyle=ComboBoxStyle.DropDownList,Width=340};
     readonly ComboBox modelSelect=new(){DropDownStyle=ComboBoxStyle.DropDownList,Width=170};
     string SelectedModel()=>modelSelect.SelectedItem as string??throw new IOException("Сначала выберите модель Polaris.");
-    readonly TextBox image = new() { Width=480 };
     readonly TextBox start = new() { Text="0x0", Width=110 };
     readonly TextBox count = new() { Width=110 };
     readonly TextBox capacity = new() { Width=110 };
@@ -257,7 +256,7 @@ internal sealed partial class MainWindow : Form
             finally{busy=false;stopRead.Enabled=false;stopRead.Visible=false;operationProgress.Visible=false;EnableInputs(true);}
         };return b;
     }
-    void EnableInputs(bool v){foreach(var b in buttons)b.Enabled=v;foreach(var t in new[]{image,start,count,capacity})t.ReadOnly=!v;confirmed.Enabled=v;modelSelect.Enabled=v;loaderSelect.Enabled=v;foreach(var b in navigation)b.Enabled=v;if(v)RefreshActionState();}
+    void EnableInputs(bool v){foreach(var b in buttons)b.Enabled=v;foreach(var t in new[]{start,count,capacity})t.ReadOnly=!v;confirmed.Enabled=v;modelSelect.Enabled=v;loaderSelect.Enabled=v;foreach(var b in navigation)b.Enabled=v;if(v)RefreshActionState();}
     const int LogLimit=1024*1024;
     void Append(string text)
     {
@@ -725,7 +724,6 @@ internal sealed partial class MainWindow : Form
         var caps=BootArea.ParseCliCapability(await Run(Target("rcb")));
         return new(loc,cap,id,chip,caps);
     }
-    Task Recover()=>RecoverCore(false);
     async Task RecoverCore(bool guided,bool single=false,ReadBackend? required=null)
     {
         string model=SelectedModel(),packageDir=Models.DirectoryFor(assets.Firmware,model);
@@ -783,8 +781,7 @@ internal sealed partial class MainWindow : Form
         finally
         {
             stopRead.Enabled=false;InvalidateUsb();
-            if(Directory.Exists(temp)&&!Directory.EnumerateFileSystemEntries(temp).Any())Directory.Delete(temp);
-            if(Directory.Exists(dir)&&!Directory.EnumerateFileSystemEntries(dir).Any())Directory.Delete(dir);
+            CleanupEmptyCaptureDirectories(temp,dir);
         }
     }
     async Task NativeDiagnostics()
@@ -1251,6 +1248,18 @@ internal sealed partial class MainWindow : Form
         Append(await Task.Run(()=>DumpExport.Split(Path.Combine(root,"full-dump.img"),dir,s=>Append(s+"\r\n")))+"\r\n");
         Append("Блоки сохранены: "+dir+"\r\nМожно подготовить черновик. Для записи требуется проверенный RecoveryPlan; метаданные копии не дают автоматического разрешения.\r\n");
     }
+    void CleanupEmptyCaptureDirectories(string temp,string dir)
+    {
+        try
+        {
+            if(Directory.Exists(temp)&&!Directory.EnumerateFileSystemEntries(temp).Any())Directory.Delete(temp);
+            if(Directory.Exists(dir)&&!Directory.EnumerateFileSystemEntries(dir).Any())Directory.Delete(dir);
+        }
+        catch(Exception e) when(e is IOException or UnauthorizedAccessException)
+        {
+            Append("Не удалось очистить временную папку: "+e.Message+"\r\n");
+        }
+    }
     async Task CaptureUnified(bool split,ReadBackend? required=null)
     {
         string model=SelectedModel();
@@ -1284,15 +1293,7 @@ internal sealed partial class MainWindow : Form
         {
             stopRead.Enabled=false;InvalidateUsb();
             // Preserve any partial range on failure, never treat it as a complete capture.
-            try
-            {
-                if(Directory.Exists(temp)&&!Directory.EnumerateFileSystemEntries(temp).Any())Directory.Delete(temp);
-                if(Directory.Exists(dir)&&!Directory.EnumerateFileSystemEntries(dir).Any())Directory.Delete(dir);
-            }
-            catch(Exception e) when(e is IOException or UnauthorizedAccessException)
-            {
-                Append("Не удалось очистить временную папку: "+e.Message+"\r\n");
-            }
+            CleanupEmptyCaptureDirectories(temp,dir);
         }
         operationProgress.Style=ProgressBarStyle.Marquee;
         if(split)

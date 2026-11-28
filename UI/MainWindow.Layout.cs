@@ -342,8 +342,8 @@ internal sealed partial class MainWindow
         guarded.Controls.Add(confirmed);var writes=CardActions(guarded);writes.Controls.Add(ForRecovery(Make("Раздел (CLI)",Write)));writes.Controls.Add(ForRecovery(Make("Раздел (WinUSB)",NativeWrite)));writes.Controls.Add(ForRecovery(Make("Постоянный Loader",InstallPermanentLoader)));
         // No redundant arbitrary image input: writes use reviewed packages only.
         loaderSelect.SelectedIndexChanged+=(_,_)=>{confirmed.Checked=false;InvalidateUsb();};
-        modelSelect.SelectedIndexChanged+=(_,_)=>{lastAdvice=null;confirmed.Checked=false;image.Clear();capacity.Clear();start.Text="0x0";count.Clear();InvalidateUsb();RefreshActionState();};
-        foreach(var t in new[]{image,start,capacity})t.TextChanged+=(_,_)=>confirmed.Checked=false;
+        modelSelect.SelectedIndexChanged+=(_,_)=>{lastAdvice=null;confirmed.Checked=false;capacity.Clear();start.Text="0x0";count.Clear();InvalidateUsb();RefreshActionState();};
+        foreach(var t in new[]{start,capacity})t.TextChanged+=(_,_)=>confirmed.Checked=false;
         FormClosing+=(_,e)=>{if(busy){e.Cancel=true;MessageBox.Show("Дождитесь завершения операции. Не отключайте USB.");}};
         Shown+=async(_,_)=>{usbTimer.Start();await PollUsb();};
         usbTimer.Tick+=async(_,_)=>await PollUsb();
