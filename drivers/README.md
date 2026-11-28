@@ -1,3 +1,5 @@
-User driver.zip: DriverAssistant 5.14, supplied ZIP SHA256 and size in catalog.json. Place exact ZIP here before building; build verifies it, extracts and embeds the installer and supporting files. If missing, fetch a separate SHA256-pinned public 5.14 package; validate INF version, 2207:330E and SYS/CAT presence. No modification to INF or signature enforcement. The Rockusb kernel driver is not WinUSB. Windows trust validation and actual installation are still required. No binary driver.zip uploaded by this change. Git LFS is configured for later addition.
+# Драйвер Rockusb для Windows x64
 
-Current v0.14: the public 5.14 archive failed INF validation in CI, so the fallback is the earlier pinned 5.13 archive. Exact supplied 5.14 is preferred when drivers/driver.zip is present; its INF validation remains mandatory. UI displays actual package version. Do not interpret CI as a Windows driver installation test.
+Polaris Flash Tool устанавливает встроенный Rockusb 5.14 из окна подключения. Windows проверяет подпись пакета и применяет драйвер к подходящим устройствам по правилам Plug and Play.
+
+В `rockusb-x64/` лежат оригинальные INF, CAT и SYS для Windows 10/11 x64 из пакета DriverAssistant 5.14. Контрольные суммы записаны в `catalog.json`. Сборка и программа проверяют файлы перед использованием.

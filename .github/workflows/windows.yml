@@ -112,7 +112,7 @@ jobs:
           fi
           tag=windows-full-preview
           title="Polaris Flash Tool — Windows x64"
-          printf 'Версия: %s\n\nСкачайте только PolarisFlashTool.exe и запустите. Распаковка и установка .NET не нужны. Встроены DriverAssistant 5.14, Rockchip Upgrade Tool, два RAM Loader и донорские образы PVCR 5004/6001.\n\nТестовая версия: аппаратная совместимость и восстановление не подтверждены. Оригинальная прошивка PVCR 5003 отсутствует. Донорские образы не являются проверенными пакетами восстановления.\n\nSHA-256: %s\n\nКоммит: %s\n' "$version" "$hash" "$BUILD_SHA" > release-notes.txt
+          printf 'Версия: %s\n\nСкачайте только PolarisFlashTool.exe и запустите. Распаковка и установка .NET не нужны. Драйвер Rockusb устанавливается из программы кнопкой «Установить драйвер». Встроены Rockchip Upgrade Tool, два RAM Loader и донорские образы PVCR 5004/6001.\n\nТестовая версия: аппаратная совместимость и восстановление не подтверждены. Оригинальная прошивка PVCR 5003 отсутствует. Донорские образы не являются проверенными пакетами восстановления.\n\nSHA-256: %s\n\nКоммит: %s\n' "$version" "$hash" "$BUILD_SHA" > release-notes.txt
           tags="$(gh api --paginate "repos/$GITHUB_REPOSITORY/releases?per_page=100" --jq '.[].tag_name')"
           if grep -Fxq "$tag" <<< "$tags"; then
             gh release upload "$tag" PolarisFlashTool.exe --repo "$GITHUB_REPOSITORY" --clobber

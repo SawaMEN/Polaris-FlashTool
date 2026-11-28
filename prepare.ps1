@@ -26,21 +26,6 @@ if ($env:POLARIS_REQUIRE_FULL_ASSETS -eq '1') {
 }
 $base = 'https://raw.githubusercontent.com/ArmSoM/rockchip-tools/main/downloads'
 $tool = Fetch "$base/upgrade-tool/upgrade_tool_v2.46.zip" 'upgrade_tool_v2.46.zip' 'de1dc7ce00ed5cfdaa0432f1c7e3efaf096e5dbb7e0ad851345739f6342c06dc'
-# Prefer the maintainer's exact ZIP. Fall back to the previously built 5.13 package.
-$localDriver = Join-Path $PSScriptRoot 'drivers/driver.zip'
-if (Test-Path -LiteralPath $localDriver) {
-    if ((Get-Item -LiteralPath $localDriver).Length -ne 9818623 -or
-        (Get-FileHash -LiteralPath $localDriver -Algorithm SHA256).Hash -ne '0d55274b33d41f08dde050091663e52cf9ba858353febc0c590a9eb71fcb2334') { throw 'User driver.zip hash/size mismatch' }
-    $driver = $localDriver
-    $driverSource = 'user-supplied archive'
-    $driverVersion = '5.14'
-} else {
-    $driver = Fetch "$base/driver-assistant/DriverAssitant_v5.13.zip" 'DriverAssitant_v5.13.zip' 'b2cabce5ab23551d8649c1201ef741fd73c8326044b78edac5439f013f034ff9'
-    $driverSource = 'pinned previously built 5.13 package (user 5.14 not present)'
-    $driverVersion = '5.13'
-}
-$driverSha = (Get-FileHash -LiteralPath $driver -Algorithm SHA256).Hash
-Write-Host "Driver source: $driverSource; SHA256: $driverSha"
 # Use the exact user-supplied bytes, locally if present, otherwise from Radxa.
 $loaderSpecs = (Get-Content -Raw (Join-Path $PSScriptRoot 'loaders/catalog.json') | ConvertFrom-Json).loaders
 $loaderFiles = @{}
@@ -54,28 +39,25 @@ foreach ($spec in $loaderSpecs) {
 if (Test-Path $stage) { Remove-Item $stage -Recurse -Force }
 New-Item -ItemType Directory $stage | Out-Null
 Expand-Archive -LiteralPath $tool -DestinationPath (Join-Path $stage 'tool')
-Expand-Archive -LiteralPath $driver -DestinationPath (Join-Path $stage 'driver')
-$infs = @(Get-ChildItem (Join-Path $stage 'driver') -Filter rockusb.inf -Recurse -File)
-if ($infs.Count -eq 0) { throw 'No Rockusb INF in driver package' }
-if ($driverVersion -eq '5.14') {
-    $matching = @($infs | Where-Object {
-        $content = Get-Content -Raw -LiteralPath $_.FullName
-        $content -match '(?im)^\s*DriverVer\s*=.*,\s*5\.14\.0000\.0\s*$' -and
-            $content -match '(?i)USB\\VID_2207&PID_330E' -and
-            (Test-Path (Join-Path $_.DirectoryName 'rockusb.cat')) -and
-            (Test-Path (Join-Path $_.DirectoryName 'rockusb.sys'))
-    })
-    if ($matching.Count -eq 0) { throw 'User driver 5.14 / RK3308 verification failed' }
+$driverSpec = Get-Content -Raw (Join-Path $PSScriptRoot 'drivers/catalog.json') | ConvertFrom-Json
+$driverSource = Join-Path $PSScriptRoot 'drivers/rockusb-x64'
+$driverStage = Join-Path $stage 'driver'
+New-Item -ItemType Directory $driverStage | Out-Null
+foreach ($item in $driverSpec.files) {
+    $source = Join-Path $driverSource $item.name
+    if ((Get-FileHash -LiteralPath $source -Algorithm SHA256).Hash -ne $item.sha256) { throw "Rockusb file hash mismatch: $($item.name)" }
+    Copy-Item -LiteralPath $source -Destination $driverStage
 }
-$driverExe = @(Get-ChildItem (Join-Path $stage 'driver') -Filter DriverInstall.exe -Recurse -File)
-if ($driverExe.Count -ne 1) { throw 'Expected one DriverInstall.exe' }
-@{version=$driverVersion; source=$driverSource; archiveSha256=$driverSha; installerSha256=(Get-FileHash -LiteralPath $driverExe[0].FullName -Algorithm SHA256).Hash} | ConvertTo-Json | Set-Content -Encoding UTF8 (Join-Path $stage 'driver-info.json')
+$inf = Get-Content -Raw -LiteralPath (Join-Path $driverStage 'rockusb.inf')
+$versionPattern = [Regex]::Escape($driverSpec.version)
+if ($inf -notmatch "(?im)^\s*DriverVer\s*=.*,\s*$versionPattern\s*$" -or $inf -notmatch '(?i)USB\\VID_2207&PID_330E\b') {
+    throw 'Rockusb INF version or RK3308 hardware ID mismatch'
+}
 $loaderStage = Join-Path $stage 'loaders'
 New-Item -ItemType Directory -Force $loaderStage | Out-Null
 Copy-Item (Join-Path $PSScriptRoot 'loaders/catalog.json') $loaderStage
 foreach ($spec in $loaderSpecs) { Copy-Item -LiteralPath $loaderFiles[$spec.file] -Destination (Join-Path $loaderStage $spec.file) }
 if (@(Get-ChildItem (Join-Path $stage 'tool') -Filter upgrade_tool.exe -Recurse -File).Count -ne 1) { throw 'Expected one upgrade_tool.exe' }
-if (@(Get-ChildItem (Join-Path $stage 'driver') -Filter DriverInstall.exe -Recurse -File).Count -ne 1) { throw 'Expected one DriverInstall.exe' }
 # Model-specific reviewed recovery packages; never copy a donor as firmware.
 $firmware = Join-Path $PSScriptRoot 'firmware'
 foreach ($model in @('PVCR-5003','PVCR-5004','PVCR-6001')) {
