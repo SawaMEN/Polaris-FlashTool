@@ -1,0 +1,44 @@
+name: Build and verify Windows executable
+on:
+  workflow_call:
+    inputs:
+      source_ref:
+        required: true
+        type: string
+      resolve_assets:
+        type: boolean
+        default: false
+      publish:
+        type: boolean
+        default: false
+jobs:
+  build:
+    runs-on: windows-latest
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.source_ref }}
+          lfs: true
+          persist-credentials: false
+      - name: Resolve pinned source assets
+        if: inputs.resolve_assets
+        shell: powershell
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: ./scripts/resolve-assets.ps1
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '8.0.x'
+      - name: Build and test Windows executable
+        shell: powershell
+        run: ./build.ps1
+      - name: Record executable checksum and build metadata
+        shell: pwsh
+        run: ./scripts/publish-preview.ps1 -ValidateOnly
+      - name: Publish tested preview
+        if: inputs.publish && github.event_name != 'pull_request'
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: ./scripts/publish-preview.ps1

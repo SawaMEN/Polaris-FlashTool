@@ -12,120 +12,18 @@ concurrency:
   group: windows-build-${{ github.event_name == 'pull_request' && github.ref || 'main' }}
   cancel-in-progress: false
 jobs:
-  build:
-    if: github.event_name != 'release' || github.event.release.tag_name == 'source-assets'
-    runs-on: windows-latest
-    timeout-minutes: 35
+  verify:
+    if: github.event_name == 'pull_request' || (github.event_name == 'workflow_dispatch' && github.ref != 'refs/heads/main')
+    uses: ./.github/workflows/windows-build.yml
+    with:
+      source_ref: ${{ github.sha }}
+      resolve_assets: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository }}
+  publish:
+    if: (github.event_name == 'release' && github.event.release.tag_name == 'source-assets') || ((github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/main')
     permissions:
       contents: write
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          ref: ${{ github.event_name == 'release' && 'main' || github.sha }}
-          lfs: true
-          persist-credentials: false
-      - name: Record source commit
-        id: commit
-        shell: powershell
-        run: |
-          $sha = git rev-parse HEAD
-          if ($LASTEXITCODE -ne 0) { throw 'Cannot resolve commit' }
-          "sha=$sha" | Out-File -FilePath $env:GITHUB_OUTPUT -Encoding utf8 -Append
-      - name: Resolve pinned source assets
-        id: assets
-        if: github.event_name != 'pull_request' && (github.ref == 'refs/heads/main' || github.event_name == 'release')
-        shell: powershell
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: ./scripts/resolve-assets.ps1
-      - uses: actions/setup-dotnet@v4
-        with:
-          dotnet-version: '8.0.x'
-      - name: Build Windows executable
-        shell: powershell
-        run: ./build.ps1
-      - name: Run recovery, UI and embedded asset tests
-        shell: powershell
-        run: |
-          $assetMode = '--asset-test'
-          if ($env:POLARIS_REQUIRE_FULL_ASSETS -eq '1') { $assetMode = '--full-asset-test' }
-          $runtimeMode = '--runtime-test'
-          if ($env:POLARIS_REQUIRE_FULL_ASSETS -eq '1') { $runtimeMode = '--full-runtime-test' }
-          foreach ($mode in @('--self-test','--ui-self-test',$assetMode,$runtimeMode)) {
-            $report = Join-Path $PWD ($mode.TrimStart('-') + '-error.txt')
-            $p = Start-Process -FilePath (Resolve-Path 'publish/PolarisFlashTool.exe') -ArgumentList @($mode, ('"' + $report + '"')) -Wait -PassThru
-            if ($p.ExitCode -ne 0) {
-              if (Test-Path $report) { Get-Content $report }
-              throw "Test failed: $mode"
-            }
-          }
-          $hash = (Get-FileHash 'publish/PolarisFlashTool.exe' -Algorithm SHA256).Hash.ToLowerInvariant()
-          "$hash  PolarisFlashTool.exe" | Set-Content -Encoding ascii 'publish/SHA256SUMS.txt'
-          Get-Content 'publish/SHA256SUMS.txt'
-          $exe = Get-Item 'publish/PolarisFlashTool.exe'
-          $commit = git rev-parse HEAD
-          if ($LASTEXITCODE -ne 0) { throw 'Cannot resolve build commit' }
-          @{version=$exe.VersionInfo.ProductVersion; commit=$commit; full=($env:POLARIS_REQUIRE_FULL_ASSETS -eq '1'); bytes=$exe.Length; sha256=$hash; hardwareValidated=$false} | ConvertTo-Json | Set-Content -Encoding UTF8 'publish/build-info.json'
-      - uses: actions/upload-artifact@v4
-        if: github.event_name == 'pull_request'
-        continue-on-error: true
-        with:
-          name: PolarisFlashTool-win-x64
-          path: |
-            publish/PolarisFlashTool.exe
-            publish/SHA256SUMS.txt
-            publish/build-info.json
-          if-no-files-found: error
-      - name: Publish tested preview
-        if: github.event_name != 'pull_request' && (github.ref == 'refs/heads/main' || github.event_name == 'release')
-        env:
-          GH_TOKEN: ${{ github.token }}
-          BUILD_SHA: ${{ steps.commit.outputs.sha }}
-          FULL: ${{ steps.assets.outputs.full }}
-        shell: bash
-        run: |
-          set -euo pipefail
-          cd publish
-          tr -d '\r' < SHA256SUMS.txt | sha256sum -c -
-          [[ "$FULL" == true || "$FULL" == false ]]
-          # Windows PowerShell emits UTF-8 BOM; normalize before jq validation.
-          sed '1s/^\xEF\xBB\xBF//' build-info.json > checked-build-info.json
-          hash="$(sha256sum PolarisFlashTool.exe | cut -d' ' -f1)"
-          bytes="$(stat -c %s PolarisFlashTool.exe)"
-          jq -e --arg commit "$BUILD_SHA" --arg sha "$hash" --argjson bytes "$bytes" --argjson full "$FULL" \
-            '.full == $full and .commit == $commit and .sha256 == $sha and .bytes == $bytes and .hardwareValidated == false' checked-build-info.json >/dev/null
-          version="$(jq -r .version checked-build-info.json)"
-          current="$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq .object.sha)"
-          if [[ "$current" != "$BUILD_SHA" ]]; then
-            echo "Main advanced; skipping outdated preview publication."
-            exit 0
-          fi
-          if [[ "$FULL" == true ]]; then
-            tag=windows-full-preview
-            title="Polaris Flash Tool — Windows x64"
-            assets="Встроены Rockchip Upgrade Tool, два RAM Loader и донорские образы PVCR 5004/6001."
-          else
-            tag=windows-driver-preview
-            title="Polaris Flash Tool — Windows x64 (без донорских образов)"
-            assets="Встроены Rockchip Upgrade Tool и два RAM Loader."
-          fi
-          printf 'Версия: %s\n\nСкачайте PolarisFlashTool.exe. Драйвер Rockusb устанавливается из программы кнопкой «Установить драйвер». %s\n\nТестовая версия: аппаратная совместимость и восстановление требуют проверки.\n\nSHA-256: %s\n\nКоммит: %s\n' "$version" "$assets" "$hash" "$BUILD_SHA" > release-notes.txt
-          tags="$(gh api --paginate "repos/$GITHUB_REPOSITORY/releases?per_page=100" --jq '.[].tag_name')"
-          if grep -Fxq "$tag" <<< "$tags"; then
-            gh release upload "$tag" PolarisFlashTool.exe --repo "$GITHUB_REPOSITORY" --clobber
-            gh release edit "$tag" --repo "$GITHUB_REPOSITORY" --title "$title" --notes-file release-notes.txt --prerelease --latest=false
-          else
-            gh release create "$tag" PolarisFlashTool.exe --repo "$GITHUB_REPOSITORY" --target "$BUILD_SHA" --title "$title" --notes-file release-notes.txt --prerelease --latest=false
-          fi
-          # Verify the replacement exists before removing redundant historical
-          # component assets. Do not touch source-assets or unknown assets.
-          gh release view "$tag" --repo "$GITHUB_REPOSITORY" --json assets > uploaded.json
-          jq -e --argjson bytes "$bytes" '[.assets[] | select(.name == "PolarisFlashTool.exe" and .size == $bytes and .state == "uploaded")] | length == 1' uploaded.json >/dev/null
-          for name in build-info.json SHA256SUMS.txt COMPONENT-SHA256SUMS.txt DriverAssistant-5.14.zip DriverAssitant_v5.13.zip PVCR-5004-blocks.zip PVCR-6001-blocks.zip rk3308_loader_ddr589MHz_uart0_m0_v2.06.136sd.bin rk3308_loader_uart0_m0_emmc_port_support_sd_20190717.bin upgrade_tool_v2.46.zip; do
-            if jq -e --arg name "$name" '.assets | any(.name == $name)' uploaded.json >/dev/null; then
-              gh release delete-asset "$tag" "$name" --repo "$GITHUB_REPOSITORY" --yes
-            fi
-          done
-          gh release view "$tag" --repo "$GITHUB_REPOSITORY" --json url,assets > final-release.json
-          cat final-release.json
-          jq -e '.assets | length == 1 and .[0].name == "PolarisFlashTool.exe"' final-release.json >/dev/null
+    uses: ./.github/workflows/windows-build.yml
+    with:
+      source_ref: ${{ github.event_name == 'release' && 'main' || github.sha }}
+      resolve_assets: true
+      publish: true

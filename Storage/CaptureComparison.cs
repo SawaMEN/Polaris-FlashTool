@@ -1,3 +1,4 @@
+using System.Diagnostics.CodeAnalysis;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
@@ -8,7 +9,7 @@ internal sealed record CaptureLayout(int Schema,string Status,string Addressing,
 internal sealed record ObservedPartition(string Name,uint Lba,uint Sectors,long Bytes,string Sha256,string Format,bool Uniform);
 internal static class CaptureComparison
 {
-    static void Need(bool ok,string message){if(!ok)throw new InvalidDataException(message);}
+    static void Need([DoesNotReturnIf(false)] bool ok,string message){if(!ok)throw new InvalidDataException(message);}
     static void Validate(CaptureLayout m)
     {
         Need(m.Schema==1&&m.Status=="captured-not-reviewed"&&m.CapacitySectors>0&&

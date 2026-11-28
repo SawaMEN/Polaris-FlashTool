@@ -52,7 +52,7 @@ internal static class NativeCapture
         try
         {
             Stop();await checkIdentity();
-            using(var output=new FileStream(partial,FileMode.CreateNew,FileAccess.Write,FileShare.None,1024*1024,FileOptions.SequentialScan))
+            using(var output=new FileStream(partial,FileMode.CreateNew,FileAccess.Write,FileShare.None,1024*1024,FileOptions.Asynchronous|FileOptions.SequentialScan))
             using(var hash=IncrementalHash.CreateHash(HashAlgorithmName.SHA256))
             {
                 progress(1,0,capacity);
@@ -60,15 +60,14 @@ internal static class NativeCapture
                 {
                     uint n=Math.Min(chunk,capacity-readDone);
                     byte[] data=await Read(readDone,n);
-                    output.Write(data);hash.AppendData(data);readDone+=n;
+                    await output.WriteAsync(data);hash.AppendData(data);readDone+=n;
                     if(readDone%Checkpoint==0||readDone==capacity)
                     {
-                        output.Flush(true);await checkIdentity();
+                        await Task.Run(()=>output.Flush(true));await checkIdentity();
                         journal($"PASS 1 {readDone}/{capacity}");
                     }
                     if(readDone%8192==0||readDone==capacity)progress(1,readDone,capacity);
                 }
-                output.Flush(true);
                 if(output.Length!=total)throw new IOException("Неполный файл.");
                 firstHash=Convert.ToHexString(hash.GetHashAndReset());
             }
@@ -78,7 +77,7 @@ internal static class NativeCapture
             // Independent second USB read, compared byte-for-byte against disk.
             // Also hash disk bytes and second USB stream independently.
             string diskHash,secondHash;
-            using(var input=new FileStream(partial,FileMode.Open,FileAccess.Read,FileShare.Read,1024*1024,FileOptions.SequentialScan))
+            using(var input=new FileStream(partial,FileMode.Open,FileAccess.Read,FileShare.Read,1024*1024,FileOptions.Asynchronous|FileOptions.SequentialScan))
             using(var disk=IncrementalHash.CreateHash(HashAlgorithmName.SHA256))
             using(var second=IncrementalHash.CreateHash(HashAlgorithmName.SHA256))
             {
@@ -89,7 +88,7 @@ internal static class NativeCapture
                 {
                     uint n=Math.Min(chunk,capacity-verifyDone);
                     byte[] data=await Read(verifyDone,n);
-                    int length=checked((int)n*512);input.ReadExactly(saved.AsSpan(0,length));
+                    int length=checked((int)n*512);await input.ReadExactlyAsync(saved.AsMemory(0,length));
                     if(!saved.AsSpan(0,length).SequenceEqual(data))throw new IOException($"Повторное чтение отличается, диапазон LBA {verifyDone}–{(ulong)verifyDone+n-1}. Дамп не подтверждён.");
                     disk.AppendData(saved,0,length);second.AppendData(data);verifyDone+=n;
                     if(verifyDone%Checkpoint==0||verifyDone==capacity)

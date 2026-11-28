@@ -268,17 +268,31 @@ internal static class FirmwareImage
         var catalog=DonorArchive.Load(Path.Combine(dir,"catalog.json"),model);
         var item=catalog.Entries.Single(e=>e.File==name);
         if(new DriveInfo(Path.GetPathRoot(Path.GetFullPath(path))!).AvailableFreeSpace<item.Bytes+1048576)throw new IOException("Недостаточно места для временного IMG.");
-        using(var zip=ZipFile.OpenRead(Path.Combine(dir,key+"-blocks.zip")))
+        bool created=false;
+        try
         {
-            var members=zip.Entries.Where(e=>e.FullName==name).ToArray();
-            if(members.Length!=1||members[0].Length!=item.Bytes)throw new IOException("Образ не соответствует каталогу.");
-            using var source=members[0].Open();using var output=new FileStream(path,FileMode.CreateNew,FileAccess.Write,FileShare.None);
-            using var hash=IncrementalHash.CreateHash(HashAlgorithmName.SHA256);byte[] buf=new byte[65536];long left=item.Bytes;
-            while(left>0){int n=source.Read(buf,0,(int)Math.Min(left,buf.Length));if(n<=0)throw new IOException("Неполный IMG.");output.Write(buf,0,n);hash.AppendData(buf,0,n);left-=n;}
-            if(source.ReadByte()!=-1||!Convert.ToHexString(hash.GetHashAndReset()).Equals(item.Sha256,StringComparison.OrdinalIgnoreCase))throw new IOException("SHA-256 IMG не совпадает.");
-            output.Flush(true);
+            using(var zip=ZipFile.OpenRead(Path.Combine(dir,key+"-blocks.zip")))
+            {
+                var members=zip.Entries.Where(e=>e.FullName==name).ToArray();
+                if(members.Length!=1||members[0].Length!=item.Bytes)throw new IOException("Образ не соответствует каталогу.");
+                using var source=members[0].Open();using var output=new FileStream(path,FileMode.CreateNew,FileAccess.Write,FileShare.None);
+                created=true;
+                using var hash=IncrementalHash.CreateHash(HashAlgorithmName.SHA256);byte[] buf=new byte[65536];long left=item.Bytes;
+                while(left>0){int n=source.Read(buf,0,(int)Math.Min(left,buf.Length));if(n<=0)throw new IOException("Неполный IMG.");output.Write(buf,0,n);hash.AppendData(buf,0,n);left-=n;}
+                if(source.ReadByte()!=-1||!Convert.ToHexString(hash.GetHashAndReset()).Equals(item.Sha256,StringComparison.OrdinalIgnoreCase))throw new IOException("SHA-256 IMG не совпадает.");
+                output.Flush(true);
+            }
+            return FirmwareFileSystem.Open(path);
         }
-        return FirmwareFileSystem.Open(path);
+        catch
+        {
+            if(created)
+            {
+                try{File.Delete(path);}
+                catch(Exception e) when(e is IOException or UnauthorizedAccessException){}
+            }
+            throw;
+        }
     }
     public static string Digest(byte[] data)=>Convert.ToHexString(SHA256.HashData(data)).ToLowerInvariant();
     public static void FullTest(EmbeddedTools assets)
