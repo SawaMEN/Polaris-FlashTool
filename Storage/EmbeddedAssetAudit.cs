@@ -19,6 +19,13 @@ internal static class EmbeddedAssetAudit
         }
         foreach(var l in LoaderCatalog.Choices)Verify("loaders/"+l.File,l.Bytes,l.Sha256);
         foreach(string model in new[]{"PVCR-5004","PVCR-6001"})Entry("donors/"+model+"/catalog.json");
+        var driverFiles = zip.Entries
+            .Where(e => e.Name.Length != 0 && e.FullName.Replace('\\', '/').StartsWith("driver/", StringComparison.OrdinalIgnoreCase))
+            .ToArray();
+        if (driverFiles.Length != 3 || zip.Entries.Any(e =>
+            e.Name.Equals("driver.zip", StringComparison.OrdinalIgnoreCase) ||
+            e.Name.Equals("DriverInstall.exe", StringComparison.OrdinalIgnoreCase)))
+            throw new IOException("Payload must contain only the three Rockusb driver files.");
         RockusbPackage.Verify(name => Entry("driver/" + name).Open());
         if(full)
         {

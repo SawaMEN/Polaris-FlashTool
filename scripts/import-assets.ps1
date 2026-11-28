@@ -9,7 +9,7 @@ $zip = [IO.Compression.ZipFile]::OpenRead($bundlePath)
 $tmp = Join-Path ([IO.Path]::GetTempPath()) ('Polaris-assets-'+[Guid]::NewGuid().ToString('N'))
 New-Item -ItemType Directory -Path $tmp | Out-Null
 try {
-    # Only extract five exact pinned paths, never arbitrary ZIP entries.
+    # Extract only the pinned images and loaders. Ignore the legacy driver ZIP in the source bundle.
     foreach ($item in $spec.files) {
         $entry = @($zip.Entries | Where-Object { $_.FullName -ceq $item.path })
         if ($entry.Count -ne 1 -or $entry[0].Length -ne $item.bytes) { throw "Invalid asset entry: $($item.path)" }

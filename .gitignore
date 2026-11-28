@@ -12,3 +12,5 @@ donors/**/*.zip
 !donors/**/PVCR-*-blocks.zip
 donors/**/*.img
 donors/**/*.bin
+
+/drivers/driver.zip

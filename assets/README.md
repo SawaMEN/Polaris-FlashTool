@@ -1,7 +1,7 @@
 # Ресурсы для сборки
 
-Пользователю достаточно одного [PolarisFlashTool.exe](https://github.com/SawaMEN/Polaris-FlashTool/releases/download/windows-full-preview/PolarisFlashTool.exe). Отдельные файлы скачивать не нужно.
+Для работы достаточно одного [PolarisFlashTool.exe](https://github.com/SawaMEN/Polaris-FlashTool/releases/tag/windows-driver-preview). Файлы Rockusb хранятся в [drivers/rockusb-x64](../drivers/rockusb-x64) и входят в EXE.
 
-Для автосборки используется закреплённый комплект [source-assets](https://github.com/SawaMEN/Polaris-FlashTool/releases/tag/source-assets). `assets/bundle.json` содержит ожидаемые размеры и SHA-256. `scripts/resolve-assets.ps1` загружает и проверяет архив; `scripts/import-assets.ps1` импортирует его. При отсутствии полного комплекта релиз не публикуется. Локально можно импортировать архив командой `./scripts/import-assets.ps1 -Bundle <путь>` и запустить `build.cmd`.
+Для полной сборки [source-assets](https://github.com/SawaMEN/Polaris-FlashTool/releases/tag/source-assets) предоставляет донорские образы и загрузчики. Скрипт `scripts/resolve-assets.ps1` проверяет архив по `assets/bundle.json`, а `scripts/import-assets.ps1` извлекает только перечисленные в манифесте файлы. Если комплекта нет, публикуется сборка без донорских образов.
 
-Исходный архив хранится отдельно, чтобы воспроизводить сборки. Донорские образы не являются подтверждёнными пакетами восстановления. Перед публичным распространением проверьте права и персональные данные.
+Чтобы собрать проект локально с донорскими образами, выполните `./scripts/import-assets.ps1 -Bundle <путь>`, затем запустите `build.cmd`. Донорские образы предназначены для анализа и сравнения. Совместимость с конкретной платой проверяется отдельно.

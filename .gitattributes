@@ -1,7 +1,5 @@
 donors/**/PVCR-*-blocks.zip filter=lfs diff=lfs merge=lfs -text
 loaders/*.bin filter=lfs diff=lfs merge=lfs -text
 
-drivers/driver.zip filter=lfs diff=lfs merge=lfs -text
-
 # Preserve the original bytes covered by the Rockusb driver catalog.
 drivers/rockusb-x64/* -text

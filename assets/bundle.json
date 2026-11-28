@@ -24,11 +24,6 @@
       "path": "loaders/rk3308_loader_uart0_m0_emmc_port_support_sd_20190717.bin",
       "bytes": 260430,
       "sha256": "3b9b65f1a9e5811f006384ed2c5631665dd21739697ac1854634596019c8000b"
-    },
-    {
-      "path": "drivers/driver.zip",
-      "bytes": 9818623,
-      "sha256": "0d55274b33d41f08dde050091663e52cf9ba858353febc0c590a9eb71fcb2334"
     }
   ]
 }
