@@ -48,7 +48,7 @@ if ($tags -contains $tag) {
     Invoke-GitHubCli release create $tag $exe.FullName --repo $repo --target $commit --title $title --notes-file $notesFile --prerelease --latest=false
 }
 
-$release = Invoke-GitHubCli release view $tag --repo $repo --json url,assets | ConvertFrom-Json
+$release = ((Invoke-GitHubCli release view $tag --repo $repo --json 'url,assets') -join "`n") | ConvertFrom-Json
 $uploaded = @($release.assets | Where-Object { $_.name -ceq $exe.Name -and $_.size -eq $exe.Length -and $_.state -eq 'uploaded' })
 if ($uploaded.Count -ne 1) { throw 'Uploaded executable verification failed' }
 $legacy = @(
@@ -62,7 +62,7 @@ foreach ($asset in $release.assets) {
         Invoke-GitHubCli release delete-asset $tag $asset.name --repo $repo --yes
     }
 }
-$final = Invoke-GitHubCli release view $tag --repo $repo --json url,assets | ConvertFrom-Json
+$final = ((Invoke-GitHubCli release view $tag --repo $repo --json 'url,assets') -join "`n") | ConvertFrom-Json
 if (@($final.assets).Count -ne 1 -or $final.assets[0].name -cne $exe.Name) {
     throw 'Preview download list does not match the expected executable'
 }
