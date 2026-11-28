@@ -77,7 +77,7 @@ jobs:
             publish/build-info.json
           if-no-files-found: error
       - name: Publish tested preview
-        if: steps.assets.outputs.full == 'true' && github.event_name != 'pull_request' && (github.ref == 'refs/heads/main' || github.event_name == 'release')
+        if: github.event_name != 'pull_request' && (github.ref == 'refs/heads/main' || github.event_name == 'release')
         env:
           GH_TOKEN: ${{ github.token }}
           BUILD_SHA: ${{ steps.commit.outputs.sha }}
@@ -87,22 +87,29 @@ jobs:
           set -euo pipefail
           cd publish
           sha256sum -c SHA256SUMS.txt
-          [[ "$FULL" == true ]]
+          [[ "$FULL" == true || "$FULL" == false ]]
           # Windows PowerShell emits UTF-8 BOM; normalize before jq validation.
           sed '1s/^\xEF\xBB\xBF//' build-info.json > checked-build-info.json
           hash="$(sha256sum PolarisFlashTool.exe | cut -d' ' -f1)"
           bytes="$(stat -c %s PolarisFlashTool.exe)"
-          jq -e --arg commit "$BUILD_SHA" --arg sha "$hash" --argjson bytes "$bytes" \
-            '.full == true and .commit == $commit and .sha256 == $sha and .bytes == $bytes and .hardwareValidated == false' checked-build-info.json >/dev/null
+          jq -e --arg commit "$BUILD_SHA" --arg sha "$hash" --argjson bytes "$bytes" --argjson full "$FULL" \
+            '.full == $full and .commit == $commit and .sha256 == $sha and .bytes == $bytes and .hardwareValidated == false' checked-build-info.json >/dev/null
           version="$(jq -r .version checked-build-info.json)"
           current="$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq .object.sha)"
           if [[ "$current" != "$BUILD_SHA" ]]; then
             echo "Main advanced; skipping outdated preview publication."
             exit 0
           fi
-          tag=windows-full-preview
-          title="Polaris Flash Tool — Windows x64"
-          printf 'Версия: %s\n\nСкачайте только PolarisFlashTool.exe и запустите. Распаковка и установка .NET не нужны. Драйвер Rockusb устанавливается из программы кнопкой «Установить драйвер». Встроены Rockchip Upgrade Tool, два RAM Loader и донорские образы PVCR 5004/6001.\n\nТестовая версия: аппаратная совместимость и восстановление не подтверждены. Оригинальная прошивка PVCR 5003 отсутствует. Донорские образы не являются проверенными пакетами восстановления.\n\nSHA-256: %s\n\nКоммит: %s\n' "$version" "$hash" "$BUILD_SHA" > release-notes.txt
+          if [[ "$FULL" == true ]]; then
+            tag=windows-full-preview
+            title="Polaris Flash Tool — Windows x64"
+            assets="Встроены Rockchip Upgrade Tool, два RAM Loader и донорские образы PVCR 5004/6001."
+          else
+            tag=windows-driver-preview
+            title="Polaris Flash Tool — Windows x64 (без донорских образов)"
+            assets="Встроены Rockchip Upgrade Tool и два RAM Loader."
+          fi
+          printf 'Версия: %s\n\nСкачайте PolarisFlashTool.exe. Драйвер Rockusb устанавливается из программы кнопкой «Установить драйвер». %s\n\nТестовая версия: аппаратная совместимость и восстановление требуют проверки.\n\nSHA-256: %s\n\nКоммит: %s\n' "$version" "$assets" "$hash" "$BUILD_SHA" > release-notes.txt
           tags="$(gh api --paginate "repos/$GITHUB_REPOSITORY/releases?per_page=100" --jq '.[].tag_name')"
           if grep -Fxq "$tag" <<< "$tags"; then
             gh release upload "$tag" PolarisFlashTool.exe --repo "$GITHUB_REPOSITORY" --clobber

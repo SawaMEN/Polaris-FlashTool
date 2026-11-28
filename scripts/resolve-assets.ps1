@@ -24,7 +24,7 @@ if (!$full) {
             $full = Assert-LocalAssets
             if (!$full) { throw 'Incomplete source assets after import' }
         } finally { Remove-Item -LiteralPath $dir -Recurse -Force }
-    } else { throw 'Full source assets are required for release builds. Upload the pinned source-assets bundle.' }
+    } else { Write-Host 'Source assets release is absent; building the driver-enabled executable without donor archives.' }
 }
 if ($full) { 'POLARIS_REQUIRE_FULL_ASSETS=1' | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append; 'full=true' | Out-File -FilePath $env:GITHUB_OUTPUT -Encoding utf8 -Append }
 else { 'full=false' | Out-File -FilePath $env:GITHUB_OUTPUT -Encoding utf8 -Append }
