@@ -1,22 +1,8 @@
 $ErrorActionPreference = 'Stop'
 Set-Location $PSScriptRoot
-[Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
 $cache = Join-Path $PSScriptRoot '.cache'
 $stage = Join-Path $cache 'payload-stage'
 New-Item -ItemType Directory -Force $cache | Out-Null
-function Fetch([string]$url,[string]$name,[string]$sha) {
-    $dest = Join-Path $cache $name
-    if ((Test-Path $dest) -and $sha -and (Get-FileHash $dest -Algorithm SHA256).Hash -eq $sha) { return $dest }
-    $tmp = "$dest.download"
-    try {
-        Invoke-WebRequest -UseBasicParsing -Uri $url -OutFile $tmp
-        $actual = (Get-FileHash $tmp -Algorithm SHA256).Hash
-        if ($sha -and $actual -ne $sha) { throw "SHA256 mismatch for $name : $actual" }
-        Write-Host "SHA256 $name : $actual"
-        Move-Item -Force $tmp $dest
-    } finally { if(Test-Path $tmp) { Remove-Item $tmp -Force } }
-    return $dest
-}
 if ($env:POLARIS_REQUIRE_FULL_ASSETS -eq '1') {
     $assetSpec = Get-Content -Raw (Join-Path $PSScriptRoot 'assets/bundle.json') | ConvertFrom-Json
     foreach ($item in $assetSpec.files) {
@@ -24,21 +10,27 @@ if ($env:POLARIS_REQUIRE_FULL_ASSETS -eq '1') {
         if (!(Test-Path -LiteralPath $asset) -or (Get-Item -LiteralPath $asset).Length -ne $item.bytes -or (Get-FileHash -LiteralPath $asset -Algorithm SHA256).Hash -ne $item.sha256) { throw "Full build requires verified asset: $($item.path)" }
     }
 }
-$base = 'https://raw.githubusercontent.com/ArmSoM/rockchip-tools/main/downloads'
-$tool = Fetch "$base/upgrade-tool/upgrade_tool_v2.46.zip" 'upgrade_tool_v2.46.zip' 'de1dc7ce00ed5cfdaa0432f1c7e3efaf096e5dbb7e0ad851345739f6342c06dc'
-# Use the exact user-supplied bytes, locally if present, otherwise from Radxa.
 $loaderSpecs = (Get-Content -Raw (Join-Path $PSScriptRoot 'loaders/catalog.json') | ConvertFrom-Json).loaders
 $loaderFiles = @{}
 foreach ($spec in $loaderSpecs) {
-    $local = Join-Path (Join-Path $PSScriptRoot 'loaders') $spec.file
-    if (Test-Path -LiteralPath $local) { $file = $local }
-    else { $file = Fetch "https://dl.radxa.com/rockpis/images/loader/$($spec.file)" $spec.file $spec.sha256 }
-    if ((Get-Item -LiteralPath $file).Length -ne $spec.bytes -or (Get-FileHash -LiteralPath $file -Algorithm SHA256).Hash -ne $spec.sha256) { throw "Loader hash/size mismatch: $($spec.file)" }
+    $file = Join-Path (Join-Path $PSScriptRoot 'loaders') $spec.file
+    if (!(Test-Path -LiteralPath $file -PathType Leaf) -or (Get-Item -LiteralPath $file).Length -ne $spec.bytes -or (Get-FileHash -LiteralPath $file -Algorithm SHA256).Hash -ne $spec.sha256) {
+        throw "Missing or invalid repository loader: $($spec.file)"
+    }
     $loaderFiles[$spec.file] = $file
 }
 if (Test-Path $stage) { Remove-Item $stage -Recurse -Force }
 New-Item -ItemType Directory $stage | Out-Null
-Expand-Archive -LiteralPath $tool -DestinationPath (Join-Path $stage 'tool')
+$toolStage = Join-Path $stage 'tool'
+New-Item -ItemType Directory $toolStage | Out-Null
+$toolSpec = Get-Content -Raw (Join-Path $PSScriptRoot 'tools/rockchip/catalog.json') | ConvertFrom-Json
+foreach ($item in $toolSpec.files) {
+    $source = Join-Path (Join-Path $PSScriptRoot 'tools/rockchip') $item.file
+    if (!(Test-Path -LiteralPath $source -PathType Leaf) -or (Get-Item -LiteralPath $source).Length -ne $item.bytes -or (Get-FileHash -LiteralPath $source -Algorithm SHA256).Hash -ne $item.sha256) {
+        throw "Missing or invalid repository CLI file: $($item.file)"
+    }
+    Copy-Item -LiteralPath $source -Destination $toolStage
+}
 $driverSpec = Get-Content -Raw (Join-Path $PSScriptRoot 'drivers/catalog.json') | ConvertFrom-Json
 $driverSource = Join-Path $PSScriptRoot 'drivers/rockusb-x64'
 $driverStage = Join-Path $stage 'driver'

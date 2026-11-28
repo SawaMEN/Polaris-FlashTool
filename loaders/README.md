@@ -1,1 +1,3 @@
-Two exact user-provided RK3308 RAM loaders, with SHA256 and actual Rockchip CRC32 recorded in catalog.json. Both are fetched at build from Radxa if local files absent; no download at app runtime. 2019 loader reported incompatible with PVCR 5003; blocked when 5003 selected. Neither is a verified permanent loader. No automatic fallback or device compatibility claim.
+# Загрузчики RK3308
+
+Оба RAM Loader хранятся в репозитории. Сборка сверяет размер и SHA-256 по `catalog.json` и включает файлы в EXE. Загрузчик 2019 года заблокирован для PVCR 5003 после сообщения о несовместимости. Оба файла предназначены для временной загрузки в RAM.

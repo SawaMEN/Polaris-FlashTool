@@ -5,9 +5,6 @@ on:
       source_ref:
         required: true
         type: string
-      resolve_assets:
-        type: boolean
-        default: false
       publish:
         type: boolean
         default: false
@@ -21,11 +18,8 @@ jobs:
           ref: ${{ inputs.source_ref }}
           lfs: true
           persist-credentials: false
-      - name: Resolve pinned source assets
-        if: inputs.resolve_assets
+      - name: Check repository donor images
         shell: powershell
-        env:
-          GH_TOKEN: ${{ github.token }}
         run: ./scripts/resolve-assets.ps1
       - uses: actions/setup-dotnet@v4
         with:

@@ -1,0 +1,22 @@
+{
+  "version": "2.46",
+  "source": "https://github.com/ArmSoM/rockchip-tools/blob/main/downloads/upgrade-tool/upgrade_tool_v2.46.zip",
+  "sourceSha256": "de1dc7ce00ed5cfdaa0432f1c7e3efaf096e5dbb7e0ad851345739f6342c06dc",
+  "files": [
+    {
+      "file": "config.ini",
+      "bytes": 164,
+      "sha256": "de40a55a95df909810245a0bc0e2d1919758205c5c6fe7a5788194aaff715472"
+    },
+    {
+      "file": "revision.txt",
+      "bytes": 4304,
+      "sha256": "708ce7831c0549bfe27f5e9f8c4d8c92c6e40dcd19af62e35e29ed2d9e8c1da8"
+    },
+    {
+      "file": "upgrade_tool.exe",
+      "bytes": 1646080,
+      "sha256": "789c509dde39206d27b2f8915a5a169ff5eafb5b21fdb2108d0709bdda9ebde0"
+    }
+  ]
+}
