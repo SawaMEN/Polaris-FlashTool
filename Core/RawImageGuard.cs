@@ -13,10 +13,58 @@ internal static class RawImageGuard
             h.SequenceEqual("BOOT"u8)||h.SequenceEqual("LDR "u8)||h.SequenceEqual(new byte[]{76,68,82,0})||
             (h[0]==0x50&&h[1]==0x4b)||(h[0]==0x1f&&h[1]==0x8b))
             throw new IOException("Контейнер или архив нельзя записывать как RAW.");
+        RejectPadding(source);
         return (uint)(source.Length/512);
+    }
+    // A long CC suffix is a known failure signature in the supplied RK3308 dump.
+    // Conservative guard: such a region is unverified, even if its hash matches.
+    internal const int PaddingThreshold=1024*1024;
+    internal static long TrailingCc(Stream source)
+    {
+        if(!source.CanRead||!source.CanSeek)throw new IOException("Нужен доступный файл.");
+        long original=source.Position, remaining=source.Length, count=0;
+        byte[] buffer=new byte[65536];
+        try
+        {
+            while(remaining>0)
+            {
+                int n=(int)Math.Min(buffer.Length,remaining);
+                remaining-=n;source.Position=remaining;source.ReadExactly(buffer.AsSpan(0,n));
+                int i=n-1;while(i>=0&&buffer[i]==0xcc)i--;
+                count+=n-1-i;if(i>=0)break;
+            }
+            return count;
+        }
+        finally{source.Position=original;}
+    }
+    internal static void RejectPadding(Stream source)
+    {
+        if(source.Length<PaddingThreshold)return;
+        long original=source.Position;
+        try
+        {
+            // Fast path: avoid scanning a normal large image in full.
+            source.Position=source.Length-PaddingThreshold;
+            byte[] buffer=new byte[65536];
+            for(int i=0;i<PaddingThreshold/buffer.Length;i++)
+            {
+                source.ReadExactly(buffer);
+                if(Array.Exists(buffer,b=>b!=0xcc))return;
+            }
+            throw new IOException("Подозрительный хвост 0xCC (не менее 1 МиБ). Образ не подтверждён; запись запрещена.");
+        }
+        finally{source.Position=original;}
     }
     public static void SelfTest()
     {
+        byte[] padded=new byte[PaddingThreshold+512];Array.Fill(padded,(byte)0xcc,512,PaddingThreshold);
+        using(var s=new MemoryStream(padded))
+        {
+            if(TrailingCc(s)!=PaddingThreshold||s.Position!=0)throw new Exception("CC suffix count");
+            bool rejected=false;try{Check(s);}catch(IOException){rejected=true;}
+            if(!rejected)throw new Exception("Padded image accepted");
+            padded[^1]=0;if(Check(s)!=(uint)(padded.Length/512))throw new Exception("Normal image rejected");
+        }
         byte[] data=new byte[512];"LOADER"u8.CopyTo(data);
         using var ok=new MemoryStream(data);
         if(Check(ok)!=1||ok.Position!=0)throw new Exception("RAW validation");

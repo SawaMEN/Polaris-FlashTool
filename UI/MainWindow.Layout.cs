@@ -27,6 +27,33 @@ internal sealed partial class MainWindow
     Button? wizardAction;
     bool advancedVisible,operationOutcomeSet;
     RecoveryIdentity? preparedIdentity;
+    string? localForumLoader;
+    async Task ImportForumLoader()
+    {
+        using var dialog=new OpenFileDialog{Title="Добавить Loader 2.11.143",Filter="Rockchip Loader|*.bin"};
+        if(dialog.ShowDialog(this)!=DialogResult.OK){SetOutcome("Импорт отменён.");return;}
+        string path=Path.GetFullPath(dialog.FileName);
+        var plan=await Task.Run(()=>{using var f=File.OpenRead(path);return LoaderCatalog.Validate(f,LoaderCatalog.ForumCandidate);});
+        localForumLoader=path;
+        if(!loaderSelect.Items.Contains(LoaderCatalog.ForumCandidate))loaderSelect.Items.Add(LoaderCatalog.ForumCandidate);
+        loaderSelect.SelectedItem=LoaderCatalog.ForumCandidate;
+        Append("Локальный кандидат 2.11.143: размер, SHA256, CRC и стадии проверены. Совместимость с платой не доказана.\r\n"+plan.Summary()+"\r\n");
+        SetOutcome("Loader 2.11.143 выбран для текущего сеанса.");
+    }
+    async Task InspectDumpIntegrity()
+    {
+        using var dialog=new OpenFileDialog{Title="Проверить дамп",Filter="RAW|*.bin;*.img;*.raw|Все файлы|*.*"};
+        if(dialog.ShowDialog(this)!=DialogResult.OK){SetOutcome("Проверка отменена.");return;}
+        var result=await Task.Run(()=>{
+            using var f=File.OpenRead(dialog.FileName);
+            long tail=RawImageGuard.TrailingCc(f);
+            return (Bytes:f.Length,Tail:tail);
+        });
+        Append($"Размер: {result.Bytes:N0} байт; хвост 0xCC: {result.Tail:N0} байт; начало хвоста: 0x{result.Bytes-result.Tail:X}.\r\n");
+        if(result.Tail>=RawImageGuard.PaddingThreshold)SetOutcome("Образ подозрительный: запись запрещена.");
+        else SetOutcome("Длинный хвост 0xCC не найден. Полнота и совместимость не подтверждены.");
+        ShowJournal(true);
+    }
     void SetOutcome(string value){operationOutcomeSet=true;status.Text=value;}
     int pageIndex;
     static Label TextLabel(string text,int size=10,bool bold=false,Color? color=null)=>new(){
@@ -185,8 +212,8 @@ internal sealed partial class MainWindow
         string model=SelectedModel();
         preparedIdentity=null;connectionReady=false;
         lastAdvice=null;
-        // A single catalog candidate; no automatic retries or permanent loader writes.
-        loaderSelect.SelectedIndex=0;
+        // Respect the explicitly selected candidate, including a validated local Loader.
+        // Never automatically retry with another loader or write a permanent one.
         var nodes=await Task.Run(WindowsUsbInventory.Scan);
         usbState=RecoveryHints.Classify(nodes);
         if(nodes.Count==1&&!nodes[0].Ready&&nodes[0].Problem==28)
@@ -322,6 +349,7 @@ internal sealed partial class MainWindow
         var main=CardActions(connect);
         wizardAction=ForModel(Primary("Диагностика и резервная копия",RunWizard));main.Controls.Add(wizardAction);
         main.Controls.Add(Make("Как подключить",ConnectionHelp));
+        main.Controls.Add(Make("Добавить Loader 2.11.143",ImportForumLoader));
         Hint(connect,"Драйвер и режим USB определяются автоматически. При необходимости программа предложит установить драйвер и загрузить временный Loader. Запись памяти не выполняется.");
         var quick=Card(home,"После резервного копирования","Восстановление доступно только с проверенным пакетом для точной модели и платы.");
         CardActions(quick).Controls.Add(Make("Открыть восстановление",()=>{ShowPage(2);return Task.CompletedTask;}));
@@ -375,7 +403,7 @@ internal sealed partial class MainWindow
         var rw=CardActions(manual);Field(rw,"Начальный LBA",start);Field(rw,"Секторов",count);Field(rw,"Ёмкость",capacity);
         var read=CardActions(manual);read.Controls.Add(Make("Читать CLI",Read));read.Controls.Add(Make("Читать WinUSB",NativeRead));
         Group(advanced,"Полный дамп через выбранный транспорт",("Rockchip CLI",()=>CaptureUnified(false,ReadBackend.RockchipCli)),("WinUSB",()=>CaptureUnified(false,ReadBackend.WinUsb)));
-        Group(advanced,"Разметка и сравнение",("GPT: проверка USB",InspectDeviceGpt),("GPT: анализ дампа",InspectDumpGpt),("GPT: файлы ремонта",ExportGptRepair),
+        Group(advanced,"Разметка и сравнение",("Проверить дамп на 0xCC",InspectDumpIntegrity),("GPT: проверка USB",InspectDeviceGpt),("GPT: анализ дампа",InspectDumpGpt),("GPT: файлы ремонта",ExportGptRepair),
             ("Разделить RAW",SplitExistingDump),("Parameter: поиск",FindParameterInDump),("Parameter: извлечение",SplitParameterDump),("Parameter: анализ",InspectParameter),
             ("Сравнить RAW с базой",()=>CompareCapture(true)),("Сравнить блоки с базой",()=>CompareCapture(false)));
         Group(advanced,"Образы и черновики",("Анализ IMG",InspectSingleImage),("Sparse → RAW",ConvertSparse),("Rockchip: анализ",()=>InspectRockchip(false)),

@@ -635,6 +635,11 @@ internal sealed partial class MainWindow : Form
         string model=SelectedModel();
         if(choice.RejectedOn5003&&model=="PVCR 5003")
             throw new IOException("Этот Loader уже не подошёл PVCR 5003. Выберите другой.");
+        if(choice==LoaderCatalog.ForumCandidate)
+        {
+            if(localForumLoader==null)throw new IOException("Сначала добавьте локальный Loader 2.11.143.");
+            return (choice,localForumLoader);
+        }
         return (choice,Path.Combine(assets.Loader,choice.File));
     }
     async Task LoadRam()

@@ -104,6 +104,8 @@ internal static class NativeCapture
             if(firstHash!=diskHash||firstHash!=secondHash)throw new IOException("SHA256 проходов не совпадают.");
             verifySeconds=timer.Elapsed.TotalSeconds;
             journal("PASS 2 SHA256 "+secondHash+"\r\nDISK SHA256 "+diskHash);
+            // Two identical reads may still return a transport fill pattern.
+            using(var check=File.OpenRead(partial))RawImageGuard.RejectPadding(check);
             File.Move(partial,final);
         }
         catch
