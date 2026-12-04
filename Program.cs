@@ -8,7 +8,7 @@ internal static class Program
 {
     [STAThread] static void Main(string[] args)
     {
-        if(args.Length>=1&&args[0]=="--self-test"){try{RecoveryPackage.SelfTest();RockUsbProtocol.SelfTest();FlashGeometry.SelfTest();PermanentLoader.SelfTest();PartitionLayout.SelfTest();SparseImage.SelfTest();BootArea.SelfTest();PhysicalNand.SelfTest();RockchipContainer.SelfTest();RecoveryPlan.SelfTest();MaskromBoot.SelfTest();NewIdb.SelfTest();DonorArchive.SelfTest();Models.SelfTest();LoaderCatalog.SelfTest();ParameterDump.SelfTest();OperationLimits.SelfTest();LegacyIdbReader.SelfTest();DeviceDiagnostic.SelfTest();CaptureComparison.SelfTest();RecoveryDraft.SelfTest();RawImageGuard.SelfTest();BoundedOutput.SelfTest();WindowsUsbInventory.SelfTest();NativeCapture.SelfTest();DumpExport.SelfTest();ReadTransportSelector.SelfTest();VerifiedWrite.SelfTest();BackupRecord.SelfTest();LegacyIdbEcc.SelfTest();DonorHardwareEvidence.SelfTest();RecoveryHints.SelfTest();CompatibilityReview.SelfTest();FirmwareConfiguration.SelfTest();Environment.ExitCode=0;}catch(Exception e){if(args.Length==2)File.WriteAllText(args[1],e.ToString());Environment.ExitCode=1;}return;}
+        if(args.Length>=1&&args[0]=="--self-test"){try{RecoveryPackage.SelfTest();RockUsbProtocol.SelfTest();FlashGeometry.SelfTest();PermanentLoader.SelfTest();PartitionLayout.SelfTest();SparseImage.SelfTest();BootArea.SelfTest();PhysicalNand.SelfTest();RockchipContainer.SelfTest();RecoveryPlan.SelfTest();MaskromBoot.SelfTest();NewIdb.SelfTest();DonorArchive.SelfTest();Models.SelfTest();LoaderCatalog.SelfTest();CliBootState.SelfTest();ParameterDump.SelfTest();OperationLimits.SelfTest();LegacyIdbReader.SelfTest();DeviceDiagnostic.SelfTest();CaptureComparison.SelfTest();RecoveryDraft.SelfTest();RawImageGuard.SelfTest();BoundedOutput.SelfTest();WindowsUsbInventory.SelfTest();NativeCapture.SelfTest();DumpExport.SelfTest();ReadTransportSelector.SelfTest();VerifiedWrite.SelfTest();BackupRecord.SelfTest();LegacyIdbEcc.SelfTest();DonorHardwareEvidence.SelfTest();RecoveryHints.SelfTest();CompatibilityReview.SelfTest();FirmwareConfiguration.SelfTest();Environment.ExitCode=0;}catch(Exception e){if(args.Length==2)File.WriteAllText(args[1],e.ToString());Environment.ExitCode=1;}return;}
         if(args.Length>=1&&(args[0]=="--asset-test"||args[0]=="--full-asset-test"))
         {
             try{EmbeddedAssetAudit.Check(args[0]=="--full-asset-test");Environment.ExitCode=0;}
@@ -79,6 +79,7 @@ internal sealed partial class MainWindow : Form
     readonly Label modelStatus=new(){AutoSize=true,Text="Модель не выбрана",Margin=new Padding(8,8,4,4)};
     string? location;
     string? usbMode;
+    bool cliUsbPlugCandidate;
     uint liveCapacity;
     bool permanentAttempted;
     bool busy;
@@ -222,7 +223,7 @@ internal sealed partial class MainWindow : Form
         if(d.ShowDialog(this)==DialogResult.OK)File.WriteAllText(d.FileName,log.Text);
         return Task.CompletedTask;
     }
-    void InvalidateUsb(){location=null;usbMode=null;liveCapacity=0;connectionReady=false;autoProbedNode=null;usbStatus.Text="Режим не проверен";if(!busy)RefreshActionState();}
+    void InvalidateUsb(){location=null;usbMode=null;cliUsbPlugCandidate=false;liveCapacity=0;connectionReady=false;usbStatus.Text="Режим не проверен";if(!busy)RefreshActionState();}
     protected override void WndProc(ref Message m)
     {
         base.WndProc(ref m);
@@ -321,7 +322,7 @@ internal sealed partial class MainWindow : Form
         if(!Regex.IsMatch(d,@"(?i)Vid\s*=\s*(?:0x)?2207\b")||!Regex.IsMatch(d,@"(?i)Pid\s*=\s*(?:0x)?330e\b")||!Regex.IsMatch(d,@"(?i)\b(Maskrom|Loader)\b"))throw new IOException("Не подтверждён RK3308 2207:330E.");
         var m=Regex.Match(d,@"(?i)LocationID\s*=\s*(\S+)");
         if(!m.Success)throw new IOException("Нет LocationID; безопасный выбор невозможен.");
-        location=m.Groups[1].Value.TrimEnd(',');usbMode=Regex.IsMatch(d,@"(?i)\bMaskrom\b")?"MaskROM":"Loader";usbStatus.Text="USB: RK3308 / "+usbMode;Append("Цель: "+d.Trim()+"\r\n");
+        location=m.Groups[1].Value.TrimEnd(',');usbMode=Regex.IsMatch(d,@"(?i)\bMaskrom\b")?"MaskROM":"Loader";cliUsbPlugCandidate=CliBootState.IsUsbPlugCandidate(d);usbStatus.Text="USB: RK3308 / "+usbMode+(cliUsbPlugCandidate?" (USB plug, требуется проверка)":"");Append("Цель: "+d.Trim()+"\r\n");
     }
     async Task<IReadTransport> OpenReadTransport(string temp,ReadBackend? required=null,bool allowWrite=false)
     {
@@ -334,13 +335,16 @@ internal sealed partial class MainWindow : Form
             return await Task.Run(()=>new WinUsbReadTransport(node,()=>readStopRequested,allowWrite));
         await Identify();
         string mode=usbMode??throw new IOException("Не определён режим.");
+        bool plug=cliUsbPlugCandidate;
+        if(allowWrite&&!CliBootState.CanWrite(mode,plug))throw new IOException("Запись в режиме MaskROM/USB plug запрещена.");
         string loc=location??throw new IOException("Нет LocationID.");
         int index=0;RecoveryIdentity? first=null;
         async Task CheckNode()=>ReadTransportSelector.CheckNode(node,await Task.Run(WindowsUsbInventory.Scan));
         async Task<RecoveryIdentity> Identity()
         {
             await CheckNode();
-            var current=await ReadRecoveryIdentity();
+            var current=await ReadRecoveryIdentity(allowUsbPlug:!allowWrite);
+            if(allowWrite&&!CliBootState.CanWrite(usbMode,cliUsbPlugCandidate))throw new IOException("Режим записи изменился.");
             await CheckNode();
             if(current.Location!=loc||(first!=null&&!DeviceDiagnostic.Same(first,current)))throw new IOException("USB-цель изменилась.");
             first=current;return current;
@@ -371,6 +375,14 @@ internal sealed partial class MainWindow : Form
                 await Identity();
             }
             File.Delete(path);
+        }
+        if(plug)
+        {
+            // Promote only the read-session contract, not the USB descriptor or write authority.
+            var candidate=await Identity();
+            if(!DeviceDiagnostic.CanRead(candidate))throw new IOException("USB plug не подтвердил требуемые возможности чтения.");
+            mode="Loader";
+            Append("USB plug: FlashInfo, FlashID, ChipInfo и возможности чтения подтверждены. USB по-прежнему сообщает MaskROM. Только чтение.\r\n");
         }
         return new CliReadTransport(mode,Identity,ReadRange,allowWrite?WriteRange:null);
     }
@@ -653,12 +665,13 @@ internal sealed partial class MainWindow : Form
         var plan=await Task.Run(()=>{using var input=File.OpenRead(selected.Path);return LoaderCatalog.Validate(input,selected.Choice);});
         Append(plan.Summary()+"\r\n");
         await Identify();
-        if(usbMode!="MaskROM")throw new IOException("Временный Loader загружается только в MaskROM.");
+        if(usbMode!="MaskROM"||cliUsbPlugCandidate)throw new IOException("RAM Loader передаётся только в исходном MaskROM. Для USB plug сначала проверьте чтение.");
         if(Ask("Загрузить выбранный Loader в RAM? Совместимость DDR/NAND не подтверждена. "+selected.Choice.Label))
         {
             confirmed.Checked=false;capacity.Clear();liveCapacity=0;
-            try{await Run(Target("db",selected.Path));}finally{InvalidateUsb();}
-            Append("Передача завершена; проверьте FlashInfo отдельно.\r\n");
+            string result;
+            try{result=CliBootState.DownloadResult(await Run(Target("db",selected.Path)));}finally{InvalidateUsb();}
+            Append(result=="skip"?"CLI пропустил передачу Loader (skip). Проверяем текущее состояние, повторной передачи нет.\r\n":"CLI подтвердил передачу Loader; доступ к Flash ещё не подтверждён.\r\n");
         }
     }
     async Task LoadNative()
@@ -716,6 +729,7 @@ internal sealed partial class MainWindow : Form
         Append(package.Summary()+"\r\n");
         if(!confirmed.Checked)throw new IOException("Подтвердите физическую ревизию платы, тип Flash и совместимость загрузчика.");
         await RequireFlash();
+        if(!CliBootState.CanWrite(usbMode,cliUsbPlugCandidate))throw new IOException("Постоянная запись Loader в MaskROM/USB plug запрещена.");
         if(liveCapacity!=package.Profile.CapacitySectors)throw new IOException("Ёмкость не соответствует профилю.");
         string? loc=location;
         string flashId=FlashGeometry.ParseCliFlashId(await Run(Target("rid")));
@@ -736,7 +750,7 @@ internal sealed partial class MainWindow : Form
         using var source=new FileStream(package.Path,FileMode.Open,FileAccess.Read,FileShare.Read);
         if(!string.Equals(await Hash(package.Path),package.Profile.Sha256,StringComparison.OrdinalIgnoreCase))throw new IOException("Loader изменился.");
         await RequireFlash();
-        if(location!=loc||liveCapacity!=package.Profile.CapacitySectors||
+        if(!CliBootState.CanWrite(usbMode,cliUsbPlugCandidate)||location!=loc||liveCapacity!=package.Profile.CapacitySectors||
             !FlashGeometry.ParseCliFlashId(await Run(Target("rid"))).Equals(flashId,StringComparison.OrdinalIgnoreCase)||
             !FlashGeometry.ParseCliChipInfo(await Run(Target("rci"))).Equals(package.Profile.ChipInfo,StringComparison.OrdinalIgnoreCase))
             throw new IOException("Цель изменилась перед UL.");
@@ -783,10 +797,10 @@ internal sealed partial class MainWindow : Form
         var package=await Task.Run(()=>RecoveryPackage.Open(dir,model));
         Append(package.Summary()+"\r\n");
     }
-    async Task<RecoveryIdentity> ReadRecoveryIdentity()
+    async Task<RecoveryIdentity> ReadRecoveryIdentity(bool allowUsbPlug=false)
     {
         uint cap=await ProbeFlash();
-        if(usbMode!="Loader")throw new IOException("Рабочий режим Loader не подтверждён.");
+        if(!CliBootState.CanWrite(usbMode,cliUsbPlugCandidate)&&!(allowUsbPlug&&CliBootState.CanRead(usbMode,cliUsbPlugCandidate)))throw new IOException("Рабочий режим Loader/USB plug не подтверждён.");
         string loc=location??throw new IOException("Нет USB location.");
         string id=FlashGeometry.ParseCliFlashId(await Run(Target("rid")));
         string chip=FlashGeometry.ParseCliChipInfo(await Run(Target("rci")));

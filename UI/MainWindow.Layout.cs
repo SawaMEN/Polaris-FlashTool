@@ -216,7 +216,7 @@ internal sealed partial class MainWindow
         foreach(var button in modelButtons)button.Enabled=!busy&&modelSelected;
         foreach(var (button,backend) in deviceButtons)
             button.Enabled=!busy&&canOperate&&(!backend.HasValue||backend==activeBackend);
-        foreach(var button in recoveryButtons)button.Enabled=!busy&&canOperate&&has&&(!deviceButtons.TryGetValue(button,out var required)||!required.HasValue||required==activeBackend);
+        foreach(var button in recoveryButtons)button.Enabled=!busy&&canOperate&&has&&!cliUsbPlugCandidate&&(!deviceButtons.TryGetValue(button,out var required)||!required.HasValue||required==activeBackend);
         driverStage.Text=driverReady?"Драйвер работает":usbState==RecoveryHints.UsbState.DriverMissing?"Драйвер не установлен для устройства":
             usbState is RecoveryHints.UsbState.DriverError or RecoveryHints.UsbState.Unsupported?"Ошибка или неподдерживаемый драйвер":
             stagedDriver==true?"Пакет Rockusb найден • проверка после подключения":stagedDriver==false?"Пакет Rockusb не обнаружен":"Проверка драйвера…";
@@ -234,9 +234,9 @@ internal sealed partial class MainWindow
         nextStep.Text=!string.IsNullOrWhiteSpace(lastAdvice)?lastAdvice:!modelSelected?"Выберите модель по наклейке корпуса.":
             !driverReady?"Сначала подготовьте драйвер и подключите один пылесос.":canOperate?"Повторные выборки памяти совпадают.":"Нажмите «Подключиться». Программа проверит режим и доступ к памяти.";
         if(connectAction!=null){connectAction.Enabled=!busy&&CanConnect(modelSelected,usbState);connectAction.Text=canOperate?"Проверить подключение снова":"Подключиться";}
-        toolStage.Text=canOperate?(has?"Доступны инструменты устройства.":"Чтение доступно. Проверенного пакета восстановления пока нет."):"Инструменты устройства откроются после подключения.";
+        toolStage.Text=canOperate?(cliUsbPlugCandidate?"USB plug: чтение доступно, запись заблокирована.":has?"Доступны инструменты устройства.":"Чтение доступно. Проверенного пакета восстановления пока нет."):"Инструменты устройства откроются после подключения.";
         if(deviceActions!=null)deviceActions.Visible=canOperate;
-        confirmed.Enabled=!busy&&canOperate&&has;
+        confirmed.Enabled=!busy&&canOperate&&has&&!cliUsbPlugCandidate;
         int completed=canOperate?2:driverReady||usbState==RecoveryHints.UsbState.Missing&&stagedDriver==true?1:0;
         stageProgress.Text=$"Подготовка: {completed}/2 • осталось {2-completed}";
         stageProgress.ForeColor=Muted;
@@ -323,7 +323,7 @@ internal sealed partial class MainWindow
         string initialNode=NodeKey(nodes);
         status.Text="Проверка режима и памяти…";
         await DetectUsbMode();
-        if(usbMode=="MaskROM")
+        if(usbMode=="MaskROM"&&!cliUsbPlugCandidate)
         {
             if(!allowLoader)throw new IOException("Устройство вернулось в MaskROM. Подключитесь заново.");
             lastAdvice=RecoveryHints.AfterLoaderFailure;
@@ -331,7 +331,7 @@ internal sealed partial class MainWindow
             if(backend==ReadBackend.WinUsb)await LoadNative();else await LoadRam();
             // No automatic retry or transport change. A cancelled loader stays MaskROM.
             await DetectUsbMode();
-            if(usbMode!="Loader")
+            if(usbMode!="Loader"&&!cliUsbPlugCandidate)
             {
                 lastAdvice=RecoveryHints.AfterLoaderFailure;
                 nextStep.Text=lastAdvice;
@@ -339,6 +339,7 @@ internal sealed partial class MainWindow
                 return;
             }
         }
+        if(cliUsbPlugCandidate)Append("MaskROM с SerialNo=rockchip: проверка USB plug без повторной загрузки и без записи.\r\n");
         string temp=Path.Combine(Path.GetTempPath(),"Polaris-connect-"+Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(temp);
         try
@@ -374,10 +375,10 @@ internal sealed partial class MainWindow
             nodeSnapshot=NodeKey(current);activeBackend=backend;
             connectionReady=true;preparedIdentity=identity;lastAdvice=null;usbState=RecoveryHints.UsbState.Ready;
             capacity.Text=N(identity.Capacity);
-            usbStatus.Text=$"Loader • {(double)identity.Capacity*512/1048576:F0} МиБ";
-            usbMode="Loader";
+            usbStatus.Text=$"{(cliUsbPlugCandidate?"USB plug (только чтение)":"Loader")} • {(double)identity.Capacity*512/1048576:F0} МиБ";
+            if(!cliUsbPlugCandidate)usbMode="Loader";
             Append(identity.Summary()+"\r\n");
-            nextStep.Text=RecoveryHints.Next(model,usbState,usbMode,true,null);
+            nextStep.Text=cliUsbPlugCandidate?"USB plug отвечает на чтение; запись заблокирована.":RecoveryHints.Next(model,usbState,usbMode,true,null);
             if(expected==null)Append("Короткие выборки совпали. Можно создать резервную копию.\r\n");
             else Append("Идентичность подключённого устройства повторно подтверждена.\r\n");
         }
