@@ -74,15 +74,17 @@ internal sealed class WinUsbReadTransport: IWriteTransport
         ReadTransportSelector.CheckNode(node,WindowsUsbInventory.Scan());
         // Descriptor-only probe is needed in MaskROM where bulk endpoints may
         // not exist. Open one bulk session only if Loader is confirmed.
-        bool maskrom;
-        using(var probe=WinUsbTransport.OpenSingle(descriptorOnly:true))maskrom=probe.IsMaskrom;
+        bool maskrom,plug;
+        using(var probe=WinUsbTransport.OpenSingle(descriptorOnly:true)){maskrom=probe.IsMaskrom;plug=probe.IsUsbPlugCandidate;}
+        if(allowWrite&&(maskrom||plug))throw new IOException("Запись WinUSB в MaskROM/USB plug запрещена.");
         ReadTransportSelector.CheckNode(node,WindowsUsbInventory.Scan());
-        transport=WinUsbTransport.OpenSingle(descriptorOnly:maskrom);
+        transport=WinUsbTransport.OpenSingle(descriptorOnly:maskrom&&!plug);
         try
         {
-            if(transport.IsMaskrom!=maskrom)throw new IOException("Режим USB изменился при открытии.");
+            if(transport.IsMaskrom!=maskrom||transport.IsUsbPlugCandidate!=plug)throw new IOException("Режим USB изменился при открытии.");
             ReadTransportSelector.CheckNode(node,WindowsUsbInventory.Scan());
-            Mode=maskrom?"MaskROM":"Loader";usb=new RockUsbProtocol(transport);
+            // Only the read-session contract is promoted; raw MaskROM remains unchanged.
+            Mode=maskrom&&!plug?"MaskROM":"Loader";usb=new RockUsbProtocol(transport);
         }
         catch{transport.Dispose();throw;}
     }
@@ -90,6 +92,7 @@ internal sealed class WinUsbReadTransport: IWriteTransport
         if(Mode!="Loader")throw new IOException("Рабочий Loader не подтверждён.");
         ReadTransportSelector.CheckNode(node,WindowsUsbInventory.Scan());
         var current=NativeFlashIdentity.Read(usb);
+        ReadTransportSelector.CheckNode(node,WindowsUsbInventory.Scan());
         if(initial!=null&&current!=initial)throw new IOException("Геометрия или идентификаторы Flash изменились.");
         if(allowWrite&&(!new LoaderCapabilities(Convert.FromHexString(current.Capability)).ReadLba||!new LoaderCapabilities(Convert.FromHexString(current.Capability)).First4MiB))throw new IOException("Для записи необходим полный набор флагов адресации.");
         initial=current;
@@ -98,6 +101,7 @@ internal sealed class WinUsbReadTransport: IWriteTransport
     public Task<byte[]> Read(uint lba,uint sectors)=>Task.Run(()=>{
         if(Mode!="Loader"||initial==null||sectors==0||sectors>65536||(ulong)lba+sectors>initial.Geometry.Sectors)
             throw new IOException("Диапазон WinUSB не подтверждён.");
+        ReadTransportSelector.CheckNode(node,WindowsUsbInventory.Scan());
         byte[] result=new byte[checked((int)sectors*512)];
         for(uint done=0;done<sectors;)
         {
@@ -107,10 +111,11 @@ internal sealed class WinUsbReadTransport: IWriteTransport
             if(part.Length!=n*512)throw new IOException("Неполный ответ USB.");
             part.CopyTo(result,checked((int)done*512));done+=n;
         }
+        ReadTransportSelector.CheckNode(node,WindowsUsbInventory.Scan());
         return result;
     });
     public Task Write(uint lba,byte[] data)=>Task.Run(()=>{
-        if(!allowWrite||Mode!="Loader"||initial==null||data.Length==0||data.Length%512!=0||
+        if(!allowWrite||transport.IsMaskrom||transport.IsUsbPlugCandidate||Mode!="Loader"||initial==null||data.Length==0||data.Length%512!=0||
             data.Length/512>ChunkSectors||(ulong)lba+(uint)(data.Length/512)>initial.Geometry.Sectors)
             throw new IOException("Запись WinUSB не разрешена или диапазон неверен.");
         ReadTransportSelector.CheckNode(node,WindowsUsbInventory.Scan());

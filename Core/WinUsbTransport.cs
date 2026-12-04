@@ -13,6 +13,7 @@ internal sealed class WinUsbTransport:IRockUsbBulk,IMaskromControl,IDisposable
     IntPtr handle;
     byte input,output;
     public bool IsMaskrom {get;}
+    public bool IsUsbPlugCandidate {get;}
     WinUsbTransport(string path,bool controlOnly,bool descriptorOnly)
     {
         file=CreateFile(path,0xc0000000,0,IntPtr.Zero,3,0x40000000,IntPtr.Zero);
@@ -26,10 +27,13 @@ internal sealed class WinUsbTransport:IRockUsbBulk,IMaskromControl,IDisposable
                 throw new IOException("USB descriptor не подтверждает RK3308.");
             // Same bcdUSB low-bit convention as rkdeveloptool RKScan.cpp.
             IsMaskrom=(device[2]&1)==0;
+            // Some RK3308 usbplug builds retain the MaskROM bcdUSB bit.
+            // The serial marker is only a read-only candidate, never write authority.
+            IsUsbPlugCandidate=IsMaskrom&&device[16]!=0&&ReadUsbPlugMarker(device[16]);
             if(descriptorOnly)return;
             if(controlOnly)
             {
-                if(!IsMaskrom)throw new IOException("Устройство не в MaskROM (bcdUSB).");
+                if(!IsMaskrom||IsUsbPlugCandidate)throw new IOException("Нужен исходный MaskROM без работающего USB plug.");
                 uint timeout=10000;
                 if(!WinUsb_SetPipePolicy(handle,0,3,4,ref timeout))throw Error("Control timeout");
                 return;
@@ -54,6 +58,41 @@ internal sealed class WinUsbTransport:IRockUsbBulk,IMaskromControl,IDisposable
             if(!WinUsb_SetPipePolicy(handle,input,4,1,ref zero))throw Error("IGNORE_SHORT_PACKETS");
         }
         catch{Dispose();throw;}
+    }
+    bool ReadUsbPlugMarker(byte index)
+    {
+        byte[] languages=new byte[255];
+        if(!WinUsb_GetDescriptor(handle,3,0,0,languages,(uint)languages.Length,out uint got)||
+           got<4||languages[1]!=3||languages[0]<4||languages[0]>got||languages[0]%2!=0)
+            throw new IOException("Не удалось проверить строковый дескриптор USB. Повторная загрузка Loader запрещена.");
+        for(int i=2;i<languages[0];i+=2)
+        {
+            ushort lang=(ushort)(languages[i]|languages[i+1]<<8);
+            byte[] serial=new byte[255];
+            if(WinUsb_GetDescriptor(handle,3,index,lang,serial,(uint)serial.Length,out uint count))
+            {
+                if(count<2||serial[1]!=3||serial[0]<2||serial[0]>count||serial[0]%2!=0)continue;
+                return IsPlugSerialDescriptor(serial.AsSpan(0,(int)count));
+            }
+        }
+        throw new IOException("Серийный дескриптор USB не прочитан; режим Loader не подтверждён.");
+    }
+    internal static bool IsPlugSerialDescriptor(ReadOnlySpan<byte> descriptor)
+    {
+        if(descriptor.Length<2||descriptor[1]!=3||descriptor[0]<2||descriptor[0]>descriptor.Length||descriptor[0]%2!=0)return false;
+        return System.Text.Encoding.Unicode.GetString(descriptor.Slice(2,descriptor[0]-2)).Equals("rockchip",StringComparison.OrdinalIgnoreCase);
+    }
+    internal static void SelfTest()
+    {
+        byte[] Marker(string value)
+        {
+            byte[] body=System.Text.Encoding.Unicode.GetBytes(value);
+            return new byte[]{checked((byte)(body.Length+2)),3}.Concat(body).ToArray();
+        }
+        if(!IsPlugSerialDescriptor(Marker("rockchip"))||!IsPlugSerialDescriptor(Marker("ROCKCHIP"))||
+           IsPlugSerialDescriptor(Marker("rockchip-other"))||IsPlugSerialDescriptor(new byte[]{16,3,0,0})||
+           IsPlugSerialDescriptor(new byte[]{3,3,0})||IsPlugSerialDescriptor(Array.Empty<byte>()))
+            throw new Exception("WinUSB plug serial marker");
     }
     public static WinUsbTransport OpenSingle(bool controlOnly=false,bool descriptorOnly=false)
     {
@@ -119,7 +158,7 @@ internal sealed class WinUsbTransport:IRockUsbBulk,IMaskromControl,IDisposable
     }
     public int SendBoot(ushort index,byte[] data)
     {
-        if(!IsMaskrom||index is not (0x471 or 0x472)||data.Length<1||data.Length>4096)throw new IOException("Недопустимый MaskROM control request.");
+        if(!IsMaskrom||IsUsbPlugCandidate||index is not (0x471 or 0x472)||data.Length<1||data.Length>4096)throw new IOException("Недопустимый MaskROM control request.");
         var setup=new ControlSetup{RequestType=0x40,Request=0x0c,Value=0,Index=index,Length=(ushort)data.Length};
         if(!WinUsb_ControlTransfer(handle,setup,data,(uint)data.Length,out uint done,IntPtr.Zero))throw Error("MaskROM control transfer");
         return checked((int)done);
