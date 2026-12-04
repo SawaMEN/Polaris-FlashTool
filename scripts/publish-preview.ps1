@@ -14,7 +14,31 @@ Write-Host "PolarisFlashTool.exe $version ($($exe.Length) bytes) SHA-256 $hash"
 function Get-PluginDecision($item, [object[]]$remote) {
     if ($remote.Count -eq 0) { return 'create' }
     if ($remote.Count -ne 1 -or $remote[0].state -ne 'uploaded' -or
-        $remote[0].digest -notmatch '^sha256:[0-9a-fA-F]{64}
+        $remote[0].digest -notmatch '^sha256:[0-9a-fA-F]{64}$') { return 'unknown' }
+    $expected = "sha256:$($item.sha256)"
+    if ($remote[0].digest -ieq $expected) {
+        if ($remote[0].size -eq $item.bytes) { return 'reuse' }
+        return 'unknown'
+    }
+    return 'replace'
+}
+function Test-PluginDecision {
+    $sha = 'a' * 64
+    $spec = @{bytes=100;sha256=$sha}
+    $same = @{state='uploaded';size=100;digest="sha256:$sha"}
+    $changed = @{state='uploaded';size=100;digest=('sha256:' + ('b' * 64))}
+    $missingDigest = @{state='uploaded';size=100;digest=$null}
+    $wrongSize = @{state='uploaded';size=99;digest="sha256:$sha"}
+    if ((Get-PluginDecision $spec @()) -ne 'create' -or
+        (Get-PluginDecision $spec @($same)) -ne 'reuse' -or
+        (Get-PluginDecision $spec @($changed)) -ne 'replace' -or
+        (Get-PluginDecision $spec @($missingDigest)) -ne 'unknown' -or
+        (Get-PluginDecision $spec @($wrongSize)) -ne 'unknown' -or
+        (Get-PluginDecision $spec @($same,$same)) -ne 'unknown') { throw 'Plugin publication policy regression' }
+    Write-Host 'Plugin publication policy tests passed.'
+}
+Test-PluginDecision
+if ($ValidateOnly) { return }
 
 function Invoke-GitHubCli {
     $result = & gh @args
