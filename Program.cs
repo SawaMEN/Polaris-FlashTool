@@ -819,7 +819,7 @@ internal sealed partial class MainWindow : Form
             if(!guided&&Number(capacity.Text)!=identity.Capacity)throw new IOException("Указанная ёмкость не совпадает.");
             capacity.Text=N(identity.Capacity);
             Append(plan.Summary()+"\r\n"+identity.Summary()+"\r\n");
-            if(!Ask("Модель: "+model+"\nПлата: "+package.Manifest.Board+"\nFlash: "+package.Manifest.Flash+"\nТранспорт: "+session.Backend+"\nПроверьте физическую маркировку. Разделов: "+parts.Count+". Считать полный логический бэкап дважды?"))return;
+            if(!Ask("Модель: "+model+"\nПлата: "+package.Manifest.Board+"\nFlash: "+package.Manifest.Flash+"\nТранспорт: "+session.Backend+"\nПроверьте физическую маркировку. Разделов: "+parts.Count+". Считать полный логический бэкап дважды?")){SetOutcome("Восстановление отменено. Запись не выполнялась.");return;}
             long bytes=(long)identity.Capacity*512;
             if(new DriveInfo(Path.GetPathRoot(dir)!).AvailableFreeSpace<OperationLimits.CaptureSpace(bytes,false)+16L*1024*1024)throw new IOException("Недостаточно места для резервной копии.");
             void Journal(string line){using var file=new FileStream(journal,FileMode.Append,FileAccess.Write,FileShare.Read);byte[] data=System.Text.Encoding.UTF8.GetBytes(line+"\r\n");file.Write(data);file.Flush(true);}
@@ -832,10 +832,11 @@ internal sealed partial class MainWindow : Form
             stopRead.Enabled=false;
             if(readStopRequested)throw new OperationCanceledException();
             Append("Полная двойная резервная копия: "+dir+"\r\nSHA256 "+backup.Sha256+"\r\n");
-            if(!Ask("Резервная копия подтверждена двумя чтениями. Начать запись "+parts.Count+" проверенных разделов? Не отключайте питание."))return;
+            if(!Ask("Резервная копия подтверждена двумя чтениями. Начать запись "+parts.Count+" проверенных разделов? Не отключайте питание.")){SetOutcome("Запись отменена. Резервная копия сохранена.");return;}
             writing=true;operationProgress.Style=ProgressBarStyle.Marquee;
             await VerifiedWrite.Run(session,identity,parts,Path.Combine(dir,"full-dump.img"),backup.Sha256,Check,Journal,s=>Append(s+"\r\n"));
             Append("Запись и обратное чтение проверены. Загрузка не проверена. Автоматического reboot нет.\r\n");
+            SetOutcome("Запись проверена. Запуск пылесоса ещё не проверен.");
         }
         catch
         {

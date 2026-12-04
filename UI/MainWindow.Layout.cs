@@ -31,6 +31,7 @@ internal sealed partial class MainWindow
     readonly Label deviceSummary=new(){AutoSize=true,MaximumSize=new Size(650,0)};
     Button? homeLink,serviceLink;
     ComboBox? serviceCategory;
+    bool changingPage;
     enum MainTask { Diagnose, Backup, Restore }
     MainTask CurrentTask=>(MainTask)Math.Max(0,taskSelect.SelectedIndex);
     static bool CanStart(MainTask task,bool model,RecoveryHints.UsbState usb,bool package)=>model&&(usb is RecoveryHints.UsbState.Ready or RecoveryHints.UsbState.DriverMissing)&&(task!=MainTask.Restore||package);
@@ -157,7 +158,14 @@ internal sealed partial class MainWindow
         FitCards(pages[index]);
         if(homeLink!=null)homeLink.Visible=index!=0;
         if(serviceLink!=null)serviceLink.Visible=index==0;
-        if(serviceCategory!=null)serviceCategory.Visible=index!=0;
+        if(serviceCategory!=null)
+        {
+            serviceCategory.Visible=index!=0;
+            if(index!=0&&serviceCategory.SelectedIndex!=index-1)
+            {
+                changingPage=true;try{serviceCategory.SelectedIndex=index-1;}finally{changingPage=false;}
+            }
+        }
     }
     void ShowJournal(bool show)
     {
@@ -383,19 +391,23 @@ internal sealed partial class MainWindow
         var shell=new TableLayoutPanel{Dock=DockStyle.Fill,ColumnCount=1,RowCount=3,Margin=new Padding(0)};
         shell.RowStyles.Add(new RowStyle(SizeType.AutoSize));shell.RowStyles.Add(new RowStyle(SizeType.Percent,100));shell.RowStyles.Add(new RowStyle(SizeType.AutoSize));
         Controls.Add(shell);
-        var header=new TableLayoutPanel{Dock=DockStyle.Fill,AutoSize=true,ColumnCount=2,RowCount=2,Padding=new Padding(20,12,16,8),BackColor=Color.White,Margin=new Padding(0)};
+        var header=new TableLayoutPanel{Dock=DockStyle.Fill,AutoSize=true,ColumnCount=2,RowCount=3,Padding=new Padding(20,12,16,8),BackColor=Color.White,Margin=new Padding(0)};
         header.ColumnStyles.Add(new ColumnStyle(SizeType.Percent,100));header.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
         pageTitle.Font=new Font("Segoe UI",19,FontStyle.Bold);pageTitle.Margin=new Padding(0,4,0,4);
         header.Controls.Add(pageTitle,0,0);
         var links=Flow();links.Padding=new Padding(0);links.Dock=DockStyle.None;
         homeLink=StyledButton("На главную");homeLink.Click+=(_,_)=>{if(!busy)ShowPage(0);};
-        serviceLink=StyledButton("Инструменты");serviceLink.Click+=(_,_)=>{if(!busy){serviceCategory!.SelectedIndex=0;ShowPage(1);}};
+        serviceLink=StyledButton("Инструменты");serviceLink.Click+=(_,_)=>{if(!busy)ShowPage(1);};
         navigation.Add(homeLink);navigation.Add(serviceLink);links.Controls.Add(homeLink);links.Controls.Add(serviceLink);
         header.Controls.Add(links,1,0);
         serviceCategory=new ComboBox{DropDownStyle=ComboBoxStyle.DropDownList,Width=280,Visible=false};
         serviceCategory.Items.AddRange(new object[]{"Резервные копии","Восстановление","Файлы прошивок","Расширенная диагностика"});
-        serviceCategory.SelectedIndexChanged+=(_,_)=>{if(!busy&&serviceCategory.SelectedIndex>=0)ShowPage(serviceCategory.SelectedIndex+1);};
-        header.Controls.Add(serviceCategory,0,1);shell.Controls.Add(header,0,0);
+        serviceCategory.SelectedIndexChanged+=(_,_)=>{if(!busy&&!changingPage&&serviceCategory.SelectedIndex>=0)ShowPage(serviceCategory.SelectedIndex+1);};
+        var modelRow=Flow();modelRow.Dock=DockStyle.None;modelRow.Padding=new Padding(0);
+        modelRow.Controls.Add(TextLabel("Модель пылесоса",10,true));
+        modelSelect.Width=180;modelSelect.Items.AddRange(Models.Supported.Cast<object>().ToArray());modelRow.Controls.Add(modelSelect);
+        header.Controls.Add(modelRow,0,1);header.SetColumnSpan(modelRow,2);
+        header.Controls.Add(serviceCategory,0,2);shell.Controls.Add(header,0,0);
         workspace=new SplitContainer{Dock=DockStyle.Fill,Orientation=Orientation.Horizontal,Size=new Size(650,380),SplitterWidth=6,SplitterDistance=240,Panel1MinSize=110,Panel2MinSize=90,Margin=new Padding(0)};
         workspace.Panel1.Controls.Add(pageHost);shell.Controls.Add(workspace,0,1);
         var journal=new TableLayoutPanel{Dock=DockStyle.Fill,ColumnCount=1,RowCount=2,BackColor=Color.White,Padding=new Padding(12,4,12,8)};
@@ -415,14 +427,11 @@ internal sealed partial class MainWindow
         stopRead.Click+=(_,_)=>{readStopRequested=true;stopRead.Enabled=false;status.Text="Остановка после текущего диапазона…";};
 
         var home=Page("Polaris Flash Tool","");
-        var connect=Card(home,"1. Подключите пылесос");
+        var connect=Card(home,"Подключение");
         deviceSummary.Font=new Font("Segoe UI",12,FontStyle.Bold);connect.Controls.Add(deviceSummary);
         nextStep.ForeColor=Muted;connect.Controls.Add(nextStep);
         CardActions(connect).Controls.Add(Make("Помощь с подключением",ConnectionHelp));
-        var select=Card(home,"2. Выберите модель");
-        modelSelect.Width=340;modelSelect.Items.AddRange(Models.Supported.Cast<object>().ToArray());
-        select.Controls.Add(modelSelect);
-        var operation=Card(home,"3. Что нужно сделать?");
+        var operation=Card(home,"Что нужно сделать?");
         taskSelect.Items.AddRange(new object[]{"Проверить состояние пылесоса","Сохранить резервную копию","Восстановить прошивку"});
         taskSelect.SelectedIndex=0;operation.Controls.Add(taskSelect);
         taskHint.ForeColor=Muted;operation.Controls.Add(taskHint);
@@ -516,13 +525,13 @@ internal sealed partial class MainWindow
         if(window.modelSelect.SelectedIndex!=-1||window.loaderSelect.SelectedIndex!=0||window.recoveryButtons.Any(b=>b.Enabled)||window.modelButtons.Any(b=>b.Enabled))
             throw new Exception("Unsafe defaults.");
         window.ShowPage(4);window.ShowJournal(true);
-        if(window.pageIndex!=4||window.workspace!.Panel2Collapsed)throw new Exception("Navigation/journal.");
+        if(window.pageIndex!=4||window.workspace!.Panel2Collapsed||window.serviceCategory?.SelectedIndex!=3)throw new Exception("Navigation/journal.");
         window.ShowJournal(false);window.ShowPage(0);
         window.modelSelect.SelectedIndex=0;window.location="test";window.liveCapacity=10;window.confirmed.Checked=true;
         window.modelSelect.SelectedIndex=1;
         if(window.location!=null||window.liveCapacity!=0||window.confirmed.Checked)throw new Exception("Model change did not reset state.");
         window.EnableInputs(false);
-        if(window.buttons.Any(b=>b.Enabled)||window.navigation.Any(b=>b.Enabled)||window.modelSelect.Enabled||window.loaderSelect.Enabled||window.confirmed.Enabled)
+        if(window.buttons.Any(b=>b.Enabled)||window.navigation.Any(b=>b.Enabled)||window.modelSelect.Enabled||window.loaderSelect.Enabled||window.confirmed.Enabled||window.taskSelect.Enabled||window.serviceCategory!.Enabled)
             throw new Exception("Busy operation input guard.");
         window.EnableInputs(true);
         if(window.buttons.Any(b=>b!=window.wizardAction&&!window.recoveryButtons.Contains(b)&&!b.Enabled)||window.navigation.Any(b=>!b.Enabled)||window.recoveryButtons.Any(b=>b.Enabled))

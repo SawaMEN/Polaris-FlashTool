@@ -62,7 +62,7 @@ internal static class RecoveryHints
             Classify(new[]{node with{Status=0x408,Problem=28}})!=UsbState.DriverMissing||
             Classify(new[]{node with{Service="unknown"}})!=UsbState.Unsupported)throw new Exception("USB hint state");
         if(!Next("PVCR 5003",UsbState.Ready,"MaskROM",false,null).Contains("MaskROM")||
-            !Next("PVCR 5003",UsbState.Ready,"Loader",true,null).Contains("Короткие выборки")||
+            !Next("PVCR 5003",UsbState.Ready,"Loader",true,null).Contains("Повторные выборки")||
             !Next("PVCR 5003",UsbState.Missing,null,false,AfterLoaderFailure).Contains("USB-кабель"))throw new Exception("Hint precedence");
         var report=new DeviceDiagnosticReport("PVCR 5003");
         report.Add(DiagnosticState.Confirmed,"USB");report.Add(DiagnosticState.Skipped,"Loader missing");report.SkipUntil(7,"test");
