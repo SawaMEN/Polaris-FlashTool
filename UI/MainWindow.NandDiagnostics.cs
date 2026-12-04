@@ -29,7 +29,7 @@ internal sealed partial class MainWindow
                 report.Flush();output.Flush(true);
             }
             if(!result.Stopped&&result.Completed==result.Total)File.Move(dest+".partial",dest);
-            else InvalidateUsb();
+            else {readStopRequested=true;InvalidateUsb();} // suppress automatic re-probe after a stopped/failed scan
             Append(result.Summary()+"\r\nОтчёт: "+(result.Stopped?dest+".partial":dest)+"\r\n");
             SetOutcome(result.Stopped?"Карта неполная; проверьте журнал.":"Карта логического чтения сохранена.");
             ShowJournal(true);
