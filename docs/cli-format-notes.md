@@ -26,3 +26,7 @@ Reference: https://gist.github.com/warpme/4f45d0f80fe94f8e66c2e663091097ba (RCI/
 `Flash ID:98 DC 90 26 76`, `Chip Info: 38 30 33 33 FF FF FF FF FF FF FF FF FF FF FF FF`, `Capability:33 0E 00 00 00 00 00 00`. Direct LBA is set (bit 0). The additional first-4MiB and Read LBA flags are not set. A read-only trial is now permitted with explicit warnings; exact length, identity, repeated samples at LBA 0, LBA 8192 and the tail are checked. RecoveryPlan, write session and permanent-loader guards still require the strict flag set; MaskROM writes remain blocked. Logical capture does not prove complete physical NAND or correct boot-area mapping. No claim of successful actual reading until device results arrive.
 
 References: https://sources.debian.org/src/rkdeveloptool/1.32%2Bgit20210408.46bb4c0-3/main.cpp and https://github.com/xboot/xrock/blob/main/main.c
+
+## Observed 0xCC tail on PVCR 5001
+
+User log: two successful, matching reads of 64 sectors at LBA 0 and 8192; distinct SHA256 between the two addresses. Both reads of 2048 sectors at LBA 0xE7800 returned 1 MiB of CC. This is a degraded read session, not a failed USB connection. Keep read-only diagnostics available, latch suspect memory and prohibit writes. Full dump validation remains strict. The 16 MiB logical map includes the earlier donor's 32 MiB boundary and detects mixed ranges with at least 1 MiB contiguous CC. Cause (loader mapping, transport, or NAND) remains unknown.

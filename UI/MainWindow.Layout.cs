@@ -217,7 +217,7 @@ internal sealed partial class MainWindow
         foreach(var button in modelButtons)button.Enabled=!busy&&modelSelected;
         foreach(var (button,backend) in deviceButtons)
             button.Enabled=!busy&&canOperate&&(!backend.HasValue||backend==activeBackend);
-        foreach(var button in recoveryButtons)button.Enabled=!busy&&canOperate&&has&&!cliUsbPlugCandidate&&preparedIdentity!=null&&DeviceDiagnostic.HasFullAddressing(preparedIdentity)&&(!deviceButtons.TryGetValue(button,out var required)||!required.HasValue||required==activeBackend);
+        foreach(var button in recoveryButtons)button.Enabled=!busy&&canOperate&&has&&!suspectMemory&&!cliUsbPlugCandidate&&preparedIdentity!=null&&DeviceDiagnostic.HasFullAddressing(preparedIdentity)&&(!deviceButtons.TryGetValue(button,out var required)||!required.HasValue||required==activeBackend);
         driverStage.Text=driverReady?"Драйвер работает":usbState==RecoveryHints.UsbState.DriverMissing?"Драйвер не установлен для устройства":
             usbState is RecoveryHints.UsbState.DriverError or RecoveryHints.UsbState.Unsupported?"Ошибка или неподдерживаемый драйвер":
             stagedDriver==true?"Пакет Rockusb найден • проверка после подключения":stagedDriver==false?"Пакет Rockusb не обнаружен":"Проверка драйвера…";
@@ -228,21 +228,22 @@ internal sealed partial class MainWindow
             driverAction.Enabled=!busy&&(usbState==RecoveryHints.UsbState.DriverMissing||usbState==RecoveryHints.UsbState.Missing&&stagedDriver!=true);
             driverAction.Text="Установить драйвер";
         }
-        deviceSummary.Text=canOperate?"Подключено • память доступна":
+        deviceSummary.Text=canOperate?(suspectMemory?"Подключено • подозрительные данные NAND":"Подключено • пробное чтение успешно"):
             driverReady?(usbMode=="MaskROM"?"Устройство найдено • нужен временный загрузчик":"Устройство найдено • проверьте подключение"):
             usbState==RecoveryHints.UsbState.Multiple?"Отключите лишние устройства":"Подключите пылесос через USB";
-        deviceSummary.ForeColor=canOperate?Color.FromArgb(20,117,84):Muted;
+        deviceSummary.ForeColor=canOperate?(suspectMemory?Color.DarkOrange:Color.FromArgb(20,117,84)):Muted;
         nextStep.Text=!string.IsNullOrWhiteSpace(lastAdvice)?lastAdvice:!modelSelected?"Выберите модель по наклейке корпуса.":
-            !driverReady?"Сначала подготовьте драйвер и подключите один пылесос.":canOperate?"Повторные выборки памяти совпадают.":"Нажмите «Подключиться». Программа проверит режим и доступ к памяти.";
+            !driverReady?"Сначала подготовьте драйвер и подключите один пылесос.":canOperate?(suspectMemory?"Обнаружен 0xCC. Сохраните карту чтения и журнал контроллера.":"Повторные выборки памяти совпадают."):"Нажмите «Подключиться». Программа проверит режим и доступ к памяти.";
         if(connectAction!=null){connectAction.Enabled=!busy&&CanConnect(modelSelected,usbState);connectAction.Text=canOperate?"Проверить подключение снова":"Подключиться";}
-        toolStage.Text=canOperate?(cliUsbPlugCandidate?"USB plug: чтение доступно, запись заблокирована.":has?"Доступны инструменты устройства.":"Чтение доступно. Проверенного пакета восстановления пока нет."):"Инструменты устройства откроются после подключения.";
+        toolStage.Text=canOperate?(suspectMemory?"Доступна диагностика и экспериментальное чтение. Восстановление заблокировано.":cliUsbPlugCandidate?"USB plug: чтение доступно, запись заблокирована.":has?"Доступны инструменты устройства.":"Чтение доступно. Проверенного пакета восстановления пока нет."):"Инструменты устройства откроются после подключения.";
         if(deviceActions!=null)deviceActions.Visible=canOperate;
-        confirmed.Enabled=!busy&&canOperate&&has&&!cliUsbPlugCandidate&&preparedIdentity!=null&&DeviceDiagnostic.HasFullAddressing(preparedIdentity);
+        confirmed.Enabled=!busy&&canOperate&&has&&!suspectMemory&&!cliUsbPlugCandidate&&preparedIdentity!=null&&DeviceDiagnostic.HasFullAddressing(preparedIdentity);
         if(comLogAction!=null)comLogAction.Enabled=!busy&&modelSelected&&driverReady&&activeBackend==ReadBackend.RockchipCli&&CliBootState.CanRead(usbMode,cliUsbPlugCandidate);
         int completed=canOperate?2:driverReady||usbState==RecoveryHints.UsbState.Missing&&stagedDriver==true?1:0;
         stageProgress.Text=$"Подготовка: {completed}/2 • осталось {2-completed}";
         stageProgress.ForeColor=Muted;
     }
+    bool suspectMemory;
     ReadBackend? activeBackend;
     static string NodeKey(IReadOnlyList<WindowsUsbDevice> nodes)=>string.Join("|",nodes.Select(d=>d.Instance+":"+d.Service+":"+d.Ready).OrderBy(x=>x,StringComparer.OrdinalIgnoreCase));
     Button ForModel(Button b){modelButtons.Add(b);return b;}
@@ -301,12 +302,13 @@ internal sealed partial class MainWindow
     async Task ConnectStage()
     {
         await PrepareConnection();
-        if(connectionReady){SetOutcome("Подключение подтверждено. Выберите инструмент.");return;}
+        if(connectionReady){SetOutcome(suspectMemory?"Подключено с предупреждением. Выберите проверку памяти.":"Подключение подтверждено. Выберите инструмент.");if(suspectMemory)ShowJournal(true);return;}
         SetOutcome("Подключение не подтверждено. Проверьте журнал.");
     }
     async Task RunWizard()
     {
         var identity=preparedIdentity??throw new IOException("Сначала подтвердите подключение.");
+        if(suspectMemory&&!Ask("Память возвращает подозрительные данные 0xCC. Полный дамп может оказаться непригодным для восстановления. Рекомендуется сначала «Проверка памяти». Продолжить экспериментальное чтение?")){SetOutcome("Чтение отменено.");return;}
         status.Text="Создание резервной копии…";
         await CaptureUnified(true,guided:true,expected:identity);
     }
@@ -315,6 +317,7 @@ internal sealed partial class MainWindow
     {
         string model=SelectedModel();
         preparedIdentity=null;connectionReady=false;
+        if(expected==null)suspectMemory=false;
         lastAdvice=null;
         // Respect the explicitly selected candidate, including a validated embedded or adjacent Loader.
         // Never automatically retry with another loader or write a permanent one.
@@ -385,7 +388,12 @@ internal sealed partial class MainWindow
                     !DeviceDiagnostic.Same(identity,await session.Identity()))
                     throw new IOException("Повторное чтение конца памяти не совпало.");
                 using var sample=new MemoryStream(tail,false);
-                RawImageGuard.RejectPadding(sample);
+                if(RawImageGuard.TrailingCc(sample)>=RawImageGuard.PaddingThreshold)
+                {
+                    suspectMemory=true;
+                    Append($"ПРЕДУПРЕЖДЕНИЕ: LBA 0x{tailStart:X}–0x{identity.Capacity-1:X}: обе выборки полностью 0xCC. USB работает, содержимое не подтверждено. Запись заблокирована.\r\n");
+                }
+                else Append($"LBA 0x{tailStart:X}: повторное чтение совпало; сплошной 0xCC не обнаружен.\r\n");
             }
             }
             var current=await Task.Run(WindowsUsbInventory.Scan);
@@ -396,8 +404,8 @@ internal sealed partial class MainWindow
             usbStatus.Text=$"{(cliUsbPlugCandidate?"USB plug (только чтение)":"Loader")} • {(double)identity.Capacity*512/1048576:F0} МиБ";
             if(!cliUsbPlugCandidate)usbMode="Loader";
             Append(identity.Summary()+"\r\n");
-            nextStep.Text=cliUsbPlugCandidate?"USB plug отвечает на чтение; запись заблокирована, адресация загрузочной области не подтверждена.":RecoveryHints.Next(model,usbState,usbMode,true,null);
-            if(expected==null)Append("Короткие выборки совпали. Можно создать резервную копию.\r\n");
+            nextStep.Text=suspectMemory?"Подключено, но содержимое памяти подозрительно.":cliUsbPlugCandidate?"USB plug отвечает на чтение; запись заблокирована, адресация загрузочной области не подтверждена.":RecoveryHints.Next(model,usbState,usbMode,true,null);
+            if(expected==null)Append(suspectMemory?"Подключение подтверждено с предупреждением. Рекомендуется карта логического чтения.\r\n":"Короткие выборки совпали. Можно создать резервную копию.\r\n");
             else Append("Идентичность подключённого устройства повторно подтверждена.\r\n");
         }
         finally{try{Directory.Delete(temp,true);}catch(IOException){}catch(UnauthorizedAccessException){}}

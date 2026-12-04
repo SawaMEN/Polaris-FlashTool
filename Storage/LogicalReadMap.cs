@@ -36,6 +36,7 @@ internal static class LogicalReadMap
             string state;
             if(!a.AsSpan().SequenceEqual(b)){state="mismatch";mismatch++;}
             else if(a.All(x=>x==0xcc)){state="padding_cc";padding++;}
+            else if(ContainsCcRun(a)){state="padding_cc_mixed";padding++;}
             else if(a.All(x=>x==0)||a.All(x=>x==255)){state="uniform_00_ff";uniform++;}
             else{state="stable";stable++;}
             report.WriteLine($"{done},{count},{state},{DeviceDiagnostic.Digest(a)},{DeviceDiagnostic.Digest(b)}");
@@ -45,8 +46,16 @@ internal static class LogicalReadMap
         var result=new Result(done,capacity,stable,uniform,padding,mismatch,stopped);
         report.WriteLine("# "+result.Summary());report.Flush();return result;
     }
+    internal static bool ContainsCcRun(byte[] bytes)
+    {
+        int run=0;
+        foreach(byte b in bytes){if(b==0xcc){if(++run>=RawImageGuard.PaddingThreshold)return true;}else run=0;}
+        return false;
+    }
     internal static void SelfTest()
     {
+        byte[] mixed=new byte[RawImageGuard.PaddingThreshold+2];Array.Fill(mixed,(byte)0xcc,1,RawImageGuard.PaddingThreshold);
+        if(!ContainsCcRun(mixed)||ContainsCcRun(new byte[RawImageGuard.PaddingThreshold]))throw new Exception("Mixed CC detection");
         using var report=new StringWriter();
         byte[] Read(uint lba,uint n)
         {

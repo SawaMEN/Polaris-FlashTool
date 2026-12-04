@@ -327,6 +327,7 @@ internal sealed partial class MainWindow : Form
     }
     async Task<IReadTransport> OpenReadTransport(string temp,ReadBackend? required=null,bool allowWrite=false)
     {
+        if(allowWrite&&suspectMemory)throw new IOException("Запись запрещена: обнаружен подозрительный заполнитель памяти.");
         var devices=await Task.Run(WindowsUsbInventory.Scan);
         var backend=ReadTransportSelector.Select(devices);
         if(required.HasValue&&required.Value!=backend)throw new IOException("Выбранный транспорт не соответствует установленному драйверу.");
@@ -725,6 +726,7 @@ internal sealed partial class MainWindow : Form
     }
     async Task InstallPermanentLoader()
     {
+        if(suspectMemory)throw new IOException("Постоянная запись Loader запрещена: память возвращает подозрительные данные.");
         // UL is not DB. Never reuse the generic RAM loader as a permanent loader.
         if(permanentAttempted)throw new IOException("UL уже запускался в этой сессии. Проверьте журнал и состояние устройства; автоматического повтора нет.");
         string model=SelectedModel(),dirForModel=Models.DirectoryFor(assets.Firmware,model);
