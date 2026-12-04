@@ -231,7 +231,7 @@ internal sealed partial class MainWindow : Form
         // never launch a concurrent CLI or interrupt an active flash write.
         if(m.Msg==0x0219&&(m.WParam.ToInt64() is 7 or 0x8000 or 0x8004)&&!busy&&usbStatus!=null)
         {
-            if(location!=null||usbMode!=null){InvalidateUsb();confirmed.Checked=false;Append("USB-конфигурация изменилась. Повторите обнаружение устройства.\r\n");}
+            if(location!=null||usbMode!=null){autoProbedNode=null;InvalidateUsb();confirmed.Checked=false;Append("USB-конфигурация изменилась. Режим будет проверен автоматически.\r\n");}
         }
     }
     void ReportRead(uint done,uint total,string unit="секторов")
@@ -247,8 +247,8 @@ internal sealed partial class MainWindow : Form
     {
         var b=StyledButton(title);buttons.Add(b);
         b.Click+=async(_,_)=>{
-            if(busy)return;busy=true;readStopRequested=false;EnableInputs(false);operationProgress.Style=ProgressBarStyle.Marquee;operationProgress.Visible=true;status.Text=title+"...";
-            try{await action();status.Text="Завершено. Проверьте журнал.";}
+            if(busy)return;busy=true;operationOutcomeSet=false;readStopRequested=false;EnableInputs(false);operationProgress.Style=ProgressBarStyle.Marquee;operationProgress.Visible=true;status.Text=title+"...";
+            try{await action();if(!operationOutcomeSet)status.Text="Завершено. Проверьте журнал.";}
             catch(OperationCanceledException){status.Text="Чтение остановлено";Append("Чтение остановлено оператором. Незавершённые файлы не являются полным дампом.\r\n");}
             catch(Exception e){InvalidateUsb();confirmed.Checked=false;status.Text="Остановлено";Append("ОШИБКА: "+e.Message+"\r\n");ShowJournal(true);MessageBox.Show(this,e.Message,"Операция остановлена",MessageBoxButtons.OK,MessageBoxIcon.Warning);}
             finally{busy=false;stopRead.Enabled=false;stopRead.Visible=false;operationProgress.Visible=false;EnableInputs(true);}
@@ -1319,11 +1319,11 @@ internal sealed partial class MainWindow : Form
             Append("Не удалось очистить временную папку: "+e.Message+"\r\n");
         }
     }
-    async Task CaptureUnified(bool split,ReadBackend? required=null)
+    async Task CaptureUnified(bool split,ReadBackend? required=null,bool guided=false,RecoveryIdentity? expected=null)
     {
         string model=SelectedModel();
         using var folder=new FolderBrowserDialog{Description="Локальная папка для логического дампа"};
-        if(folder.ShowDialog(this)!=DialogResult.OK)return;
+        if(folder.ShowDialog(this)!=DialogResult.OK){if(guided)SetOutcome("Сохранение отменено.");return;}
         string dir=Path.Combine(folder.SelectedPath,Models.DirectoryName(model)+"-verified-capture-"+Guid.NewGuid().ToString("N"));
         string temp=Path.Combine(dir,"transport-temp");
         Directory.CreateDirectory(temp);
@@ -1334,15 +1334,23 @@ internal sealed partial class MainWindow : Form
             using var session=await OpenReadTransport(temp,required);
             if(session.Mode!="Loader")throw new IOException("Сначала нужен рабочий Loader, не MaskROM.");
             var initial=await session.Identity();
+            if(expected!=null&&!DeviceDiagnostic.Same(expected,initial))throw new IOException("USB-цель изменилась после подготовки. Начните заново.");
             if(!DeviceDiagnostic.CanRead(initial))throw new IOException("Loader не подтвердил чтение LBA.");
             long bytes=(long)initial.Capacity*512;
             long requiredSpace=OperationLimits.CaptureSpace(bytes,split);
             if(new DriveInfo(Path.GetPathRoot(dir)!).AvailableFreeSpace<requiredSpace)throw new IOException("Недостаточно места для дампа.");
-            if(!Ask($"{model}: {bytes:N0} байт, транспорт {session.Backend}. Два полных чтения и сравнение. Без записи/стирания. Продолжить?"))return;
+            if(!guided&&!Ask($"{model}: {bytes:N0} байт, транспорт {session.Backend}. Два полных чтения и сравнение. Без записи/стирания. Продолжить?"))return;
             File.WriteAllText(journal,"Model (operator-selected): "+model+"\r\n"+initial.Summary()+"\r\nTransport: "+session.Backend+"; logical LBA 0; no physical NAND/OOB.\r\nCAPTURE START\r\n");
             Append(initial.Summary()+"\r\n");stopRead.Enabled=true;
             async Task Check(){if(!DeviceDiagnostic.Same(initial,await session.Identity()))throw new IOException("USB-цель изменилась.");}
-            void Progress(int phase,uint done,uint total)=>ReportRead(done,total,phase==1?"секторов (проход 1/2)":"секторов (проверка 2/2)");
+            void Progress(int phase,uint done,uint total)
+            {
+                if(InvokeRequired){BeginInvoke(new Action<int,uint,uint>(Progress),phase,done,total);return;}
+                ulong all=(ulong)total*2,completed=(ulong)(phase-1)*total+done;
+                operationProgress.Style=ProgressBarStyle.Continuous;
+                operationProgress.Value=(int)(completed*100/all);
+                if(!readStopRequested)status.Text=$"Проход {phase}/2: {completed:N0} / {all:N0} сект.; осталось {all-completed:N0}";
+            }
             // CLI needs UI-context callbacks, WinUSB reads are dispatched by its adapter.
             var result=await NativeCapture.RunAsync(dir,initial.Capacity,session.ChunkSectors,session.Read,Check,()=>readStopRequested,Progress,s=>File.AppendAllText(journal,s+"\r\n"));
             BackupRecord.Create(dir,model,initial,session.Backend,result);
@@ -1360,10 +1368,11 @@ internal sealed partial class MainWindow : Form
             try{Append(await Task.Run(()=>DumpExport.Split(Path.Combine(dir,"full-dump.img"),Path.Combine(dir,"blocks"),s=>Append(s+"\r\n")))+"\r\n");}
             catch(InvalidDataException e){Append("GPT не подтверждена: "+e.Message+"\r\nПолный дамп сохранён; для Parameter используйте отдельные функции.\r\n");}
         }
-        if(Ask("Создать локальный ZIP? Дамп может содержать уникальные данные устройства."))
+        if(!guided&&Ask("Создать локальный ZIP? Дамп может содержать уникальные данные устройства."))
         {
             string zip=dir+".zip";await Task.Run(()=>DumpExport.Archive(dir,zip));Append("ZIP: "+zip+"\r\n");
         }
+        if(guided){SetOutcome("Резервная копия сохранена и проверена.");ShowJournal(true);}
     }
     async Task SplitExistingDump()
     {

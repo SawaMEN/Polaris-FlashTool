@@ -24,7 +24,7 @@ internal static class RecoveryHints
             case UsbState.Unsupported:return "Неподдерживаемый драйвер. Проверьте его в Windows; автоматической смены драйвера нет.";
         }
         if(!string.IsNullOrWhiteSpace(issue))return issue;
-        if(sampleRead)return "Короткие выборки памяти совпали. Создайте полный резервный дамп; это ещё не проверка всей NAND.";
+        if(sampleRead)return "Короткие выборки памяти совпали. Мастер может сохранить полный логический дамп; это ещё не проверка всей NAND.";
         if(mode=="MaskROM")return "Обнаружен MaskROM. Для доступа к памяти нужен временный Loader. Не стирайте память.";
         if(mode=="Loader")return "Loader обнаружен. Нажмите «Диагностика и резервная копия» для проверки памяти.";
         return "Нажмите «Диагностика и резервная копия». Программа проверит USB, загрузчик и доступ к памяти.";

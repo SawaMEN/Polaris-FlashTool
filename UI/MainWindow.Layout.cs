@@ -25,7 +25,9 @@ internal sealed partial class MainWindow
     bool pollRunning,uiReady;
     string? autoProbedNode;
     Button? wizardAction;
-    bool advancedVisible;
+    bool advancedVisible,operationOutcomeSet;
+    RecoveryIdentity? preparedIdentity;
+    void SetOutcome(string value){operationOutcomeSet=true;status.Text=value;}
     int pageIndex;
     static Label TextLabel(string text,int size=10,bool bold=false,Color? color=null)=>new(){
         Text=text,AutoSize=true,ForeColor=color??Ink,Font=new Font("Segoe UI",size,bold?FontStyle.Bold:FontStyle.Regular),
@@ -125,7 +127,7 @@ internal sealed partial class MainWindow
         foreach(var button in modelButtons)button.Enabled=!busy&&model!=null;
         foreach(var button in recoveryButtons)button.Enabled=!busy&&has;
         nextStep.Text=RecoveryHints.Next(model,usbState,usbMode,connectionReady,lastAdvice);
-        if(wizardAction!=null)wizardAction.Text=usbState==RecoveryHints.UsbState.DriverMissing?"Установить драйвер и продолжить":connectionReady?"Сохранить резервную копию":"Диагностика и резервная копия";
+        if(wizardAction!=null)wizardAction.Text=usbState==RecoveryHints.UsbState.DriverMissing?"Установить драйвер и продолжить":"Диагностика и резервная копия";
     }
     static string NodeKey(IReadOnlyList<WindowsUsbDevice> nodes)=>string.Join("|",nodes.Select(d=>d.Instance+":"+d.Service+":"+d.Ready).OrderBy(x=>x,StringComparer.OrdinalIgnoreCase));
     Button ForModel(Button b){modelButtons.Add(b);return b;}
@@ -145,8 +147,16 @@ internal sealed partial class MainWindow
             }
             usbState=RecoveryHints.Classify(nodes);
             RefreshActionState();
-            connection.Text=nodes.Count==0?"Устройство не подключено":nodes.Count>1?"Подключено несколько устройств":
-                !nodes[0].Ready?"Нужен USB-драйвер":"Устройство подключено • "+nodes[0].Service;
+            connection.Text=usbState switch
+            {
+                RecoveryHints.UsbState.Missing=>"Подключите пылесос",
+                RecoveryHints.UsbState.Multiple=>"Отключите лишние устройства",
+                RecoveryHints.UsbState.DriverMissing=>"Драйвер не установлен",
+                RecoveryHints.UsbState.DriverError=>"Ошибка драйвера Windows",
+                RecoveryHints.UsbState.Unsupported=>"Неподдерживаемый драйвер",
+                RecoveryHints.UsbState.Ready=>"Подключено • "+nodes[0].Service,
+                _=>"Состояние USB неизвестно"
+            };
             connection.ForeColor=usbState==RecoveryHints.UsbState.Ready?Color.FromArgb(20,117,84):Muted;
             // A passive probe never installs a driver or sends a loader. One attempt per USB snapshot.
             if(usbState==RecoveryHints.UsbState.Ready&&autoProbedNode!=key&&usbMode==null)
@@ -162,13 +172,18 @@ internal sealed partial class MainWindow
     }
     async Task RunWizard()
     {
-        if(!connectionReady)await PrepareConnection();
-        if(!connectionReady)return;
-        await CaptureUnified(true);
+        preparedIdentity=null;
+        if(!Ask("Проверить подключение и сохранить полную резервную копию? Потребуется место на диске. Запись и стирание памяти не выполняются.")){SetOutcome("Операция отменена.");return;}
+        status.Text="Этап 1/3: подключение и драйвер";
+        await PrepareConnection();
+        if(!connectionReady||preparedIdentity==null){SetOutcome("Подготовка не завершена. Проверьте подключение и журнал.");return;}
+        status.Text="Этап 3/3: резервная копия";
+        await CaptureUnified(true,guided:true,expected:preparedIdentity);
     }
     async Task PrepareConnection()
     {
         string model=SelectedModel();
+        preparedIdentity=null;connectionReady=false;
         lastAdvice=null;
         // A single catalog candidate; no automatic retries or permanent loader writes.
         loaderSelect.SelectedIndex=0;
@@ -180,6 +195,7 @@ internal sealed partial class MainWindow
             nodes = await Task.Run(WindowsUsbInventory.Scan);
         }
         var backend=ReadTransportSelector.Select(nodes);
+        status.Text="Этап 2/3: загрузчик и проверка памяти";
         await DetectUsbMode();
         if(usbMode=="MaskROM")
         {
@@ -211,7 +227,7 @@ internal sealed partial class MainWindow
             var current=await Task.Run(WindowsUsbInventory.Scan);
             if(ReadTransportSelector.Select(current)!=backend)throw new IOException("Транспорт изменился.");
             nodeSnapshot=NodeKey(current);
-            connectionReady=true;lastAdvice=null;usbState=RecoveryHints.UsbState.Ready;
+            connectionReady=true;preparedIdentity=identity;lastAdvice=null;usbState=RecoveryHints.UsbState.Ready;
             capacity.Text=N(identity.Capacity);
             usbStatus.Text=$"Loader • {(double)identity.Capacity*512/1048576:F0} МиБ";
             usbMode="Loader";
@@ -345,7 +361,10 @@ internal sealed partial class MainWindow
         CardActions(library).Controls.Add(Make("Проверить файлы",CheckRuntime));
 
         var advanced=Page("Инструменты","Дополнительные операции для диагностики и подготовки образов.");
-        Group(advanced,"Диагностика и драйвер",("Полный отчёт диагностики",DiagnoseDevice),("Установить драйвер",InstallDriver),("Подготовить подключение",PrepareConnection));
+        var diagnostics=CardActions(Card(advanced,"Диагностика и драйвер"));
+        diagnostics.Controls.Add(ForModel(Make("Полный отчёт диагностики",DiagnoseDevice)));
+        diagnostics.Controls.Add(Make("Установить драйвер",InstallDriver));
+        diagnostics.Controls.Add(ForModel(Make("Подготовить подключение",PrepareConnection)));
         var setup=Card(advanced,"Загрузчик и параметры USB");
         loaderSelect.Width=300;loaderSelect.Items.AddRange(LoaderCatalog.Choices.Cast<object>().ToArray());loaderSelect.SelectedIndex=0;
         setup.Controls.Add(TextLabel("Временный Loader",10,true));setup.Controls.Add(loaderSelect);
