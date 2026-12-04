@@ -17,6 +17,11 @@ internal static class LoaderCatalog
     public static LoaderChoice Recommended(string? model,bool forumAvailable)=>
         model=="PVCR 5001"&&forumAvailable?ForumCandidate:Choices[0];
 
+    // This exact RAM file and CLI path have been exercised on the reported PVCR 5001.
+    // This is read preparation only, not a permanent-loader or full NAND approval.
+    internal static bool KnownRamReadPath(string? model,LoaderChoice? choice,ReadBackend? backend)=>
+        model=="PVCR 5001"&&choice==ForumCandidate&&backend==ReadBackend.RockchipCli;
+
     // Check exactly the embedded or adjacent file, never download arbitrary binaries.
     public static string? LocateForumLoader(string embeddedDirectory,string? applicationDirectory,Action<string> report)
     {
@@ -54,6 +59,9 @@ internal static class LoaderCatalog
         if(Recommended("PVCR 5001",true)!=ForumCandidate||Recommended("PVCR 5001",false)!=Choices[0]||
             Recommended("PVCR 5003",true)!=Choices[0]||Recommended(null,true)!=Choices[0])
             throw new Exception("Unsafe loader recommendation.");
+        if(!KnownRamReadPath("PVCR 5001",ForumCandidate,ReadBackend.RockchipCli)||
+            KnownRamReadPath("PVCR 5003",ForumCandidate,ReadBackend.RockchipCli)||KnownRamReadPath("PVCR 5001",Choices[0],ReadBackend.RockchipCli)||
+            KnownRamReadPath("PVCR 5001",ForumCandidate,ReadBackend.WinUsb)||KnownRamReadPath(null,ForumCandidate,ReadBackend.RockchipCli))throw new Exception("Automatic RAM loader policy");
         foreach(var choice in Choices.Append(ForumCandidate))
         {
             var entry=zip.Entries.SingleOrDefault(e=>e.FullName.Replace('\\','/')=="loaders/"+choice.File);

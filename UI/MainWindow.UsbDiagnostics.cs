@@ -10,7 +10,7 @@ internal sealed partial class MainWindow
         if(save.ShowDialog(this)!=DialogResult.OK){SetOutcome("Экспорт журнала отменён.");return;}
         string dest=Path.GetFullPath(save.FileName);
         if(File.Exists(dest))throw new IOException("Выберите новое имя журнала.");
-        if(!Ask("Запросить ComLog у текущего USB Loader? Без записи Flash, загрузки Loader или перезагрузки. Журнал может содержать идентификаторы и другие личные данные; сохранится только на ПК.")){SetOutcome("Экспорт отменён.");return;}
+        // Explicit export and selected local file; no extra confirmation or network transfer.
         var prior=connectionReady?preparedIdentity:null;
         var nodes=await Task.Run(WindowsUsbInventory.Scan);
         if(ReadTransportSelector.Select(nodes)!=ReadBackend.RockchipCli)throw new IOException("ComLog пока поддерживается через Rockusb CLI.");

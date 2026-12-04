@@ -2,7 +2,7 @@ using System.Security.Cryptography;
 using System.Text;
 
 namespace PolarisFlashTool;
-internal enum DiagnosticState { Confirmed, Warning, Failed, Skipped }
+internal enum DiagnosticState { Confirmed, Warning, Failed, Skipped, Information }
 internal sealed record DiagnosticCheck(string Name,DiagnosticState State,string Detail);
 internal sealed class DeviceDiagnosticReport(string model)
 {
@@ -22,10 +22,10 @@ internal sealed class DeviceDiagnosticReport(string model)
     public string Render()
     {
         var b=new StringBuilder($"Polaris Flash Tool — диагностика\r\nВерсия: {typeof(DeviceDiagnosticReport).Assembly.GetName().Version?.ToString(3)}\r\nUTC: {DateTime.UtcNow:O}\r\nМодель (выбрана оператором): {model}\r\nТолько чтение. Без RAM Loader, записи, erase, reboot.\r\n");
-        b.AppendLine($"Этапов: {Total}; обработано: {checks.Count}; подтверждено: {checks.Count(c=>c.State==DiagnosticState.Confirmed)}; предупреждений: {checks.Count(c=>c.State==DiagnosticState.Warning)}; ошибок: {checks.Count(c=>c.State==DiagnosticState.Failed)}; пропущено: {checks.Count(c=>c.State==DiagnosticState.Skipped)}; осталось: {Total-checks.Count}.");
+        b.AppendLine($"Этапов: {Total}; обработано: {checks.Count}; подтверждено: {checks.Count(c=>c.State==DiagnosticState.Confirmed)}; предупреждений: {checks.Count(c=>c.State==DiagnosticState.Warning)}; ошибок: {checks.Count(c=>c.State==DiagnosticState.Failed)}; сведения: {checks.Count(c=>c.State==DiagnosticState.Information)}; пропущено: {checks.Count(c=>c.State==DiagnosticState.Skipped)}; осталось: {Total-checks.Count}.");
         foreach(var c in checks)
         {
-            string state=c.State switch{DiagnosticState.Confirmed=>"ПОДТВЕРЖДЕНО",DiagnosticState.Warning=>"ПРЕДУПРЕЖДЕНИЕ",DiagnosticState.Failed=>"ОШИБКА",_=>"НЕ ПРОВЕРЕНО"};
+            string state=c.State switch{DiagnosticState.Confirmed=>"ПОДТВЕРЖДЕНО",DiagnosticState.Warning=>"ПРЕДУПРЕЖДЕНИЕ",DiagnosticState.Failed=>"ОШИБКА",DiagnosticState.Information=>"СВЕДЕНИЯ",_=>"НЕ ПРОВЕРЕНО"};
             b.AppendLine($"\r\n[{state}] {c.Name}\r\n{c.Detail}");
         }
         b.AppendLine("\r\nСледующий шаг: "+RecoveryHints.Diagnostic(checks));
@@ -37,7 +37,7 @@ internal sealed class DeviceDiagnosticReport(string model)
         if(checks.Count>3&&checks[3].State!=DiagnosticState.Confirmed)b.AppendLine("GPT не подтверждена полностью. Не создавайте её автоматически: возможна Parameter/MTD-разметка.");
         if(checks.Count>4&&checks[4].State==DiagnosticState.Confirmed)b.AppendLine("Найден согласованный PARM с корректным CRC; подтвердите единицы и базу LBA отдельно.");
         if(checks.Count>5&&checks[5].State!=DiagnosticState.Confirmed)b.AppendLine("Legacy IDB не подтверждён в исследованной области. Это не доказательство отсутствия загрузчика; возможны новый IDB и скрытые области.");
-        if(checks.Count==Total&&checks[6].State!=DiagnosticState.Confirmed)b.AppendLine("Проверенный пакет восстановления отсутствует или не соответствует профилю. Не прошивайте донорские блоки без проверки.");
+        if(checks.Count==Total&&checks[6].State!=DiagnosticState.Confirmed)b.AppendLine("Восстановление недоступно без проверенного пакета и профиля; это не препятствует чтению.");
         b.AppendLine("Даже при положительных результатах аппаратная совместимость, ECC, Bad Blocks, физический NAND/OOB и исправность всех файловых систем не подтверждены.");
         return b.ToString();
     }
@@ -53,7 +53,7 @@ internal static class DeviceDiagnostic
     public static bool HasFullAddressing(RecoveryIdentity i)=>CanRead(i)&&i.Capabilities.ReadLba&&i.Capabilities.First4MiB;
     public static string AddressingNotice(RecoveryIdentity i)=>HasFullAddressing(i)?
         "Дополнительные флаги адресации заявлены; физическая полнота NAND не подтверждена.":
-        "Direct LBA заявлен, но First 4 MiB Access и/или Read LBA не заявлены. Допустимо только экспериментальное логическое чтение; карта адресов и полнота загрузочной области не подтверждены.";
+        "Direct LBA заявлен. Отдельные флаги First 4 MiB Access / Read LBA отсутствуют; для чтения проверяется фактический ответ. Запись недоступна без полного набора флагов.";
     public static string Digest(byte[] bytes)=>Convert.ToHexString(SHA256.HashData(bytes));
     public static (DiagnosticState State,string Detail) Samples(byte[] a,byte[] b)
     {

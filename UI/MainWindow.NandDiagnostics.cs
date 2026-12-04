@@ -4,7 +4,6 @@ internal sealed partial class MainWindow
 {
     async Task ScanLogicalMemory()
     {
-        if(!Ask("Два чтения каждого логического диапазона по 16 МиБ (WinUSB — до 4 МиБ). Отчёт CSV, без сохранения полного дампа. Возможные ошибки чтения не равны физическим Bad Blocks. Не выполняются запись, стирание или смена накопителя. Продолжить?")){SetOutcome("Проверка отменена.");return;}
         using var save=new SaveFileDialog{Filter="CSV карта чтения|*.csv",FileName=Models.DirectoryName(SelectedModel())+"-logical-read-map.csv"};
         if(save.ShowDialog(this)!=DialogResult.OK){SetOutcome("Проверка отменена.");return;}
         string dest=Path.GetFullPath(save.FileName);
@@ -40,7 +39,6 @@ internal sealed partial class MainWindow
 
     async Task ProbeMemoryBoundary()
     {
-        if(!Ask("Сохранить небольшие парные выборки до и после границы 32 МиБ, а также на других адресах? Только чтение. Файлы диагностические, не для прошивки.")){SetOutcome("Проверка отменена.");return;}
         using var folder=new FolderBrowserDialog{Description="Папка для диагностических выборок"};
         if(folder.ShowDialog(this)!=DialogResult.OK){SetOutcome("Проверка отменена.");return;}
         var expected=preparedIdentity??throw new IOException("Сначала подключитесь.");
@@ -98,7 +96,6 @@ internal sealed partial class MainWindow
 
     async Task ProbeReadSizes()
     {
-        if(!Ask("Сравнить независимые чтения одного адреса разными размерами (512 Б, 4, 32 и 64 КиБ), включая пересечение границы 32 МиБ? Сохраняются только диагностические данные. Никакой записи Flash.")){SetOutcome("Проверка отменена.");return;}
         using var folder=new FolderBrowserDialog{Description="Папка для сравнительных выборок"};
         if(folder.ShowDialog(this)!=DialogResult.OK){SetOutcome("Проверка отменена.");return;}
         var expected=preparedIdentity??throw new IOException("Сначала подключитесь.");

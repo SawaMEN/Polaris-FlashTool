@@ -401,7 +401,7 @@ internal sealed partial class MainWindow : Form
             var candidate=await Identity();
             if(!DeviceDiagnostic.CanRead(candidate))throw new IOException("USB plug не заявил Direct LBA.");
             mode="Loader";
-            Append("USB plug: идентификаторы и Direct LBA получены. Выполняем проверку фактического чтения. USB по-прежнему сообщает MaskROM. Только чтение.\r\n"+DeviceDiagnostic.AddressingNotice(candidate)+"\r\n");
+            Append("USB plug: Direct LBA доступен для проверки чтения.\r\n");
         }
         return new CliReadTransport(mode,Identity,ReadRange,allowWrite?WriteRange:null);
     }
@@ -412,7 +412,7 @@ internal sealed partial class MainWindow : Form
         if(save.ShowDialog(this)!=DialogResult.OK){SetOutcome("Диагностика отменена.");return;}
         string dest=Path.GetFullPath(save.FileName);
         if(File.Exists(dest)||File.Exists(dest+".partial"))throw new IOException("Выберите новое имя отчёта.");
-        if(!Ask("Диагностика только читает память через выбранный WinUSB или Rockchip CLI (до 32 МиБ начальной области, небольшие повторные выборки и GPT). Не выполняет загрузку Loader, запись, стирание или reboot. Сохранить локальный отчёт?")){SetOutcome("Диагностика отменена.");return;}
+        // Selecting an output path is enough for the explicit read-only action.
         confirmed.Checked=false;
         var report=new DeviceDiagnosticReport(model);
         string temp=Path.Combine(Path.GetTempPath(),"Polaris-diag-"+Guid.NewGuid().ToString("N"));
@@ -453,7 +453,7 @@ internal sealed partial class MainWindow : Form
                     identity=await session!.Identity();
                     capacity.Text=N(identity.Capacity);
                     usbSafe=DeviceDiagnostic.CanRead(identity);
-                    Add(usbSafe&&DeviceDiagnostic.HasFullAddressing(identity)?DiagnosticState.Confirmed:DiagnosticState.Warning,identity.Summary()+"\r\n"+DeviceDiagnostic.AddressingNotice(identity)+(usbSafe?"":"\r\nDirect LBA отсутствует."));
+                    Add(usbSafe?DiagnosticState.Confirmed:DiagnosticState.Failed,identity.Summary()+"\r\n"+DeviceDiagnostic.AddressingNotice(identity)+(usbSafe?"":"\r\nDirect LBA отсутствует."));
                 }
                 catch(Exception e){usbSafe=false;identity=null;Add(DiagnosticState.Failed,e.Message);}
             }
@@ -526,7 +526,7 @@ internal sealed partial class MainWindow : Form
                     // Do not copy full CMDLINE (may contain device-specific data).
                     string detail=$"Проверено {local.Length} байт с LBA 0; PARM с CRC и корректным синтаксисом: {candidates.Count}; различных: {unique}.";
                     foreach(var c in candidates)detail+=$"\r\nLBA 0x{c.Lba:X}; SHA256 {c.Sha256}";
-                    Add(unique==1?DiagnosticState.Confirmed:DiagnosticState.Warning,detail+"\r\nАбсолютная база LBA не определена.");
+                    Add(unique==1?DiagnosticState.Confirmed:unique==0?DiagnosticState.Information:DiagnosticState.Warning,detail+(unique==0?"\r\nPARM не найден в исследованной области; это не ошибка чтения.":"\r\nАбсолютная база LBA не определена."));
                 }
                 catch(Exception e){Add(DiagnosticState.Failed,e.Message);}
                 try
@@ -547,7 +547,7 @@ internal sealed partial class MainWindow : Form
             {
                 string dir=Models.DirectoryFor(assets.Firmware,model);
                 if(!File.Exists(Path.Combine(dir,"manifest.json"))||!File.Exists(Path.Combine(dir,"loader-profile.json")))
-                    Add(DiagnosticState.Warning,"Нет полного проверенного пакета и профиля Loader для "+model+".");
+                    Add(DiagnosticState.Information,"Нет проверенного пакета восстановления для "+model+". Чтение и диагностика доступны; запись недоступна.");
                 else
                 {
                     var plan=await Task.Run(()=>RecoveryPlan.Open(dir,model));
@@ -570,7 +570,7 @@ internal sealed partial class MainWindow : Form
             File.Move(dest+".partial",dest);
             Append("\r\n"+text+"\r\nОтчёт: "+dest+"\r\n");
             ShowJournal(true);
-            MessageBox.Show(this,lastAdvice+"\r\n\r\nОтчёт: "+dest,"Что делать дальше",MessageBoxButtons.OK,MessageBoxIcon.Information);
+            SetOutcome($"Диагностика: {report.Checks.Count}/{DeviceDiagnosticReport.Total}. Ошибок: {report.Checks.Count(x=>x.State==DiagnosticState.Failed)}. Предупреждений: {report.Checks.Count(x=>x.State==DiagnosticState.Warning)}.");
             try{Directory.Delete(temp,true);}catch(Exception e){Append("Не удалось удалить временные файлы диагностики: "+e.Message+"\r\n");}
             InvalidateUsb();
         }
@@ -612,8 +612,8 @@ internal sealed partial class MainWindow : Form
             Append("Работающий драйвер уже установлен. Замена не нужна.\r\n");
             return true;
         }
-        if (!Ask($"Установить Rockusb {version}? Подтвердите запрос Windows на повышение прав."))
-            return false;
+        // The Install button is the explicit request; Windows UAC remains the confirmation.
+        Append($"Установка проверенного Rockusb {version}. Подтвердите запрос Windows.\r\n");
 
         InvalidateUsb();
         confirmed.Checked = false;
@@ -654,7 +654,7 @@ internal sealed partial class MainWindow : Form
         if (RockusbPackage.IsActive(after, version))
         {
             usbStatus.Text = "USB: Rockusb " + after[0].Version;
-            MessageBox.Show(this, $"RK3308 использует Rockusb {after[0].Version}.", "Драйвер USB");
+            Append($"Драйвер готов: Rockusb {after[0].Version}.\r\n");
             return true;
         }
 
@@ -682,14 +682,16 @@ internal sealed partial class MainWindow : Form
         }
         return (choice,Path.Combine(assets.Loader,choice.File));
     }
-    async Task LoadRam()
+    async Task LoadRam(bool confirmedReadPath=false)
     {
         var selected=SelectedLoader();
         var plan=await Task.Run(()=>{using var input=File.OpenRead(selected.Path);return LoaderCatalog.Validate(input,selected.Choice);});
         Append(plan.Summary()+"\r\n");
         await Identify();
         if(usbMode!="MaskROM"||cliUsbPlugCandidate)throw new IOException("RAM Loader передаётся только в исходном MaskROM. Для USB plug сначала проверьте чтение.");
-        if(Ask("Загрузить выбранный Loader в RAM? Совместимость DDR/NAND не подтверждена. "+selected.Choice.Label))
+        bool known=confirmedReadPath&&LoaderCatalog.KnownRamReadPath(SelectedModel(),selected.Choice,ReadBackend.RockchipCli);
+        if(known)Append("Автоподготовка: проверенный файл 2.11.143 для временного подключения PVCR 5001.\r\n");
+        if(known||Ask("Загрузить выбранный Loader в RAM? Совместимость не проверена. "+selected.Choice.Label))
         {
             confirmed.Checked=false;capacity.Clear();liveCapacity=0;
             string result;
@@ -1070,7 +1072,7 @@ internal sealed partial class MainWindow : Form
     Task NativeWrite()=>RecoverCore(false,true,ReadBackend.WinUsb);
     async Task InspectBootUsb()
     {
-        if(!Ask("Прочитать и сохранить до 4 МиБ логической загрузочной области дважды? Это не физический IDB/NAND/OOB и не готовый файл для записи.")){SetOutcome("Чтение отменено.");return;}
+        // Read-only export; the save dialog confirms the action.
         using var save=new SaveFileDialog{Filter="Логический RAW|*.img",FileName="boot-area-logical-unverified.img"};
         if(save.ShowDialog(this)!=DialogResult.OK){SetOutcome("Чтение отменено.");return;}
         string dest=Path.GetFullPath(save.FileName);
@@ -1425,7 +1427,7 @@ internal sealed partial class MainWindow : Form
             var initial=await session.Identity();
             if(expected!=null&&!DeviceDiagnostic.Same(expected,initial))throw new IOException("USB-цель изменилась после подготовки. Начните заново.");
             if(!DeviceDiagnostic.CanRead(initial))throw new IOException("Loader не заявил Direct LBA.");
-            if(!DeviceDiagnostic.HasFullAddressing(initial))Append("ВНИМАНИЕ: "+DeviceDiagnostic.AddressingNotice(initial)+"\r\n");
+            if(!DeviceDiagnostic.HasFullAddressing(initial))Append(DeviceDiagnostic.AddressingNotice(initial)+"\r\n");
             long bytes=(long)initial.Capacity*512;
             long requiredSpace=OperationLimits.CaptureSpace(bytes,split);
             if(new DriveInfo(Path.GetPathRoot(dir)!).AvailableFreeSpace<requiredSpace)throw new IOException("Недостаточно места для дампа.");

@@ -35,7 +35,7 @@ internal static class RecoveryHints
         if(checks.Count<3||checks[0].State!=DiagnosticState.Confirmed)return "Сначала проверьте подключение USB и драйвер.";
         if(checks[1].State!=DiagnosticState.Confirmed)return AfterLoaderFailure;
         if(checks[2].State==DiagnosticState.Failed||checks[2].State==DiagnosticState.Skipped)return "Чтение памяти нестабильно или недоступно. Запись не выполняйте. Сохраните отчёт и проверьте подключение.";
-        if(checks[2].State==DiagnosticState.Warning)return "Выборки однородны (00/FF) или не подтверждены полностью. Это не доказывает стирание NAND. Сохраните полный дамп только при стабильном чтении.";
+        if(checks[2].State==DiagnosticState.Warning)return "Чтение доступно, но часть данных требует проверки (00/FF или CC). Рекомендуется сравнить чтение и получить карту памяти. Запись не выполняйте.";
         if(checks.Count>3&&checks[3].State!=DiagnosticState.Confirmed)return "Чтение выборок прошло, но GPT не подтверждена. Сохраните полный дамп; проверьте Parameter/MTD. Не задавайте адреса по чужим скриншотам.";
         return "Сохраните полный резервный дамп. Даже корректная GPT не подтверждает совместимость донорской прошивки.";
     }
