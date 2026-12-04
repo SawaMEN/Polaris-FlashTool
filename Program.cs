@@ -222,7 +222,7 @@ internal sealed partial class MainWindow : Form
         if(d.ShowDialog(this)==DialogResult.OK)File.WriteAllText(d.FileName,log.Text);
         return Task.CompletedTask;
     }
-    void InvalidateUsb(){location=null;usbMode=null;liveCapacity=0;connectionReady=false;usbStatus.Text="Режим не проверен";if(!busy)RefreshActionState();}
+    void InvalidateUsb(){location=null;usbMode=null;liveCapacity=0;connectionReady=false;autoProbedNode=null;usbStatus.Text="Режим не проверен";if(!busy)RefreshActionState();}
     protected override void WndProc(ref Message m)
     {
         base.WndProc(ref m);
@@ -254,7 +254,7 @@ internal sealed partial class MainWindow : Form
             finally{busy=false;stopRead.Enabled=false;stopRead.Visible=false;operationProgress.Visible=false;EnableInputs(true);}
         };return b;
     }
-    void EnableInputs(bool v){foreach(var b in buttons)b.Enabled=v;foreach(var t in new[]{start,count,capacity})t.ReadOnly=!v;confirmed.Enabled=v;modelSelect.Enabled=v;loaderSelect.Enabled=v;foreach(var b in navigation)b.Enabled=v;taskSelect.Enabled=v;if(serviceCategory!=null)serviceCategory.Enabled=v;if(v)RefreshActionState();}
+    void EnableInputs(bool v){foreach(var b in buttons)b.Enabled=v;foreach(var t in new[]{start,count,capacity})t.ReadOnly=!v;confirmed.Enabled=v;modelSelect.Enabled=v;loaderSelect.Enabled=v;foreach(var b in navigation)b.Enabled=v;if(serviceCategory!=null)serviceCategory.Enabled=v;if(advancedCategory!=null)advancedCategory.Enabled=v;if(v)RefreshActionState();}
     const int LogLimit=1024*1024;
     void Append(string text)
     {
@@ -571,10 +571,10 @@ internal sealed partial class MainWindow : Form
         string version = await Task.Run(() =>
             RockusbPackage.Verify(name => File.OpenRead(Path.Combine(assets.DriverDirectory, name))));
         var before = await Task.Run(WindowsUsbInventory.Scan);
-        if (RockusbPackage.IsActive(before, version))
+        if (RecoveryHints.Classify(before)==RecoveryHints.UsbState.Ready)
         {
             Append(WindowsUsbInventory.Report(before) + "\r\n");
-            MessageBox.Show(this, "Актуальный драйвер Rockusb уже работает.", "Драйвер USB");
+            Append("Работающий драйвер уже установлен. Замена не нужна.\r\n");
             return true;
         }
         if (!Ask($"Установить Rockusb {version}? Подтвердите запрос Windows на повышение прав."))
@@ -623,8 +623,13 @@ internal sealed partial class MainWindow : Form
             return true;
         }
 
+        if(after.Count==0&&await Task.Run(()=>RockusbPackage.IsStaged(assets.DriverDirectory)))
+        {
+            Append("Пакет Rockusb находится в хранилище драйверов Windows. Подключите устройство.\r\n");
+            return true;
+        }
         string message = after.Count == 0
-            ? "Подключите пылесос и нажмите «Подготовить подключение», чтобы проверить драйвер."
+            ? "Подключите пылесос и проверьте состояние драйвера на главной странице."
             : "Windows пока не подтвердила Rockusb нужной версии на одном устройстве. Переподключите пылесос и нажмите «Проверить драйвер».";
         MessageBox.Show(this, message, "Драйвер USB");
         return false;

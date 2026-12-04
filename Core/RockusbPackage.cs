@@ -30,6 +30,28 @@ internal static class RockusbPackage
         return catalog.Version;
     }
 
+    // A staged package is not evidence that a device is bound to a working driver.
+    internal static bool IsStaged(string source)
+    {
+        try
+        {
+            string root=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows),"System32","DriverStore","FileRepository");
+            string inf=Path.Combine(source,"rockusb.inf");
+            if(!File.Exists(inf)||!Directory.Exists(root))return false;
+            using var original=File.OpenRead(inf);
+            byte[] expected=SHA256.HashData(original);
+            foreach(string folder in Directory.EnumerateDirectories(root,"rockusb.inf_*",SearchOption.TopDirectoryOnly))
+            {
+                string candidate=Path.Combine(folder,"rockusb.inf");
+                if(!File.Exists(candidate))continue;
+                try{using var f=File.OpenRead(candidate);if(SHA256.HashData(f).AsSpan().SequenceEqual(expected))return true;}
+                catch(IOException){}catch(UnauthorizedAccessException){}
+            }
+        }
+        catch(IOException){}catch(UnauthorizedAccessException){}
+        return false;
+    }
+
     internal static bool IsActive(IReadOnlyList<WindowsUsbDevice> devices, string requiredVersion)
     {
         return devices.Count == 1 && devices[0].Ready &&
