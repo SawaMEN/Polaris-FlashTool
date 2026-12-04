@@ -26,9 +26,7 @@ internal static class BootArea
     static void W32(Span<byte>b,int i,uint v)=>BinaryPrimitives.WriteUInt32LittleEndian(b[i..],v);
     public static LoaderCapabilities ParseCliCapability(string text)
     {
-        var m=Regex.Matches(text,@"(?im)^\s*Capability\s*:\s*((?:[0-9a-f]{2}[ \t]*){8})[ \t]*\r?$");
-        if(m.Count!=1)throw new IOException("Не распознан однозначный Capability (8 байт).");
-        return new(Convert.FromHexString(Regex.Replace(m[0].Groups[1].Value,@"\s+","")));
+        return new(FlashGeometry.ParseCliHexBytes(text,"Capability",8));
     }
     // Rockchip legacy scrambling (restarted for every 512-byte sector).
     static byte[] Descramble(ReadOnlySpan<byte> source)
@@ -138,7 +136,11 @@ internal static class BootArea
     public static void SelfTest()
     {
         if(Crc16("123456789"u8)!=0x31c3||RockCrc32("123456789"u8)!=0x889a9615)throw new Exception("Rock CRC");
-        if(!ParseCliCapability("Capability: 0F 01 00 00 00 00 00 00\r\n").NewIdb)throw new Exception("Capability");
+        if(!ParseCliCapability("Capability: 0F 01 00 00 00 00 00 00\r\n").NewIdb||
+            !ParseCliCapability("Capability:2F 03 00 00 00 00 00 00 \r\nDirect LBA: enabled\r\n").ReadLba||
+            !ParseCliCapability("Capability:F 1 0 0 0 0 0 0").NewIdb)throw new Exception("Capability");
+        bool truncatedRejected=false;try{ParseCliCapability("Capability: 0F 01 00");}catch(IOException){truncatedRejected=true;}
+        if(!truncatedRejected)throw new Exception("Truncated capability accepted");
         byte[] dump=new byte[16*512];
         var z=dump.AsSpan(0,512);var one=dump.AsSpan(512,512);var two=dump.AsSpan(1024,512);var three=dump.AsSpan(1536,512);
         W32(z,0,LegacyMagic);W16(z,12,4);W16(z,14,4);W16(z,506,4);W16(z,508,8);
