@@ -462,7 +462,7 @@ internal sealed partial class MainWindow : Form
                     string details = $"Начало LBA 0: {first.Detail}\r\nКонец LBA {tail}: {last.Detail}";
                     if (last.State == DiagnosticState.Failed&&!tailCc)
                         throw new IOException(details + "\r\nАнализ разметки остановлен.");
-                    if(tailCc)details+="\r\nКонец заполнен CC; продолжаем диагностический анализ начала, запись запрещена."
+                    if(tailCc)details+="\r\nКонец заполнен CC; продолжаем диагностический анализ начала, запись запрещена.";
 
                     prefix = await ReadChecked(0, n);
                     if (!prefix.AsSpan(0, firstBytes.Length).SequenceEqual(firstBytes))
