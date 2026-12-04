@@ -247,14 +247,14 @@ internal sealed partial class MainWindow : Form
     {
         var b=StyledButton(title);buttons.Add(b);
         b.Click+=async(_,_)=>{
-            if(busy)return;busy=true;operationOutcomeSet=false;readStopRequested=false;EnableInputs(false);operationProgress.Style=ProgressBarStyle.Marquee;operationProgress.Visible=true;status.Text=title+"...";
+            if(busy)return;busy=true;operationOutcomeSet=false;readStopRequested=false;EnableInputs(false);operationProgress.Style=ProgressBarStyle.Marquee;operationProgress.Visible=true;status.Text=b.Text+"…";
             try{await action();if(!operationOutcomeSet)status.Text="Завершено. Проверьте журнал.";}
             catch(OperationCanceledException){status.Text="Чтение остановлено";Append("Чтение остановлено оператором. Незавершённые файлы не являются полным дампом.\r\n");}
             catch(Exception e){InvalidateUsb();confirmed.Checked=false;status.Text="Остановлено";Append("ОШИБКА: "+e.Message+"\r\n");ShowJournal(true);MessageBox.Show(this,e.Message,"Операция остановлена",MessageBoxButtons.OK,MessageBoxIcon.Warning);}
             finally{busy=false;stopRead.Enabled=false;stopRead.Visible=false;operationProgress.Visible=false;EnableInputs(true);}
         };return b;
     }
-    void EnableInputs(bool v){foreach(var b in buttons)b.Enabled=v;foreach(var t in new[]{start,count,capacity})t.ReadOnly=!v;confirmed.Enabled=v;modelSelect.Enabled=v;loaderSelect.Enabled=v;foreach(var b in navigation)b.Enabled=v;if(v)RefreshActionState();}
+    void EnableInputs(bool v){foreach(var b in buttons)b.Enabled=v;foreach(var t in new[]{start,count,capacity})t.ReadOnly=!v;confirmed.Enabled=v;modelSelect.Enabled=v;loaderSelect.Enabled=v;foreach(var b in navigation)b.Enabled=v;taskSelect.Enabled=v;if(serviceCategory!=null)serviceCategory.Enabled=v;if(v)RefreshActionState();}
     const int LogLimit=1024*1024;
     void Append(string text)
     {

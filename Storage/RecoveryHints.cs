@@ -17,17 +17,17 @@ internal static class RecoveryHints
         if(model==null)return "Выберите модель по наклейке корпуса. USB не различает модели.";
         switch(state)
         {
-            case UsbState.Missing:return "Проверьте питание и USB-кабель с передачей данных. Если робот не определяется, откройте «Как подключить».";
+            case UsbState.Missing:return "Проверьте питание и USB-кабель с передачей данных. Если робот не определяется, откройте «Помощь с подключением».";
             case UsbState.Multiple:return "Отключите другие устройства Rockchip. Должно остаться только одно.";
-            case UsbState.DriverMissing:return "Нажмите основную кнопку: программа предложит установить драйвер и проверит подключение.";
+            case UsbState.DriverMissing:return "Выберите действие. При запуске программа предложит установить драйвер.";
             case UsbState.DriverError:return "Windows сообщает об ошибке драйвера. Откройте журнал и проверку драйвера. Не отключайте проверку подписи.";
             case UsbState.Unsupported:return "Неподдерживаемый драйвер. Проверьте его в Windows; автоматической смены драйвера нет.";
         }
         if(!string.IsNullOrWhiteSpace(issue))return issue;
-        if(sampleRead)return "Короткие выборки памяти совпали. Мастер может сохранить полный логический дамп; это ещё не проверка всей NAND.";
+        if(sampleRead)return "Повторные выборки совпали. Можно сохранить резервную копию.";
         if(mode=="MaskROM")return "Обнаружен MaskROM. Для доступа к памяти нужен временный Loader. Не стирайте память.";
-        if(mode=="Loader")return "Loader обнаружен. Нажмите «Диагностика и резервная копия» для проверки памяти.";
-        return "Нажмите «Диагностика и резервная копия». Программа проверит USB, загрузчик и доступ к памяти.";
+        if(mode=="Loader")return "Выберите действие и запустите проверку.";
+        return "Выберите действие. Программа проверит подключение автоматически.";
     }
     public static string AfterLoaderFailure=>"Loader передан или выбран, но доступ к памяти не подтверждён. Не повторяйте загрузку вслепую и не стирайте Flash. Сохраните журнал; проверьте ревизию платы и маркировку NAND.";
     public static string Diagnostic(IReadOnlyList<DiagnosticCheck> checks)
