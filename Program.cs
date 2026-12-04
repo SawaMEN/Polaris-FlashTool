@@ -455,16 +455,20 @@ internal sealed partial class MainWindow : Form
                     if (first.State == DiagnosticState.Failed)
                         throw new IOException($"Начало LBA 0: {first.Detail} Анализ разметки остановлен.");
 
-                    var last = DeviceDiagnostic.Samples(await ReadChecked(tail, sample), await ReadChecked(tail, sample));
+                    byte[] tailA=await ReadChecked(tail,sample),tailB=await ReadChecked(tail,sample);
+                    var last = DeviceDiagnostic.Samples(tailA,tailB);
+                    bool tailCc=tailA.Length>0&&tailA.AsSpan().SequenceEqual(tailB)&&tailA.All(x=>x==0xcc);
+                    if(tailCc)suspectMemory=true;
                     string details = $"Начало LBA 0: {first.Detail}\r\nКонец LBA {tail}: {last.Detail}";
-                    if (last.State == DiagnosticState.Failed)
+                    if (last.State == DiagnosticState.Failed&&!tailCc)
                         throw new IOException(details + "\r\nАнализ разметки остановлен.");
+                    if(tailCc)details+="\r\nКонец заполнен CC; продолжаем диагностический анализ начала, запись запрещена."
 
                     prefix = await ReadChecked(0, n);
                     if (!prefix.AsSpan(0, firstBytes.Length).SequenceEqual(firstBytes))
                         throw new IOException(details + "\r\nНачало большой выборки отличается от коротких чтений. Анализ разметки остановлен.");
 
-                    var state = first.State == DiagnosticState.Warning || last.State == DiagnosticState.Warning
+                    var state = tailCc || first.State == DiagnosticState.Warning || last.State == DiagnosticState.Warning
                         ? DiagnosticState.Warning : DiagnosticState.Confirmed;
                     Add(state, $"{details}\r\nИсследуемый префикс: {prefix.Length} байт; SHA256 {DeviceDiagnostic.Digest(prefix)}.");
                 }
@@ -830,6 +834,7 @@ internal sealed partial class MainWindow : Form
     }
     async Task RecoverCore(bool guided,bool single=false,ReadBackend? required=null)
     {
+        if(suspectMemory)throw new IOException("Восстановление запрещено: подозрительные данные памяти.");
         string model=SelectedModel(),packageDir=Models.DirectoryFor(assets.Firmware,model);
         if(!guided&&!confirmed.Checked)throw new IOException("Подтвердите проверенную ревизию платы, тип памяти и ёмкость.");
         // Clear consent even on a rejected or cancelled operation.

@@ -30,3 +30,5 @@ References: https://sources.debian.org/src/rkdeveloptool/1.32%2Bgit20210408.46bb
 ## Observed 0xCC tail on PVCR 5001
 
 User log: two successful, matching reads of 64 sectors at LBA 0 and 8192; distinct SHA256 between the two addresses. Both reads of 2048 sectors at LBA 0xE7800 returned 1 MiB of CC. This is a degraded read session, not a failed USB connection. Keep read-only diagnostics available, latch suspect memory and prohibit writes. Full dump validation remains strict. The 16 MiB logical map includes the earlier donor's 32 MiB boundary and detects mixed ranges with at least 1 MiB contiguous CC. Cause (loader mapping, transport, or NAND) remains unknown.
+
+Boundary probe: eight paired 64-sector samples for the observed 464 MiB NAND, including addresses immediately before, at and after 32 MiB. Save raw A/B samples and CSV separately, stop on mismatch or transport failure; no write. Diagnostic report can analyze the beginning even when matching tail samples consist of CC.

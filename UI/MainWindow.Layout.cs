@@ -559,6 +559,7 @@ internal sealed partial class MainWindow
         dumpActions.Controls.Add(DeviceButton("Сохранить RAW",()=>CaptureUnified(false,guided:true,expected:preparedIdentity)));
         var liveLayout=CardActions(Card(advanced,"Разметка подключённого устройства"));
         liveLayout.Controls.Add(DeviceButton("GPT: проверка USB",InspectDeviceGpt));
+        liveLayout.Controls.Add(DeviceButton("Проверить границу 32 МиБ",ProbeMemoryBoundary));
         liveLayout.Controls.Add(DeviceButton("Сохранить загрузочную область (логическая)",InspectBootUsb));
         liveLayout.Controls.Add(DeviceButton("IDB: читать 528 байт",CaptureLegacyIdb,ReadBackend.WinUsb));
         Group(advanced,"Разметка и сравнение файлов",("Проверить дамп на 0xCC",InspectDumpIntegrity),("GPT: анализ дампа",InspectDumpGpt),("GPT: файлы ремонта",ExportGptRepair),

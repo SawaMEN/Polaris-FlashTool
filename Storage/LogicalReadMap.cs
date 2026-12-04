@@ -46,6 +46,11 @@ internal static class LogicalReadMap
         var result=new Result(done,capacity,stable,uniform,padding,mismatch,stopped);
         report.WriteLine("# "+result.Summary());report.Flush();return result;
     }
+    internal static uint[] BoundaryAddresses(uint capacity)
+    {
+        if(capacity<64)throw new IOException("Недостаточная ёмкость для выборки.");
+        return new uint[]{0,8192,65472,65536,65600,131072,262144,capacity-64}.Where(x=>(ulong)x+64<=capacity).Distinct().OrderBy(x=>x).ToArray();
+    }
     internal static bool ContainsCcRun(byte[] bytes)
     {
         int run=0;
@@ -56,6 +61,7 @@ internal static class LogicalReadMap
     {
         byte[] mixed=new byte[RawImageGuard.PaddingThreshold+2];Array.Fill(mixed,(byte)0xcc,1,RawImageGuard.PaddingThreshold);
         if(!ContainsCcRun(mixed)||ContainsCcRun(new byte[RawImageGuard.PaddingThreshold]))throw new Exception("Mixed CC detection");
+        if(!BoundaryAddresses(950272).SequenceEqual(new uint[]{0,8192,65472,65536,65600,131072,262144,950208})||!BoundaryAddresses(64).SequenceEqual(new uint[]{0}))throw new Exception("Boundary samples");
         using var report=new StringWriter();
         byte[] Read(uint lba,uint n)
         {
