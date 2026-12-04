@@ -96,18 +96,6 @@ internal sealed partial class MainWindow : Form
         try{BuildInterface();}
         finally{ResumeLayout(true);}
     }
-    async Task InspectSingleImage()
-    {
-        using var d=new OpenFileDialog{Filter="IMG / BIN / RAW|*.img;*.bin;*.raw|Все файлы|*.*"};
-        if(d.ShowDialog(this)!=DialogResult.OK)return;
-        string path=d.FileName;
-        var p=await Task.Run(()=>{
-            using var input=File.OpenRead(path);
-            if(input.Length==0||input.Length%512!=0||input.Length/512>uint.MaxValue)throw new IOException("Нужен файл, кратный 512 байтам; контейнеры анализируйте отдельно.");
-            return CaptureComparison.Observe(input,Path.GetFileName(path),0,(uint)(input.Length/512));
-        });
-        Append($"{p.Name}: {p.Bytes} байт, {p.Sectors} секторов; {p.Format}\r\nSHA256 {p.Sha256}\r\nСигнатура не подтверждает целостность, адрес или совместимость.\r\n");
-    }
     async Task EditDraft()
     {
         string model=SelectedModel();
@@ -258,7 +246,7 @@ internal sealed partial class MainWindow : Form
             finally{busy=false;stopRead.Enabled=false;stopRead.Visible=false;operationProgress.Visible=false;EnableInputs(true);}
         };return b;
     }
-    void EnableInputs(bool v){foreach(var b in buttons)b.Enabled=v;foreach(var t in new[]{start,count,capacity})t.ReadOnly=!v;confirmed.Enabled=v;modelSelect.Enabled=v;loaderSelect.Enabled=v;foreach(var b in navigation)b.Enabled=v;if(serviceCategory!=null)serviceCategory.Enabled=v;if(advancedCategory!=null)advancedCategory.Enabled=v;if(v)RefreshActionState();}
+    void EnableInputs(bool v){foreach(var b in buttons)b.Enabled=v;foreach(var t in new[]{start,count,capacity})t.ReadOnly=!v;confirmed.Enabled=v;modelSelect.Enabled=v;loaderSelect.Enabled=v;foreach(var b in navigation)b.Enabled=v;capacity.ReadOnly=true;if(v)RefreshActionState();}
     const int LogLimit=1024*1024;
     void Append(string text)
     {
@@ -725,7 +713,6 @@ internal sealed partial class MainWindow : Form
         return n;
     }
     static string N(uint n)=>"0x"+n.ToString("X",CultureInfo.InvariantCulture);
-    void Range(uint lba,uint sectors){uint cap=Number(capacity.Text);if(sectors==0||cap==0||(ulong)lba+sectors>cap)throw new IOException("Диапазон вне ёмкости.");}
     async Task<uint> ProbeFlash(bool alreadyIdentified=false)
     {
         if(!alreadyIdentified)await Identify();
@@ -733,14 +720,6 @@ internal sealed partial class MainWindow : Form
         usbStatus.Text=$"USB: RK3308 / {liveCapacity} сект.";
         Append($"Ёмкость по USB: {liveCapacity} секторов, {(ulong)liveCapacity*512} байт\r\n");
         return liveCapacity;
-    }
-    async Task DiagnoseFlash()
-    {
-        uint cap=await ProbeFlash();
-        capacity.Text=N(cap);
-        await Run(Target("rci"));
-        await Run(Target("rid"));
-        await Run(Target("rcb"));
     }
     async Task RequireFlash()
     {
@@ -818,29 +797,6 @@ internal sealed partial class MainWindow : Form
         File.Move(partial,path);
     }
     static Task<string> Hash(string path)=>Task.Run(()=>{using var f=new FileStream(path,FileMode.Open,FileAccess.Read,FileShare.Read,128*1024,FileOptions.SequentialScan);return Convert.ToHexString(SHA256.HashData(f));});
-    async Task Read()
-    {
-        uint lba=Number(start.Text),sectors=Number(count.Text);Range(lba,sectors);
-        using var d=new SaveFileDialog{Filter="RAW image|*.img",FileName="backup_"+lba.ToString("X")+".img"};
-        if(d.ShowDialog(this)!=DialogResult.OK)return;
-        var expected=preparedIdentity??throw new IOException("Сначала подключитесь.");
-        string temp=Path.Combine(Path.GetTempPath(),"Polaris-manual-"+Guid.NewGuid().ToString("N"));Directory.CreateDirectory(temp);
-        try
-        {
-            using var session=await OpenReadTransport(temp,ReadBackend.RockchipCli);
-            var id=await session.Identity();
-            if(!DeviceDiagnostic.Same(expected,id)||(ulong)lba+sectors>id.Capacity)throw new IOException("USB-цель или диапазон изменились.");
-            if(sectors>session.ChunkSectors)throw new IOException("Для ручного чтения выберите до 32768 секторов или используйте полный дамп.");
-            byte[] bytes=await session.Read(lba,sectors);
-            if(bytes.Length!=sectors*512L||!DeviceDiagnostic.Same(id,await session.Identity()))throw new IOException("Чтение не подтверждено.");
-            using(var output=new FileStream(d.FileName+".partial",FileMode.CreateNew,FileAccess.Write,FileShare.None)){await output.WriteAsync(bytes);output.Flush(true);}
-            if(await Hash(d.FileName+".partial")!=DeviceDiagnostic.Digest(bytes))throw new IOException("SHA256 файла не совпал.");
-            File.Move(d.FileName+".partial",d.FileName);
-            Append("SHA256: "+DeviceDiagnostic.Digest(bytes)+"\r\n");
-        }
-        finally{try{Directory.Delete(temp,true);}catch(IOException){}catch(UnauthorizedAccessException){}}
-
-    }
     async Task InspectPackage()
     {
         string model=SelectedModel(),dir=Models.DirectoryFor(assets.Firmware,model);
@@ -919,55 +875,6 @@ internal sealed partial class MainWindow : Form
             CleanupEmptyCaptureDirectories(temp,dir);
         }
     }
-    async Task NativeDiagnostics()
-    {
-        Append("Экспериментальный WinUSB, без записи. Закройте RKDevTool.\r\n");
-        var result=await Task.Run(()=>{
-            using var transport=WinUsbTransport.OpenSingle();
-            var usb=new RockUsbProtocol(transport);
-            var chip=usb.ChipInfo();var id=usb.FlashId();var info=usb.FlashInfo();
-            var geometry=FlashGeometry.Parse(info,id);
-            return (Geometry:geometry, Report:"ChipInfo: "+Convert.ToHexString(chip)+"\r\nFlashID: "+Convert.ToHexString(id)+
-                "\r\nFlashInfo: "+Convert.ToHexString(info)+"\r\n"+geometry.Summary()+"\r\nCapability: "+Convert.ToHexString(usb.Capability()));
-        });
-        capacity.Text=N(result.Geometry.Sectors);
-        Append(result.Report+"\r\n");
-    }
-    async Task NativeRead()
-    {
-        uint lba=Number(start.Text),sectors=Number(count.Text);Range(lba,sectors);
-        using var d=new SaveFileDialog{Filter="RAW image|*.img",FileName="native_"+lba.ToString("X")+".img"};
-        if(d.ShowDialog(this)!=DialogResult.OK)return;
-        string path=d.FileName;
-        if(File.Exists(path))throw new IOException("Файл уже существует.");
-        if(new DriveInfo(Path.GetPathRoot(path)!).AvailableFreeSpace<(long)sectors*Sector)throw new IOException("Недостаточно места.");
-        await Task.Run(()=>{
-            using var transport=WinUsbTransport.OpenSingle();
-            var usb=new RockUsbProtocol(transport);
-            if(transport.IsMaskrom)throw new IOException("Для LBA требуется режим Loader.");
-            byte[] info=usb.FlashInfo();
-            var g=FlashGeometry.Parse(info,usb.FlashId());
-            var capabilities=new LoaderCapabilities(usb.Capability());
-            if(!capabilities.DirectLba||!capabilities.ReadLba||!capabilities.First4MiB)throw new IOException("Loader не подтвердил необходимые возможности LBA.");
-            if((ulong)lba+sectors>g.Sectors)throw new IOException("Диапазон превышает ёмкость FlashInfo.");
-            Append(g.Summary()+"\r\n");
-            string partial=path+".partial";
-            using(var output=new FileStream(partial,FileMode.CreateNew,FileAccess.Write,FileShare.None))
-            {
-                uint completed=0;
-                while(completed<sectors)
-                {
-                    ushort chunk=(ushort)Math.Min(128u,sectors-completed);
-                    byte[] data=usb.ReadLba(checked(lba+completed),chunk);
-                    output.Write(data);completed+=chunk;
-                    if(completed==sectors||completed%8192==0)Append($"Считано {completed}/{sectors} секторов\r\n");
-                }
-                output.Flush(true);
-            }
-            File.Move(partial,path);
-        });
-        Append("SHA256: "+await Hash(path)+"\r\n");
-    }
     async Task InspectDeviceGpt()
     {
         var expected=preparedIdentity??throw new IOException("Сначала подключитесь.");
@@ -988,42 +895,6 @@ internal sealed partial class MainWindow : Form
             Append(await PartitionLayout.InspectGpt(identity.Capacity,Reader)+"\r\n");
         }
         finally{try{Directory.Delete(dir,true);}catch(IOException){}catch(UnauthorizedAccessException){}}
-    }
-    async Task InspectDumpGpt()
-    {
-        using var d=new OpenFileDialog{Filter="Логический RAW-дамп|*.img;*.bin;*.raw|Все файлы|*.*"};
-        if(d.ShowDialog(this)!=DialogResult.OK)return;
-        string path=d.FileName;
-        string report=await Task.Run(async()=>{
-            using var file=new FileStream(path,FileMode.Open,FileAccess.Read,FileShare.Read);
-            if(file.Length<512*3||file.Length%512!=0||file.Length/512>uint.MaxValue)throw new IOException("Нужен полный логический RAW-дамп с LBA 0, кратный 512 байтам.");
-            uint cap=(uint)(file.Length/512);
-            async Task<byte[]> Reader(uint lba,uint sectors)
-            {
-                if((ulong)lba+sectors>cap)throw new IOException("Чтение за пределами дампа.");
-                byte[] data=new byte[checked((int)sectors*512)];
-                file.Position=(long)lba*512;
-                await file.ReadExactlyAsync(data);
-                return data;
-            }
-            return $"Дамп: {path}\r\n"+await PartitionLayout.InspectGpt(cap,Reader);
-        });
-        Append(report+"\r\n");
-    }
-    async Task InspectParameter()
-    {
-        using var d=new OpenFileDialog{Filter="Rockchip Parameter (текст)|*.txt;*.parameter;parameter|Все файлы|*.*"};
-        if(d.ShowDialog(this)!=DialogResult.OK)return;
-        uint cap=Number(capacity.Text);
-        string path=d.FileName;
-        string report=await Task.Run(()=>{
-            if(new FileInfo(path).Length>1024*1024)throw new IOException("Parameter больше 1 МиБ.");
-            string text=File.ReadAllText(path,new System.Text.UTF8Encoding(false,true));
-            var entries=PartitionLayout.ParseParameter(text,cap);
-            return "Parameter: "+path+"\r\nОбъявленные смещения mtdparts, не подтверждённые абсолютные LBA устройства.\r\n"+
-                PartitionLayout.Format(entries)+"\r\nДля записи требуется проверить базу смещений, тип Flash и соответствие платы.";
-        });
-        Append(report+"\r\n");
     }
     async Task ExportGptRepair()
     {
@@ -1077,7 +948,6 @@ internal sealed partial class MainWindow : Form
         });
         Append("RAW: "+dst+"\r\nSHA256: "+await Hash(dst)+"\r\n");
     }
-    Task NativeWrite()=>RecoverCore(false,true,ReadBackend.WinUsb);
     async Task InspectBootUsb()
     {
         // Read-only export; the save dialog confirms the action.
@@ -1124,19 +994,6 @@ internal sealed partial class MainWindow : Form
             ShowJournal(true);
         }
         finally{stopRead.Enabled=false;try{Directory.Delete(dir,true);}catch(IOException){}catch(UnauthorizedAccessException){}}
-    }
-    async Task InspectBootDump()
-    {
-        using var d=new OpenFileDialog{Filter="Логический RAW с LBA 0|*.img;*.bin;*.raw|Все файлы|*.*"};
-        if(d.ShowDialog(this)!=DialogResult.OK)return;
-        string path=d.FileName;
-        string report=await Task.Run(()=>{
-            using var file=File.OpenRead(path);
-            if(file.Length<2048||file.Length%512!=0)throw new IOException("Требуется непрерывный логический RAW с LBA 0, без OOB.");
-            byte[] bytes=new byte[(int)Math.Min(file.Length,4*1024*1024)];
-            file.ReadExactly(bytes);return BootArea.Inspect(bytes);
-        });
-        Append(report+"\r\n");
     }
     async Task InspectLegacyEcc()
     {
@@ -1401,7 +1258,6 @@ internal sealed partial class MainWindow : Form
         var r=await Task.Run(()=>BackupRecord.Open(root));
         if(r.Model!=model)throw new IOException("Модель копии не совпадает.");
         await Task.Run(()=>r.Verify(root));
-        if(!Ask("Извлечь разделы из проверенного файла по согласованной GPT? Это только подготовка, не запись. Для Parameter используйте ручное извлечение."))return;
         string dir=Path.Combine(root,"own-blocks-"+Guid.NewGuid().ToString("N"));
         Append(await Task.Run(()=>DumpExport.Split(Path.Combine(root,"full-dump.img"),dir,s=>Append(s+"\r\n")))+"\r\n");
         Append("Блоки сохранены: "+dir+"\r\nМожно подготовить черновик. Для записи требуется проверенный RecoveryPlan; метаданные копии не дают автоматического разрешения.\r\n");
@@ -1418,11 +1274,11 @@ internal sealed partial class MainWindow : Form
             Append("Не удалось очистить временную папку: "+e.Message+"\r\n");
         }
     }
-    async Task CaptureUnified(bool split,ReadBackend? required=null,bool guided=false,RecoveryIdentity? expected=null)
+    async Task CaptureUnified(bool split,RecoveryIdentity expected)
     {
         string model=SelectedModel();
         using var folder=new FolderBrowserDialog{Description="Локальная папка для логического дампа"};
-        if(folder.ShowDialog(this)!=DialogResult.OK){if(guided)SetOutcome("Сохранение отменено.");return;}
+        if(folder.ShowDialog(this)!=DialogResult.OK){SetOutcome("Сохранение отменено.");return;}
         string dir=Path.Combine(folder.SelectedPath,Models.DirectoryName(model)+"-verified-capture-"+Guid.NewGuid().ToString("N"));
         string temp=Path.Combine(dir,"transport-temp");
         Directory.CreateDirectory(temp);
@@ -1430,7 +1286,7 @@ internal sealed partial class MainWindow : Form
         confirmed.Checked=false;InvalidateUsb();
         try
         {
-            using var session=await OpenReadTransport(temp,required);
+            using var session=await OpenReadTransport(temp);
             if(session.Mode!="Loader")throw new IOException("Сначала нужен рабочий Loader, не MaskROM.");
             var initial=await session.Identity();
             if(expected!=null&&!DeviceDiagnostic.Same(expected,initial))throw new IOException("USB-цель изменилась после подготовки. Начните заново.");
@@ -1439,7 +1295,6 @@ internal sealed partial class MainWindow : Form
             long bytes=(long)initial.Capacity*512;
             long requiredSpace=OperationLimits.CaptureSpace(bytes,split);
             if(new DriveInfo(Path.GetPathRoot(dir)!).AvailableFreeSpace<requiredSpace)throw new IOException("Недостаточно места для дампа.");
-            if(!guided&&!Ask($"{model}: {bytes:N0} байт, транспорт {session.Backend}. Два полных чтения и сравнение. Без записи/стирания. Продолжить?"))return;
             File.WriteAllText(journal,"Model (operator-selected): "+model+"\r\n"+initial.Summary()+"\r\nTransport: "+session.Backend+"; logical LBA 0; no physical NAND/OOB.\r\n"+DeviceDiagnostic.AddressingNotice(initial)+"\r\nCAPTURE START\r\n");
             Append(initial.Summary()+"\r\n");stopRead.Enabled=true;
             async Task Check(){if(!DeviceDiagnostic.Same(initial,await session.Identity()))throw new IOException("USB-цель изменилась.");}
@@ -1468,11 +1323,7 @@ internal sealed partial class MainWindow : Form
             try{Append(await Task.Run(()=>DumpExport.Split(Path.Combine(dir,"full-dump.img"),Path.Combine(dir,"blocks"),s=>Append(s+"\r\n")))+"\r\n");}
             catch(InvalidDataException e){Append("GPT не подтверждена: "+e.Message+"\r\nПолный дамп сохранён; для Parameter используйте отдельные функции.\r\n");}
         }
-        if(!guided&&Ask("Создать локальный ZIP? Дамп может содержать уникальные данные устройства."))
-        {
-            string zip=dir+".zip";await Task.Run(()=>DumpExport.Archive(dir,zip));Append("ZIP: "+zip+"\r\n");
-        }
-        if(guided){SetOutcome("Логический дамп сохранён; два чтения совпали. Физическая полнота NAND не доказана.");ShowJournal(true);}
+        SetOutcome("Логический дамп сохранён; два чтения совпали.");ShowJournal(true);
     }
     async Task SplitExistingDump()
     {
@@ -1526,6 +1377,5 @@ internal sealed partial class MainWindow : Form
         string dir=Path.Combine(folder.SelectedPath,"parameter-blocks-"+Guid.NewGuid().ToString("N")),path=d.FileName;
         Append(await Task.Run(()=>DumpExport.Split(path,dir,x=>Append(x+"\r\n"),parameter,baseLba))+"\r\n"+dir+"\r\n");
     }
-    Task Write()=>RecoverCore(false,true,ReadBackend.RockchipCli);
 
 }

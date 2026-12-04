@@ -76,4 +76,4 @@ foreach ($spec in $specs) {
 $payload = Join-Path $PSScriptRoot 'payload.zip'
 if (Test-Path $payload) { Remove-Item $payload -Force }
 Add-Type -AssemblyName System.IO.Compression.FileSystem
-[IO.Compression.ZipFile]::CreateFromDirectory($stage, $payload)
+[IO.Compression.ZipFile]::CreateFromDirectory($stage, $payload, [IO.Compression.CompressionLevel]::Optimal, $false)
