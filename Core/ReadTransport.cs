@@ -91,6 +91,7 @@ internal sealed class WinUsbReadTransport: IWriteTransport
         ReadTransportSelector.CheckNode(node,WindowsUsbInventory.Scan());
         var current=NativeFlashIdentity.Read(usb);
         if(initial!=null&&current!=initial)throw new IOException("Геометрия или идентификаторы Flash изменились.");
+        if(allowWrite&&(!new LoaderCapabilities(Convert.FromHexString(current.Capability)).ReadLba||!new LoaderCapabilities(Convert.FromHexString(current.Capability)).First4MiB))throw new IOException("Для записи необходим полный набор флагов адресации.");
         initial=current;
         return new RecoveryIdentity("WinUSB (exclusive session)",current.Geometry.Sectors,current.Geometry.FlashId,current.ChipInfo,new LoaderCapabilities(Convert.FromHexString(current.Capability)));
     });

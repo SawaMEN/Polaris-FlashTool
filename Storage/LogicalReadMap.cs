@@ -1,0 +1,68 @@
+namespace PolarisFlashTool;
+
+// A logical read stability map, not a physical bad-block table or ECC measurement.
+internal static class LogicalReadMap
+{
+    internal const uint MaxRange=32768;
+    internal sealed record Result(uint Completed,uint Total,uint Stable,uint Uniform,uint Padding,uint Mismatch,bool Stopped)
+    {
+        public string Summary()=>$"Логических секторов: {Completed:N0}/{Total:N0}; осталось {Total-Completed:N0}. Диапазонов: совпали {Stable}, однородные 00/FF {Uniform}, заполнитель CC {Padding}, различия {Mismatch}. {(Stopped?"Проверка остановлена.":"Проверка завершена.")} Физические Bad Blocks и ECC не измерены.";
+    }
+    internal static async Task<Result> Scan(uint capacity,uint chunk,Func<uint,uint,Task<byte[]>> read,Func<Task> identity,Func<bool> cancelled,TextWriter report,Action<uint,uint> progress)
+    {
+        if(capacity==0||chunk==0||chunk>MaxRange)throw new IOException("Недопустимый диапазон карты.");
+        uint done=0,stable=0,uniform=0,padding=0,mismatch=0;
+        bool stopped=false;
+        report.WriteLine("start_lba,sectors,state,sha256_first,sha256_second");
+        while(done<capacity)
+        {
+            if(cancelled()){stopped=true;break;}
+            uint count=Math.Min(chunk,capacity-done);
+            byte[] a,b;
+            try
+            {
+                await identity();a=await read(done,count);
+                if(cancelled())throw new OperationCanceledException();
+                b=await read(done,count);await identity();
+                if(a.Length!=count*512L||b.Length!=a.Length)throw new IOException("Неполный ответ.");
+            }
+            catch(OperationCanceledException){stopped=true;break;}
+            catch(Exception e)
+            {
+                report.WriteLine($"{done},{count},transport_error,,");
+                report.WriteLine("# "+e.Message.Replace('\r',' ').Replace('\n',' '));
+                stopped=true;break; // no retry, no commands after a transport error
+            }
+            string state;
+            if(!a.AsSpan().SequenceEqual(b)){state="mismatch";mismatch++;}
+            else if(a.All(x=>x==0xcc)){state="padding_cc";padding++;}
+            else if(a.All(x=>x==0)||a.All(x=>x==255)){state="uniform_00_ff";uniform++;}
+            else{state="stable";stable++;}
+            report.WriteLine($"{done},{count},{state},{DeviceDiagnostic.Digest(a)},{DeviceDiagnostic.Digest(b)}");
+            done+=count;progress(done,capacity);
+            if(state=="mismatch"){stopped=true;break;}
+        }
+        var result=new Result(done,capacity,stable,uniform,padding,mismatch,stopped);
+        report.WriteLine("# "+result.Summary());report.Flush();return result;
+    }
+    internal static void SelfTest()
+    {
+        using var report=new StringWriter();
+        byte[] Read(uint lba,uint n)
+        {
+            byte[] data=new byte[checked((int)n*512)];
+            if(lba==0)data[0]=1;else if(lba==2)Array.Fill(data,(byte)0xcc);
+            return data;
+        }
+        var r=Scan(5,2,(a,n)=>Task.FromResult(Read(a,n)),()=>Task.CompletedTask,()=>false,report,(_,_)=>{}).GetAwaiter().GetResult();
+        if(r.Completed!=5||r.Stable!=1||r.Padding!=1||r.Uniform!=1||r.Stopped||!report.ToString().Contains("2,2,padding_cc"))throw new Exception("Logical map classification");
+        int calls=0;
+        r=Scan(10,2,(a,n)=>{calls++;throw new IOException("transport");},()=>Task.CompletedTask,()=>false,TextWriter.Null,(_,_)=>{}).GetAwaiter().GetResult();
+        if(!r.Stopped||r.Completed!=0||calls!=1)throw new Exception("Logical map retried after error");
+        r=Scan(10,2,(a,n)=>Task.FromResult(new byte[checked((int)n*512)]),()=>Task.CompletedTask,()=>true,TextWriter.Null,(_,_)=>{}).GetAwaiter().GetResult();
+        if(!r.Stopped||r.Completed!=0)throw new Exception("Logical map cancellation");
+        int pass=0;
+        r=Scan(10,2,(a,n)=>{var b=new byte[checked((int)n*512)];b[0]=(byte)++pass;return Task.FromResult(b);},()=>Task.CompletedTask,()=>false,TextWriter.Null,(_,_)=>{}).GetAwaiter().GetResult();
+        if(!r.Stopped||r.Mismatch!=1||r.Completed!=2||pass!=2)throw new Exception("Logical map mismatch");
+    }
+}

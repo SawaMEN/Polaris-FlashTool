@@ -8,7 +8,7 @@ internal static class Program
 {
     [STAThread] static void Main(string[] args)
     {
-        if(args.Length>=1&&args[0]=="--self-test"){try{RecoveryPackage.SelfTest();RockUsbProtocol.SelfTest();FlashGeometry.SelfTest();PermanentLoader.SelfTest();PartitionLayout.SelfTest();SparseImage.SelfTest();BootArea.SelfTest();ComLogExport.SelfTest();PhysicalNand.SelfTest();RockchipContainer.SelfTest();RecoveryPlan.SelfTest();MaskromBoot.SelfTest();NewIdb.SelfTest();DonorArchive.SelfTest();DonorPlugins.SelfTest();Models.SelfTest();LoaderCatalog.SelfTest();CliBootState.SelfTest();ParameterDump.SelfTest();OperationLimits.SelfTest();LegacyIdbReader.SelfTest();DeviceDiagnostic.SelfTest();CaptureComparison.SelfTest();RecoveryDraft.SelfTest();RawImageGuard.SelfTest();BoundedOutput.SelfTest();WindowsUsbInventory.SelfTest();NativeCapture.SelfTest();DumpExport.SelfTest();ReadTransportSelector.SelfTest();VerifiedWrite.SelfTest();BackupRecord.SelfTest();LegacyIdbEcc.SelfTest();DonorHardwareEvidence.SelfTest();RecoveryHints.SelfTest();CompatibilityReview.SelfTest();FirmwareConfiguration.SelfTest();Environment.ExitCode=0;}catch(Exception e){if(args.Length==2)File.WriteAllText(args[1],e.ToString());Environment.ExitCode=1;}return;}
+        if(args.Length>=1&&args[0]=="--self-test"){try{RecoveryPackage.SelfTest();RockUsbProtocol.SelfTest();FlashGeometry.SelfTest();PermanentLoader.SelfTest();PartitionLayout.SelfTest();SparseImage.SelfTest();BootArea.SelfTest();ComLogExport.SelfTest();PhysicalNand.SelfTest();RockchipContainer.SelfTest();RecoveryPlan.SelfTest();MaskromBoot.SelfTest();NewIdb.SelfTest();DonorArchive.SelfTest();DonorPlugins.SelfTest();Models.SelfTest();LoaderCatalog.SelfTest();CliBootState.SelfTest();ParameterDump.SelfTest();OperationLimits.SelfTest();LegacyIdbReader.SelfTest();DeviceDiagnostic.SelfTest();LogicalReadMap.SelfTest();CaptureComparison.SelfTest();RecoveryDraft.SelfTest();RawImageGuard.SelfTest();BoundedOutput.SelfTest();WindowsUsbInventory.SelfTest();NativeCapture.SelfTest();DumpExport.SelfTest();ReadTransportSelector.SelfTest();VerifiedWrite.SelfTest();BackupRecord.SelfTest();LegacyIdbEcc.SelfTest();DonorHardwareEvidence.SelfTest();RecoveryHints.SelfTest();CompatibilityReview.SelfTest();FirmwareConfiguration.SelfTest();Environment.ExitCode=0;}catch(Exception e){if(args.Length==2)File.WriteAllText(args[1],e.ToString());Environment.ExitCode=1;}return;}
         if(args.Length>=1&&(args[0]=="--asset-test"||args[0]=="--full-asset-test"))
         {
             try{EmbeddedAssetAudit.Check(args[0]=="--full-asset-test");Environment.ExitCode=0;}
@@ -224,7 +224,7 @@ internal sealed partial class MainWindow : Form
         if(d.ShowDialog(this)==DialogResult.OK)File.WriteAllText(d.FileName,log.Text);
         return Task.CompletedTask;
     }
-    void InvalidateUsb(){location=null;usbMode=null;cliUsbPlugCandidate=false;liveCapacity=0;connectionReady=false;usbStatus.Text="Режим не проверен";if(!busy)RefreshActionState();}
+    void InvalidateUsb(){location=null;usbMode=null;cliUsbPlugCandidate=false;liveCapacity=0;connectionReady=false;preparedIdentity=null;usbStatus.Text="Режим не проверен";if(!busy)RefreshActionState();}
     protected override void WndProc(ref Message m)
     {
         base.WndProc(ref m);
@@ -355,7 +355,8 @@ internal sealed partial class MainWindow : Form
         {
             if(readStopRequested)throw new OperationCanceledException();
             if(sectors==0||sectors>65536)throw new IOException("Диапазон чтения превышает лимит.");
-            await Identity();
+            var current=await Identity();
+            if((ulong)lba+sectors>current.Capacity)throw new IOException("Диапазон вне Flash.");
             string path=Path.Combine(temp,$"range-{index++}.img");
             await ReadRaw(lba,sectors,path);
             await Identity();
@@ -791,7 +792,23 @@ internal sealed partial class MainWindow : Form
         uint lba=Number(start.Text),sectors=Number(count.Text);Range(lba,sectors);
         using var d=new SaveFileDialog{Filter="RAW image|*.img",FileName="backup_"+lba.ToString("X")+".img"};
         if(d.ShowDialog(this)!=DialogResult.OK)return;
-        await RequireFlash();await ReadRaw(lba,sectors,d.FileName);Append("SHA256: "+await Hash(d.FileName)+"\r\n");
+        var expected=preparedIdentity??throw new IOException("Сначала подключитесь.");
+        string temp=Path.Combine(Path.GetTempPath(),"Polaris-manual-"+Guid.NewGuid().ToString("N"));Directory.CreateDirectory(temp);
+        try
+        {
+            using var session=await OpenReadTransport(temp,ReadBackend.RockchipCli);
+            var id=await session.Identity();
+            if(!DeviceDiagnostic.Same(expected,id)||(ulong)lba+sectors>id.Capacity)throw new IOException("USB-цель или диапазон изменились.");
+            if(sectors>session.ChunkSectors)throw new IOException("Для ручного чтения выберите до 32768 секторов или используйте полный дамп.");
+            byte[] bytes=await session.Read(lba,sectors);
+            if(bytes.Length!=sectors*512L||!DeviceDiagnostic.Same(id,await session.Identity()))throw new IOException("Чтение не подтверждено.");
+            using(var output=new FileStream(d.FileName+".partial",FileMode.CreateNew,FileAccess.Write,FileShare.None)){await output.WriteAsync(bytes);output.Flush(true);}
+            if(await Hash(d.FileName+".partial")!=DeviceDiagnostic.Digest(bytes))throw new IOException("SHA256 файла не совпал.");
+            File.Move(d.FileName+".partial",d.FileName);
+            Append("SHA256: "+DeviceDiagnostic.Digest(bytes)+"\r\n");
+        }
+        finally{try{Directory.Delete(temp,true);}catch(IOException){}catch(UnauthorizedAccessException){}}
+
     }
     async Task InspectPackage()
     {
@@ -921,25 +938,24 @@ internal sealed partial class MainWindow : Form
     }
     async Task InspectDeviceGpt()
     {
-        uint cap=await ProbeFlash();
-        capacity.Text=N(cap);
-        string? loc=location;
-        string dir=Path.Combine(Path.GetTempPath(),"Polaris-GPT-"+Guid.NewGuid().ToString("N"));
-        Directory.CreateDirectory(dir);
+        var expected=preparedIdentity??throw new IOException("Сначала подключитесь.");
+        string dir=Path.Combine(Path.GetTempPath(),"Polaris-GPT-"+Guid.NewGuid().ToString("N"));Directory.CreateDirectory(dir);
         try
         {
-            int number=0;
+            using var session=await OpenReadTransport(dir);
+            var identity=await session.Identity();
+            if(!DeviceDiagnostic.Same(expected,identity)||!DeviceDiagnostic.CanRead(identity))throw new IOException("USB-цель изменилась.");
+            capacity.Text=N(identity.Capacity);
             async Task<byte[]> Reader(uint lba,uint sectors)
             {
-                if(location!=loc)throw new IOException("USB-цель изменилась.");
-                string file=Path.Combine(dir,$"range-{number++}.img");
-                await ReadRaw(lba,sectors,file);
-                return await File.ReadAllBytesAsync(file);
+                if(!DeviceDiagnostic.Same(identity,await session.Identity()))throw new IOException("USB-цель изменилась.");
+                byte[] bytes=await session.Read(lba,sectors);
+                if(bytes.Length!=sectors*512L||!DeviceDiagnostic.Same(identity,await session.Identity()))throw new IOException("Неполное чтение или смена USB.");
+                return bytes;
             }
-            string report=await PartitionLayout.InspectGpt(cap,Reader);
-            Append(report+"\r\n");
+            Append(await PartitionLayout.InspectGpt(identity.Capacity,Reader)+"\r\n");
         }
-        finally{Directory.Delete(dir,true);}
+        finally{try{Directory.Delete(dir,true);}catch(IOException){}catch(UnauthorizedAccessException){}}
     }
     async Task InspectDumpGpt()
     {

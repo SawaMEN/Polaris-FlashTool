@@ -493,6 +493,7 @@ internal sealed partial class MainWindow
         deviceActions.Controls.Add(DeviceButton("Диагностика",DiagnoseDevice,primary:true));
         deviceActions.Controls.Add(DeviceButton("Резервная копия",RunWizard));
         deviceActions.Controls.Add(DeviceButton("Совместимость",CheckCompatibility));
+        deviceActions.Controls.Add(DeviceButton("Проверка памяти",ScanLogicalMemory));
         deviceActions.Controls.Add(ForRecovery(DeviceButton("Восстановление",()=>RecoverCore(true),recheck:false)));
         Hint(operation,"Работа с сохранёнными файлами доступна независимо от подключения — «Файлы и инструменты».");
 
@@ -549,7 +550,7 @@ internal sealed partial class MainWindow
         var dumpActions=CardActions(Card(advanced,"Полный дамп без извлечения разделов"));
         dumpActions.Controls.Add(DeviceButton("Сохранить RAW",()=>CaptureUnified(false,guided:true,expected:preparedIdentity)));
         var liveLayout=CardActions(Card(advanced,"Разметка подключённого устройства"));
-        liveLayout.Controls.Add(DeviceButton("GPT: проверка USB",InspectDeviceGpt,ReadBackend.RockchipCli));
+        liveLayout.Controls.Add(DeviceButton("GPT: проверка USB",InspectDeviceGpt));
         liveLayout.Controls.Add(DeviceButton("Сохранить загрузочную область (логическая)",InspectBootUsb));
         liveLayout.Controls.Add(DeviceButton("IDB: читать 528 байт",CaptureLegacyIdb,ReadBackend.WinUsb));
         Group(advanced,"Разметка и сравнение файлов",("Проверить дамп на 0xCC",InspectDumpIntegrity),("GPT: анализ дампа",InspectDumpGpt),("GPT: файлы ремонта",ExportGptRepair),
@@ -558,8 +559,10 @@ internal sealed partial class MainWindow
         Group(advanced,"Образы и черновики",("Анализ IMG",InspectSingleImage),("Sparse → RAW",ConvertSparse),("Rockchip: анализ",()=>InspectRockchip(false)),
             ("Rockchip: распаковать",()=>InspectRockchip(true)),("Редактор черновика",EditDraft),("Проверить пакет",InspectPackage));
         liveLayout.Controls.Add(DeviceButton("Проверить черновик на устройстве",CheckDraft,ReadBackend.RockchipCli));
-        Group(advanced,"NAND, OOB и ECC",("Карта маркеров",()=>InspectPhysicalNand(false)),("Сравнить NAND",()=>InspectPhysicalNand(true)),
+        Group(advanced,"NAND, OOB и ECC",("Карта маркеров файла",()=>InspectPhysicalNand(false)),("Сравнить NAND",()=>InspectPhysicalNand(true)),
             ("Разделить data/OOB",()=>InspectPhysicalNand(false,true)),("Legacy BCH",InspectLegacyEcc));
+        var nandCard=advanced.Controls.OfType<FlowLayoutPanel>().Last(x=>Equals(x.Tag,"card"));
+        CardActions(nandCard).Controls.Add(DeviceButton("Карта логического чтения USB",ScanLogicalMemory));
         Group(advanced,"Загрузочная область",("IDB: анализ",InspectBootDump),("IDB: legacy IMG",ExportLegacyIdb),("IDB: новый IMG",ExportNewIdb));
         var guarded=Card(advanced,"Проверенные операции записи","Требуется аппаратный профиль. Без него запись заблокирована.");
         guarded.Controls.Add(confirmed);var writes=CardActions(guarded);writes.Controls.Add(ForRecovery(DeviceButton("Записать проверенный раздел",()=>activeBackend==ReadBackend.WinUsb?NativeWrite():Write(),recheck:false)));writes.Controls.Add(ForRecovery(DeviceButton("Постоянный Loader",InstallPermanentLoader,ReadBackend.RockchipCli,recheck:false)));

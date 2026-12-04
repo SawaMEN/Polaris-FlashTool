@@ -12,8 +12,7 @@ internal sealed record NativeFlashIdentity(FlashGeometry Geometry,string ChipInf
         if(chip.Length!=16||chip.All(b=>b==0)||chip.All(b=>b==255)||cap.Length!=8)
             throw new IOException("Недостоверный ChipInfo / Capability.");
         var c=new LoaderCapabilities(cap);
-        if(!c.DirectLba||!c.ReadLba||!c.First4MiB)
-            throw new IOException("Loader не подтвердил прямое чтение всей логической области.");
+        if(!c.DirectLba)throw new IOException("Loader не заявил Direct LBA.");
         return new(g,Convert.ToHexString(chip),Convert.ToHexString(cap));
     }
     public string Summary()=>Geometry.Summary()+"\r\nChipInfo: "+ChipInfo+"\r\nCapability: "+Capability;
