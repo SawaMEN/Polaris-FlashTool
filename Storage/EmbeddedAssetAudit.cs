@@ -18,6 +18,8 @@ internal static class EmbeddedAssetAudit
             if(!Convert.ToHexString(SHA256.HashData(data)).Equals(sha,StringComparison.OrdinalIgnoreCase))throw new IOException("Payload SHA256 mismatch: "+name);
         }
         foreach(var l in LoaderCatalog.Choices)Verify("loaders/"+l.File,l.Bytes,l.Sha256);
+        var candidate=LoaderCatalog.ForumCandidate;
+        if(zip.Entries.Any(e=>e.FullName.Replace('\\','/')=="loaders/"+candidate.File)||Environment.GetEnvironmentVariable("POLARIS_REQUIRE_FORUM_LOADER")=="1")Verify("loaders/"+candidate.File,candidate.Bytes,candidate.Sha256);
         foreach(string model in new[]{"PVCR-5004","PVCR-6001"})Entry("donors/"+model+"/catalog.json");
         var driverFiles = zip.Entries
             .Where(e => e.Name.Length != 0 && e.FullName.Replace('\\', '/').StartsWith("driver/", StringComparison.OrdinalIgnoreCase))

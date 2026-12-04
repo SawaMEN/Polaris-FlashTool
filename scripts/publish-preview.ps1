@@ -32,12 +32,15 @@ if ($env:POLARIS_REQUIRE_FULL_ASSETS -eq '1') {
     $title = 'Polaris Flash Tool — Windows x64'
     $assets = 'Встроены Rockchip Upgrade Tool, два RAM Loader и донорские образы PVCR 5004/6001.'
 }
+$forumPath = Join-Path $root 'loaders/rk3308_loader_v2.11.143.bin'
+if (Test-Path -LiteralPath $forumPath -PathType Leaf) { $assets += ' Также встроен экспериментальный RAM Loader 2.11.143 (UART2 со слов автора).' }
+else { $assets += ' Loader 2.11.143 автоматически распознаётся рядом с EXE; в этой сборке он не встроен.' }
 $notes = @"
 Версия: $version
 
 Скачайте PolarisFlashTool.exe и запустите. Драйвер Rockusb 5.14 устанавливается кнопкой «Установить драйвер». $assets
 
-Тестовая версия. Аппаратная совместимость и восстановление ещё не подтверждены. Оригинальная прошивка PVCR 5003 отсутствует.
+Тестовая версия. Аппаратная совместимость и восстановление ещё не подтверждены. Проверенные оригинальные пакеты восстановления PVCR 5001 и 5003 отсутствуют.
 
 SHA-256: $hash
 

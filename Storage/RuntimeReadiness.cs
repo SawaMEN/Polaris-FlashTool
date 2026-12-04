@@ -25,6 +25,11 @@ internal static class RuntimeReadiness
             LoaderCatalog.Validate(input,choice);
             Pass("RAM Loader",choice.File+"; SHA256 и структура проверены");
         }
+        var forum=LoaderCatalog.ForumCandidate;
+        string forumPath=Path.Combine(assets.Loader,forum.File);
+        if(File.Exists(forumPath)){using var input=File.OpenRead(forumPath);LoaderCatalog.Validate(input,forum);Pass("RAM Loader",forum.File+"; SHA256 и структура проверены");}
+        else if(Environment.GetEnvironmentVariable("POLARIS_REQUIRE_FORUM_LOADER")=="1")throw new IOException("Required Loader 2.11.143 absent.");
+        else Warn("RAM Loader 2.11.143","не встроен; возможна автоматическая загрузка из папки EXE");
         foreach(string model in new[]{"PVCR 5004","PVCR 6001"})
         {
             string key=Models.DirectoryName(model),dir=Models.DirectoryFor(assets.Donors,model);

@@ -12,8 +12,33 @@ internal static class LoaderCatalog
     public static IReadOnlyList<LoaderChoice> Choices {get;}=Array.AsReadOnly(new[]{
         new LoaderChoice("rk3308_loader_ddr589MHz_uart0_m0_v2.06.136sd.bin","bea6d295ca0f061e83eb98a3033eaa0f71ab6b84f9445aecb44fcf0b4b8e30dd",280910,"RK3308 2022 / DDR589 (кандидат)",false),
         new LoaderChoice("rk3308_loader_uart0_m0_emmc_port_support_sd_20190717.bin","3b9b65f1a9e5811f006384ed2c5631665dd21739697ac1854634596019c8000b",260430,"RK3308 2019 / eMMC (не подошёл 5003)",true)});
-    // Forum-supplied candidate, not bundled, not a permanent loader profile.
-    public static LoaderChoice ForumCandidate {get;}=new("rk3308_loader_v2.11.143.bin","91faec95fa7cc4134ac288dfe7bf7400a06c16196a0e047a1eef8263dda67a31",358734,"RK3308 2.11.143 / UART2 (со слов автора; локальный)",false);
+    // Optional forum-supplied RAM candidate; never a permanent loader profile.
+    public static LoaderChoice ForumCandidate {get;}=new("rk3308_loader_v2.11.143.bin","91faec95fa7cc4134ac288dfe7bf7400a06c16196a0e047a1eef8263dda67a31",358734,"RK3308 2.11.143 (UART2 со слов автора)",false);
+    public static LoaderChoice Recommended(string? model,bool forumAvailable)=>
+        model=="PVCR 5001"&&forumAvailable?ForumCandidate:Choices[0];
+
+    // Check exactly the embedded or adjacent file, never download arbitrary binaries.
+    public static string? LocateForumLoader(string embeddedDirectory,string? applicationDirectory,Action<string> report)
+    {
+        foreach(string? root in new[]{embeddedDirectory,applicationDirectory})
+        {
+            if(string.IsNullOrEmpty(root))continue;
+            string path=Path.Combine(root,ForumCandidate.File);
+            if(!File.Exists(path))continue;
+            try
+            {
+                using var input=File.OpenRead(path);
+                Validate(input,ForumCandidate);
+                report("Loader 2.11.143: размер, SHA256, CRC и стадии проверены: "+path);
+                return path;
+            }
+            catch(Exception e) when(e is IOException or UnauthorizedAccessException or InvalidDataException)
+            {
+                report("Loader 2.11.143 отклонён: "+e.Message);
+            }
+        }
+        return null;
+    }
     public static RamBootPlan Validate(Stream input,LoaderChoice choice)
     {
         if(input.Length!=choice.Bytes)throw new IOException("Размер Loader не совпадает.");
@@ -26,9 +51,14 @@ internal static class LoaderCatalog
     {
         using var resource=Assembly.GetExecutingAssembly().GetManifestResourceStream("PolarisFlashTool.payload.zip")??throw new IOException("Payload absent.");
         using var zip=new ZipArchive(resource,ZipArchiveMode.Read);
-        foreach(var choice in Choices)
+        if(Recommended("PVCR 5001",true)!=ForumCandidate||Recommended("PVCR 5001",false)!=Choices[0]||
+            Recommended("PVCR 5003",true)!=Choices[0]||Recommended(null,true)!=Choices[0])
+            throw new Exception("Unsafe loader recommendation.");
+        foreach(var choice in Choices.Append(ForumCandidate))
         {
-            var entry=zip.Entries.SingleOrDefault(e=>e.FullName.Replace('\\','/')=="loaders/"+choice.File)??throw new IOException("Embedded loader absent: "+choice.File);
+            var entry=zip.Entries.SingleOrDefault(e=>e.FullName.Replace('\\','/')=="loaders/"+choice.File);
+            if(entry==null&&choice==ForumCandidate&&Environment.GetEnvironmentVariable("POLARIS_REQUIRE_FORUM_LOADER")!="1")continue;
+            if(entry==null)throw new IOException("Embedded loader absent: "+choice.File);
             using var stream=entry.Open();using var buffer=new MemoryStream();stream.CopyTo(buffer);buffer.Position=0;
             var plan=Validate(buffer,choice);
             if(plan.Parts.Count!=2||plan.Parts[0].Request!=0x471||plan.Parts[1].Request!=0x472)throw new Exception("Unexpected real loader stages.");

@@ -28,6 +28,20 @@ internal sealed partial class MainWindow
     bool advancedVisible,operationOutcomeSet;
     RecoveryIdentity? preparedIdentity;
     string? localForumLoader;
+    readonly Label loaderStatus=new(){AutoSize=true,MaximumSize=new Size(650,0)};
+    void UpdateLoaderStatus()
+    {
+        var choice=loaderSelect.SelectedItem as LoaderChoice;
+        loaderStatus.Text=choice==LoaderCatalog.ForumCandidate?"RAM Loader: 2.11.143 • кандидат (совместимость не подтверждена)":
+            (modelSelect.SelectedItem as string)=="PVCR 5001"&&localForumLoader==null?"RAM Loader: стандартный; 2.11.143 отсутствует в комплекте":
+            "RAM Loader: "+(choice?.Label??"автоматический выбор");
+    }
+    void DiscoverForumLoader()
+    {
+        if(localForumLoader!=null)return;
+        localForumLoader=LoaderCatalog.LocateForumLoader(assets.Loader,assets.OwnedRoot!=null?AppContext.BaseDirectory:null,s=>Append(s+"\r\n"));
+        if(localForumLoader!=null&&!loaderSelect.Items.Contains(LoaderCatalog.ForumCandidate))loaderSelect.Items.Add(LoaderCatalog.ForumCandidate);
+    }
     async Task ImportForumLoader()
     {
         using var dialog=new OpenFileDialog{Title="Добавить Loader 2.11.143",Filter="Rockchip Loader|*.bin"};
@@ -212,7 +226,7 @@ internal sealed partial class MainWindow
         string model=SelectedModel();
         preparedIdentity=null;connectionReady=false;
         lastAdvice=null;
-        // Respect the explicitly selected candidate, including a validated local Loader.
+        // Respect the explicitly selected candidate, including a validated embedded or adjacent Loader.
         // Never automatically retry with another loader or write a permanent one.
         var nodes=await Task.Run(WindowsUsbInventory.Scan);
         usbState=RecoveryHints.Classify(nodes);
@@ -251,6 +265,19 @@ internal sealed partial class MainWindow
             byte[] first=await session.Read(0,sectors),second=await session.Read(0,sectors);
             if(first.Length!=sectors*512L||!first.AsSpan().SequenceEqual(second)||!DeviceDiagnostic.Same(identity,await session.Identity()))
                 throw new IOException("Повторное чтение памяти не совпало.");
+            // Detect the known 0xCC padding failure before reading hundreds of MiB.
+            const uint tailSectors=RawImageGuard.PaddingThreshold/512;
+            if(identity.Capacity>=tailSectors)
+            {
+                uint tailStart=identity.Capacity-tailSectors;
+                var tail=await session.Read(tailStart,tailSectors);
+                var repeated=await session.Read(tailStart,tailSectors);
+                if(tail.Length!=RawImageGuard.PaddingThreshold||!tail.AsSpan().SequenceEqual(repeated)||
+                    !DeviceDiagnostic.Same(identity,await session.Identity()))
+                    throw new IOException("Повторное чтение конца памяти не совпало.");
+                using var sample=new MemoryStream(tail,false);
+                RawImageGuard.RejectPadding(sample);
+            }
             var current=await Task.Run(WindowsUsbInventory.Scan);
             if(ReadTransportSelector.Select(current)!=backend)throw new IOException("Транспорт изменился.");
             nodeSnapshot=NodeKey(current);
@@ -349,7 +376,7 @@ internal sealed partial class MainWindow
         var main=CardActions(connect);
         wizardAction=ForModel(Primary("Диагностика и резервная копия",RunWizard));main.Controls.Add(wizardAction);
         main.Controls.Add(Make("Как подключить",ConnectionHelp));
-        main.Controls.Add(Make("Добавить Loader 2.11.143",ImportForumLoader));
+        loaderStatus.ForeColor=Muted;connect.Controls.Add(loaderStatus);
         Hint(connect,"Драйвер и режим USB определяются автоматически. При необходимости программа предложит установить драйвер и загрузить временный Loader. Запись памяти не выполняется.");
         var quick=Card(home,"После резервного копирования","Восстановление доступно только с проверенным пакетом для точной модели и платы.");
         CardActions(quick).Controls.Add(Make("Открыть восстановление",()=>{ShowPage(2);return Task.CompletedTask;}));
@@ -392,6 +419,7 @@ internal sealed partial class MainWindow
         var diagnostics=CardActions(Card(advanced,"Диагностика и драйвер"));
         diagnostics.Controls.Add(ForModel(Make("Полный отчёт диагностики",DiagnoseDevice)));
         diagnostics.Controls.Add(Make("Установить драйвер",InstallDriver));
+        diagnostics.Controls.Add(Make("Импорт Loader 2.11.143",ImportForumLoader));
         diagnostics.Controls.Add(ForModel(Make("Подготовить подключение",PrepareConnection)));
         var setup=Card(advanced,"Загрузчик и параметры USB");
         loaderSelect.Width=300;loaderSelect.Items.AddRange(LoaderCatalog.Choices.Cast<object>().ToArray());loaderSelect.SelectedIndex=0;
@@ -414,19 +442,20 @@ internal sealed partial class MainWindow
         var guarded=Card(advanced,"Проверенные операции записи","Требуется аппаратный профиль. Без него запись заблокирована.");
         guarded.Controls.Add(confirmed);var writes=CardActions(guarded);writes.Controls.Add(ForRecovery(Make("Раздел (CLI)",Write)));writes.Controls.Add(ForRecovery(Make("Раздел (WinUSB)",NativeWrite)));writes.Controls.Add(ForRecovery(Make("Постоянный Loader",InstallPermanentLoader)));
         // No redundant arbitrary image input: writes use reviewed packages only.
-        loaderSelect.SelectedIndexChanged+=(_,_)=>{confirmed.Checked=false;InvalidateUsb();};
-        modelSelect.SelectedIndexChanged+=(_,_)=>{autoProbedNode=null;lastAdvice=null;confirmed.Checked=false;capacity.Clear();start.Text="0x0";count.Clear();InvalidateUsb();RefreshActionState();};
+        loaderSelect.SelectedIndexChanged+=(_,_)=>{confirmed.Checked=false;InvalidateUsb();UpdateLoaderStatus();};
+        modelSelect.SelectedIndexChanged+=(_,_)=>{autoProbedNode=null;lastAdvice=null;confirmed.Checked=false;capacity.Clear();start.Text="0x0";count.Clear();InvalidateUsb();loaderSelect.SelectedItem=LoaderCatalog.Recommended(modelSelect.SelectedItem as string,localForumLoader!=null);UpdateLoaderStatus();RefreshActionState();};
         foreach(var t in new[]{start,capacity})t.TextChanged+=(_,_)=>confirmed.Checked=false;
         FormClosing+=(_,e)=>{if(busy){e.Cancel=true;MessageBox.Show("Дождитесь завершения операции. Не отключайте USB.");}};
         Shown+=async(_,_)=>{usbTimer.Start();await PollUsb();};
         usbTimer.Tick+=async(_,_)=>await PollUsb();
         FormClosed+=(_,_)=>{usbTimer.Stop();usbTimer.Dispose();};
+        DiscoverForumLoader();UpdateLoaderStatus();
         uiReady=true;RefreshActionState();ShowPage(0);ShowJournal(false);
         Append("Подключите один RK3308. Модель выбирается вручную. Автоматической записи нет.\r\n");
     }
     internal void VerifyConstructedUi()
     {
-        if(pages.Count!=5||navigation.Count!=5||modelSelect.Items.Count!=Models.Supported.Count||loaderSelect.Items.Count!=2||
+        if(pages.Count!=5||navigation.Count!=5||modelSelect.Items.Count!=Models.Supported.Count||loaderSelect.Items.Count!=(localForumLoader==null?LoaderCatalog.Choices.Count:LoaderCatalog.Choices.Count+1)||
             pageIndex!=0||workspace==null||!workspace.Panel2Collapsed)throw new Exception("Unexpected runtime UI.");
     }
     internal static void UiSelfTest()

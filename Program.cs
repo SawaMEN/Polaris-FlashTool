@@ -637,7 +637,7 @@ internal sealed partial class MainWindow : Form
             throw new IOException("Этот Loader уже не подошёл PVCR 5003. Выберите другой.");
         if(choice==LoaderCatalog.ForumCandidate)
         {
-            if(localForumLoader==null)throw new IOException("Сначала добавьте локальный Loader 2.11.143.");
+            if(localForumLoader==null)throw new IOException("Loader 2.11.143 отсутствует. Поместите проверенный файл рядом с EXE или импортируйте в дополнительных инструментах.");
             return (choice,localForumLoader);
         }
         return (choice,Path.Combine(assets.Loader,choice.File));
@@ -661,7 +661,7 @@ internal sealed partial class MainWindow : Form
         var selected=SelectedLoader();
         var plan=await Task.Run(()=>{using var input=File.OpenRead(selected.Path);return LoaderCatalog.Validate(input,selected.Choice);});
         Append(plan.Summary()+"\r\n");
-        if(!Ask("Экспериментальная передача встроенного RAM Loader через WinUSB. Подключите только один RK3308 в MaskROM. Совместимость DDR/NAND не подтверждена. Продолжить?"))return;
+        if(!Ask("Экспериментальная передача RAM Loader через WinUSB: "+selected.Choice.Label+". Подключите только один RK3308 в MaskROM. Совместимость DDR/NAND не подтверждена. Продолжить?"))return;
         confirmed.Checked=false;InvalidateUsb();capacity.Clear();
         await Task.Run(()=>{
             using var usb=WinUsbTransport.OpenSingle(controlOnly:true);

@@ -14,6 +14,10 @@ $loaderSpecs = (Get-Content -Raw (Join-Path $PSScriptRoot 'loaders/catalog.json'
 $loaderFiles = @{}
 foreach ($spec in $loaderSpecs) {
     $file = Join-Path (Join-Path $PSScriptRoot 'loaders') $spec.file
+    if (!(Test-Path -LiteralPath $file -PathType Leaf) -and $spec.optional -eq $true -and $env:POLARIS_REQUIRE_FORUM_LOADER -ne '1') {
+        Write-Host "Optional RAM Loader not supplied: $($spec.file)"
+        continue
+    }
     if (!(Test-Path -LiteralPath $file -PathType Leaf) -or (Get-Item -LiteralPath $file).Length -ne $spec.bytes -or (Get-FileHash -LiteralPath $file -Algorithm SHA256).Hash -ne $spec.sha256) {
         throw "Missing or invalid repository loader: $($spec.file)"
     }
@@ -48,7 +52,7 @@ if ($inf -notmatch "(?im)^\s*DriverVer\s*=.*,\s*$versionPattern\s*$" -or $inf -n
 $loaderStage = Join-Path $stage 'loaders'
 New-Item -ItemType Directory -Force $loaderStage | Out-Null
 Copy-Item (Join-Path $PSScriptRoot 'loaders/catalog.json') $loaderStage
-foreach ($spec in $loaderSpecs) { Copy-Item -LiteralPath $loaderFiles[$spec.file] -Destination (Join-Path $loaderStage $spec.file) }
+foreach ($spec in $loaderSpecs) { if ($loaderFiles.ContainsKey($spec.file)) { Copy-Item -LiteralPath $loaderFiles[$spec.file] -Destination (Join-Path $loaderStage $spec.file) } }
 if (@(Get-ChildItem (Join-Path $stage 'tool') -Filter upgrade_tool.exe -Recurse -File).Count -ne 1) { throw 'Expected one upgrade_tool.exe' }
 # Model-specific reviewed recovery packages; never copy a donor as firmware.
 $firmware = Join-Path $PSScriptRoot 'firmware'

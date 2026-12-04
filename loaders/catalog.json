@@ -17,6 +17,15 @@
       "sha256": "3b9b65f1a9e5811f006384ed2c5631665dd21739697ac1854634596019c8000b",
       "crc32": "eb8a775b",
       "status": "user reported incompatible with PVCR 5003; experimental only"
+    },
+    {
+      "id": "rk3308-forum-211143",
+      "file": "rk3308_loader_v2.11.143.bin",
+      "bytes": 358734,
+      "sha256": "91faec95fa7cc4134ac288dfe7bf7400a06c16196a0e047a1eef8263dda67a31",
+      "crc32": "df155b51",
+      "optional": true,
+      "status": "user-supplied RAM candidate; UART2 reported, hardware compatibility unverified"
     }
   ]
 }
