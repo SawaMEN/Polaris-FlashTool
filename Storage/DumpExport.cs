@@ -33,7 +33,7 @@ internal static class DumpExport
                 string name=$"{records.Count+1:D3}_{safe}.img";
                 long size=(long)p.Sectors*512,left=size;
                 input.Position=(long)p.Start*512;
-                using var dest=new FileStream(Path.Combine(staging,name),FileMode.CreateNew,FileAccess.Write,FileShare.None);
+                using var dest=new FileStream(Path.Combine(staging,name),FileMode.CreateNew,FileAccess.Write,FileShare.None,128*1024,FileOptions.SequentialScan);
                 using var hash=IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
                 while(left>0)
                 {

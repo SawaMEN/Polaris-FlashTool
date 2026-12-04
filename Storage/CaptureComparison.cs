@@ -64,7 +64,7 @@ internal static class CaptureComparison
         {
             string file=Path.Combine(dir,e.File);
             Need((File.GetAttributes(file)&FileAttributes.ReparsePoint)==0,"Ссылка вместо IMG: "+e.File);
-            using var input=new FileStream(file,FileMode.Open,FileAccess.Read,FileShare.Read);
+            using var input=new FileStream(file,FileMode.Open,FileAccess.Read,FileShare.Read,128*1024,FileOptions.SequentialScan);
             Need(input.Length==e.Bytes,"Размер IMG не совпадает: "+e.File);
             var p=Observe(input,e.Name,e.Lba,e.Sectors,scratch);
             Need(p.Sha256.Equals(e.Sha256,StringComparison.OrdinalIgnoreCase),"SHA256 IMG не совпадает: "+e.File);
@@ -74,7 +74,7 @@ internal static class CaptureComparison
     }
     public static async Task<(uint Capacity,IReadOnlyList<ObservedPartition> Parts)> OpenRaw(string path,Action<string>? progress=null)
     {
-        using var input=new FileStream(path,FileMode.Open,FileAccess.Read,FileShare.Read);
+        using var input=new FileStream(path,FileMode.Open,FileAccess.Read,FileShare.Read,128*1024,FileOptions.SequentialScan);
         Need(input.Length>=68*512&&input.Length%512==0&&input.Length/512<=uint.MaxValue,"Нужен полный логический RAW с LBA 0.");
         uint cap=(uint)(input.Length/512);
         async Task<byte[]> Read(uint lba,uint count)

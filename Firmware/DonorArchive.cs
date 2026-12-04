@@ -33,7 +33,7 @@ internal static class DonorArchive
     }
     public static void Verify(string path,DonorCatalog catalog,string? output,Action<string>? progress=null)
     {
-        using var input=new FileStream(path,FileMode.Open,FileAccess.Read,FileShare.Read);
+        using var input=new FileStream(path,FileMode.Open,FileAccess.Read,FileShare.Read,128*1024,FileOptions.SequentialScan);
         using var zip=new ZipArchive(input,ZipArchiveMode.Read);
         VerifyZip(zip,catalog,output,progress);
     }

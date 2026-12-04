@@ -92,7 +92,9 @@ internal sealed partial class MainWindow : Form
     public MainWindow(EmbeddedTools embedded)
     {
         assets=embedded;
-        BuildInterface();
+        SuspendLayout();
+        try{BuildInterface();}
+        finally{ResumeLayout(true);}
     }
     async Task InspectSingleImage()
     {

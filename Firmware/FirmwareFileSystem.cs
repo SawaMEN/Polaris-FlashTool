@@ -15,10 +15,15 @@ internal abstract class FirmwareFileSystem(Stream input):IDisposable
     protected static ushort H(ReadOnlySpan<byte> b,int o)=>BinaryPrimitives.ReadUInt16LittleEndian(b[o..]);
     protected static uint U(ReadOnlySpan<byte> b,int o)=>BinaryPrimitives.ReadUInt32LittleEndian(b[o..]);
     protected static ulong Q(ReadOnlySpan<byte> b,int o)=>BinaryPrimitives.ReadUInt64LittleEndian(b[o..]);
+    protected void ReadAt(ulong pos,Span<byte> destination)
+    {
+        Need(pos<=(ulong)Limit&&(ulong)destination.Length<=(ulong)Limit-pos,"Диапазон вне файловой системы.");
+        input.Position=(long)pos;input.ReadExactly(destination);
+    }
     protected byte[] At(ulong pos,int n)
     {
         Need(n>=0&&pos<=(ulong)Limit&&(ulong)n<=(ulong)Limit-pos,"Диапазон вне файловой системы.");
-        byte[] b=new byte[n];input.Position=(long)pos;input.ReadExactly(b);return b;
+        byte[] b=new byte[n];ReadAt(pos,b);return b;
     }
     protected static string Name(byte[] b)
     {
@@ -54,7 +59,7 @@ internal abstract class FirmwareFileSystem(Stream input):IDisposable
     }
     public static FirmwareFileSystem Open(string path)
     {
-        var s=File.OpenRead(path);
+        var s=new FileStream(path,FileMode.Open,FileAccess.Read,FileShare.Read,64*1024,FileOptions.RandomAccess);
         try
         {
             byte[] magic=new byte[4];s.ReadExactly(magic);s.Position=0;
@@ -68,6 +73,7 @@ internal sealed class Ext2Reader:FirmwareFileSystem
 {
     readonly uint blocks,inodes,first,perGroup,perInode;readonly int bs,inodeSize;
     readonly Dictionary<uint,byte[]> pointerCache=new();
+    readonly Dictionary<ulong,uint> inodeTables=new();
     public override string Format=>"EXT2";
     protected override ulong Root=>2;
     public Ext2Reader(Stream s):base(s)
@@ -87,8 +93,13 @@ internal sealed class Ext2Reader:FirmwareFileSystem
         Need(id>0&&id<=inodes,"Неверный inode.");
         ulong group=(id-1)/perInode,index=(id-1)%perInode;
         Need(group<((ulong)blocks-first+perGroup-1)/perGroup,"Неверная группа inode.");
-        uint table=U(At((ulong)(first+1)*(uint)bs+group*32,32),8);
-        Need(table>=first&&table<blocks&&table!=0,"Неверная таблица inode.");
+        if(!inodeTables.TryGetValue(group,out uint table))
+        {
+            table=U(At((ulong)(first+1)*(uint)bs+group*32,32),8);
+            Need(table>=first&&table<blocks&&table!=0,"Неверная таблица inode.");
+            if(inodeTables.Count>=256)inodeTables.Clear();
+            inodeTables[group]=table;
+        }
         return At((ulong)table*(uint)bs+index*(uint)inodeSize,inodeSize);
     }
     protected override FirmwareFile Describe(ulong id,string path)
@@ -124,7 +135,12 @@ internal sealed class Ext2Reader:FirmwareFileSystem
                 Need(i<capacity,"Размер не помещается в block map.");block=Pointer(U(inode,40+(11+depth)*4),i,depth);
             }
             int n=Math.Min(bs,output.Length-done);
-            if(block!=0)Block(block).AsSpan(0,n).CopyTo(output.AsSpan(done));done+=n;
+            if(block!=0)
+            {
+                Need(block>=first&&block<blocks,"Блок EXT2 вне диапазона.");
+                ReadAt((ulong)block*(uint)bs,output.AsSpan(done,n));
+            }
+            done+=n;
         }
         return output;
     }
@@ -165,7 +181,7 @@ internal sealed class SquashReader:FirmwareFileSystem
         int total=0;
         while(total<max){int n=z.Read(output,total,max-total);if(n==0)break;total+=n;}
         Need(z.ReadByte()==-1,"Распакованный блок превышает лимит.");
-        return output.AsSpan(0,total).ToArray();
+        return total==output.Length?output:output.AsSpan(0,total).ToArray();
     }
     (byte[] Data,ulong Next) Meta(ulong pos)
     {

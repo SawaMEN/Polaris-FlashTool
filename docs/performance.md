@@ -9,3 +9,7 @@
 - No physical benchmark available: Windows CI checks correctness, not RK3308 throughput. No automatic writes, retries or changed firmware trust. Startup still extracts verified embedded assets into a fresh private directory; persistent executable caching intentionally not introduced.
 
 Previous 0.39.4 CI succeeded. Measure real capture and UI responsiveness on the hardware before reporting numerical speedups.
+
+## Firmware browser and application initialization
+
+EXT2 group descriptor cache is scoped to the open read-only image, bounded to 256 groups. Data blocks read directly into the destination buffer instead of allocating and copying one array per block. Bounds checks and inode validation remain. SquashFS returns the existing decompressed buffer when it already has the exact length. Random access file buffering for filesystem browsing, sequential buffering for comparison and export. Initial form construction suspends top-level layout until controls are built. No new executable cache or changes to plugin trust.
