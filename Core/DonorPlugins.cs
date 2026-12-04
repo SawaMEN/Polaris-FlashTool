@@ -25,7 +25,7 @@ internal static class DonorPlugins
     }
     internal static void Verify(string path,DonorPlugin spec)
     {
-        using var input=new FileStream(path,FileMode.Open,FileAccess.Read,FileShare.Read);
+        using var input=new FileStream(path,FileMode.Open,FileAccess.Read,FileShare.Read,128*1024,FileOptions.SequentialScan);
         if(input.Length!=spec.Bytes||!Convert.ToHexString(SHA256.HashData(input)).Equals(spec.Sha256,StringComparison.OrdinalIgnoreCase))
             throw new InvalidDataException("Плагин "+spec.Name+": неверный размер или SHA-256.");
     }
@@ -96,14 +96,17 @@ internal static class DonorPlugins
     }
     internal static async Task CopyVerified(Stream input,string path,DonorPlugin spec,Action<long,long> progress,CancellationToken ct)
     {
-        using var output=new FileStream(path,FileMode.CreateNew,FileAccess.Write,FileShare.None,65536,true);
+        using var output=new FileStream(path,FileMode.CreateNew,FileAccess.Write,FileShare.None,128*1024,FileOptions.Asynchronous|FileOptions.SequentialScan);
         using var hash=IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
-        byte[] buffer=new byte[65536];long done=0;
+        byte[] buffer=new byte[128*1024];long done=0;
+        long lastUpdate=Environment.TickCount64;
         while(true)
         {
             int n=await input.ReadAsync(buffer.AsMemory(),ct);if(n==0)break;
             done+=n;if(done>spec.Bytes)throw new IOException("Архив длиннее ожидаемого.");
-            hash.AppendData(buffer,0,n);await output.WriteAsync(buffer.AsMemory(0,n),ct);progress(done,spec.Bytes);
+            hash.AppendData(buffer,0,n);await output.WriteAsync(buffer.AsMemory(0,n),ct);
+            long now=Environment.TickCount64;
+            if(done==spec.Bytes||now-lastUpdate>=100){progress(done,spec.Bytes);lastUpdate=now;}
         }
         if(done!=spec.Bytes||!Convert.ToHexString(hash.GetHashAndReset()).Equals(spec.Sha256,StringComparison.OrdinalIgnoreCase))
             throw new IOException("Плагин неполный или SHA-256 не совпадает.");

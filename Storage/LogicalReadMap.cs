@@ -34,12 +34,14 @@ internal static class LogicalReadMap
                 stopped=true;break; // no retry, no commands after a transport error
             }
             string state;
-            if(!a.AsSpan().SequenceEqual(b)){state="mismatch";mismatch++;}
-            else if(a.All(x=>x==0xcc)){state="padding_cc";padding++;}
+            bool equal=a.AsSpan().SequenceEqual(b);
+            if(!equal){state="mismatch";mismatch++;}
+            else if(a.AsSpan().IndexOfAnyExcept((byte)0xcc)<0){state="padding_cc";padding++;}
             else if(ContainsCcRun(a)){state="padding_cc_mixed";padding++;}
-            else if(a.All(x=>x==0)||a.All(x=>x==255)){state="uniform_00_ff";uniform++;}
+            else if((a[0]==0||a[0]==255)&&a.AsSpan().IndexOfAnyExcept(a[0])<0){state="uniform_00_ff";uniform++;}
             else{state="stable";stable++;}
-            report.WriteLine($"{done},{count},{state},{DeviceDiagnostic.Digest(a)},{DeviceDiagnostic.Digest(b)}");
+            string hashA=DeviceDiagnostic.Digest(a),hashB=equal?hashA:DeviceDiagnostic.Digest(b);
+            report.WriteLine($"{done},{count},{state},{hashA},{hashB}");
             done+=count;progress(done,capacity);
             if(state=="mismatch"){stopped=true;break;}
         }
@@ -53,14 +55,34 @@ internal static class LogicalReadMap
     }
     internal static bool ContainsCcRun(byte[] bytes)
     {
-        int run=0;
-        foreach(byte b in bytes){if(b==0xcc){if(++run>=RawImageGuard.PaddingThreshold)return true;}else run=0;}
+        // Any run of at least T bytes must contain an aligned T-spaced anchor.
+        // Inspect only candidate anchors, using vectorized span scans for their run.
+        int threshold=RawImageGuard.PaddingThreshold;
+        for(long anchor=threshold-1;anchor<bytes.Length;anchor+=threshold)
+        {
+            int i=(int)anchor;
+            if(bytes[i]!=0xcc)continue;
+            int left=bytes.AsSpan(Math.Max(0,i-threshold+1),Math.Min(threshold,i+1)).LastIndexOfAnyExcept((byte)0xcc);
+            int begin=Math.Max(0,i-threshold+1);
+            int leftRun=i-(left<0?begin-1:begin+left);
+            if(leftRun>=threshold)return true;
+            int need=threshold-leftRun;
+            if(bytes.Length-i-1>=need&&bytes.AsSpan(i+1,need).IndexOfAnyExcept((byte)0xcc)<0)return true;
+        }
         return false;
     }
     internal static void SelfTest()
     {
         byte[] mixed=new byte[RawImageGuard.PaddingThreshold+2];Array.Fill(mixed,(byte)0xcc,1,RawImageGuard.PaddingThreshold);
         if(!ContainsCcRun(mixed)||ContainsCcRun(new byte[RawImageGuard.PaddingThreshold]))throw new Exception("Mixed CC detection");
+        int threshold=RawImageGuard.PaddingThreshold;
+        foreach(int start in new[]{0,1,threshold-1,threshold,threshold+1})
+        {
+            byte[] test=new byte[3*threshold];Array.Fill(test,(byte)0xcc,start,threshold);
+            if(!ContainsCcRun(test))throw new Exception("CC anchor missed");
+            test[start+threshold-1]=0;
+            if(ContainsCcRun(test))throw new Exception("CC short run accepted");
+        }
         if(!BoundaryAddresses(950272).SequenceEqual(new uint[]{0,8192,65472,65536,65600,131072,262144,950208})||!BoundaryAddresses(64).SequenceEqual(new uint[]{0}))throw new Exception("Boundary samples");
         using var report=new StringWriter();
         byte[] Read(uint lba,uint n)

@@ -30,7 +30,7 @@ internal static class RawImageGuard
             {
                 int n=(int)Math.Min(buffer.Length,remaining);
                 remaining-=n;source.Position=remaining;source.ReadExactly(buffer.AsSpan(0,n));
-                int i=n-1;while(i>=0&&buffer[i]==0xcc)i--;
+                int i=buffer.AsSpan(0,n).LastIndexOfAnyExcept((byte)0xcc);
                 count+=n-1-i;if(i>=0)break;
             }
             return count;
@@ -49,7 +49,7 @@ internal static class RawImageGuard
             for(int i=0;i<PaddingThreshold/buffer.Length;i++)
             {
                 source.ReadExactly(buffer);
-                if(Array.Exists(buffer,b=>b!=0xcc))return;
+                if(buffer.AsSpan().IndexOfAnyExcept((byte)0xcc)>=0)return;
             }
             throw new IOException("Подозрительный хвост 0xCC (не менее 1 МиБ). Образ не подтверждён; запись запрещена.");
         }

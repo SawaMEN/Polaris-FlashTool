@@ -33,7 +33,9 @@ internal static class WindowsUsbInventory
         };
         return "Рекомендуемый интерфейс: "+d.Backend+". Наличие драйвера не подтверждает доступ к Flash.";
     }
-    public static IReadOnlyList<WindowsUsbDevice> Scan()
+    public static IReadOnlyList<WindowsUsbDevice> Scan()=>ScanCore(true);
+    internal static IReadOnlyList<WindowsUsbDevice> ScanFast()=>ScanCore(false);
+    static IReadOnlyList<WindowsUsbDevice> ScanCore(bool details)
     {
         IntPtr set=SetupDiGetClassDevsW(IntPtr.Zero,"USB",IntPtr.Zero,0x6);
         if(set==Invalid)throw Error("SetupDiGetClassDevs");
@@ -52,11 +54,11 @@ internal static class WindowsUsbInventory
                 if(!SetupDiGetDeviceInstanceIdW(set,ref d,id,(uint)id.Capacity,out _))throw Error("SetupDiGetDeviceInstanceId");
                 string instance=id.ToString();
                 if(!Target(instance))continue;
-                string description=Property(set,ref d,12);
-                if(description.Length==0)description=Property(set,ref d,0);
+                string description=details?Property(set,ref d,12):"";
+                if(details&&description.Length==0)description=Property(set,ref d,0);
                 string service=Property(set,ref d,4);
                 string provider="",version="",inf="";
-                IntPtr key=SetupDiOpenDevRegKey(set,ref d,1,0,2,0x20019);
+                IntPtr key=details?SetupDiOpenDevRegKey(set,ref d,1,0,2,0x20019):Invalid;
                 if(key!=Invalid&&key!=IntPtr.Zero)
                 {
                     using var safe=new SafeRegistryHandle(key,true);

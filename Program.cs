@@ -276,13 +276,14 @@ internal sealed partial class MainWindow : Form
     }
     bool Ask(string text)=>MessageBox.Show(this,text,"Подтверждение",MessageBoxButtons.YesNo,MessageBoxIcon.Warning,MessageBoxDefaultButton.Button2)==DialogResult.Yes;
     string[] Target(params string[] args)=>location==null?throw new IOException("Сначала найдите USB."):new[]{"-s",location}.Concat(args).ToArray();
-    async Task<string> Run(string[] args,bool check=true)
+    async Task<string> Run(string[] args,bool check=true,bool quietSuccess=false)
     {
         if(cliQuarantined)throw new IOException("Предыдущий процесс CLI не подтвердил завершение. Закройте программу, проверьте USB и процессы Rockchip.");
         var timeout=OperationLimits.ForCommand(args);
         var psi=new ProcessStartInfo(assets.Cli){WorkingDirectory=Path.GetDirectoryName(assets.Cli)!,UseShellExecute=false,RedirectStandardOutput=true,RedirectStandardError=true,CreateNoWindow=true};
         foreach(var a in args)psi.ArgumentList.Add(a);
-        Append("> "+string.Join(" ",args)+"\r\n");
+        string command="> "+string.Join(" ",args)+"\r\n";
+        if(!quietSuccess)Append(command);
         using var p=new Process{StartInfo=psi};
         var output=new BoundedOutput();
         p.OutputDataReceived+=(_,e)=>output.Add(e.Data);p.ErrorDataReceived+=(_,e)=>output.Add(e.Data);
@@ -293,6 +294,7 @@ internal sealed partial class MainWindow : Form
         catch(TimeoutException)
         {
             InvalidateUsb();confirmed.Checked=false;
+            if(quietSuccess)Append(command);
             Append($"Таймаут CLI ({timeout.TotalSeconds:F0} сек.). Автоматического повтора нет.\r\n");
             try
             {
@@ -304,26 +306,28 @@ internal sealed partial class MainWindow : Form
             throw new IOException("CLI превысил таймаут. Результат операции неизвестен; не перезагружайте устройство после незавершённой записи.");
         }
         var snapshot=output.Snapshot();string result=snapshot.Text;
-        Append(result);
+        bool failed=check&&(p.ExitCode!=0||Regex.IsMatch(result,@"(?im)\b(fail(?:ed|ure)?|error|unsuccessful|invalid|not found|no devices?)\b|\bno rockusb\b"));
+        if(!quietSuccess||failed||snapshot.Overflow)
+            Append((quietSuccess?command:"")+result+"\r\nExitCode: "+p.ExitCode+"\r\n");
         if(snapshot.Overflow){InvalidateUsb();confirmed.Checked=false;throw new IOException("CLI превысил лимит вывода. Результат не подтверждён. Повтор записи запрещён.");}
-        Append("ExitCode: "+p.ExitCode+"\r\n");
-        if(check&&(p.ExitCode!=0||Regex.IsMatch(result,@"(?im)\b(fail(?:ed|ure)?|error|unsuccessful|invalid|not found|no devices?)\b|\bno rockusb\b")))
+        if(failed)
         {
             InvalidateUsb();confirmed.Checked=false;throw new IOException($"CLI: {string.Join(" ",args.Take(args.Length>2&&args[0]=="-s"?3:1))}, код {p.ExitCode}. Продолжение остановлено; автоматического повтора нет.");
         }
         return result;
     }
-    async Task Identify(bool invalidate=true)
+    async Task Identify(bool invalidate=true,bool quiet=false)
     {
         if(invalidate)InvalidateUsb();
-        string output=await Run(new[]{"ld"});
+        string output=await Run(new[]{"ld"},quietSuccess:quiet);
         var devices=Regex.Matches(output,@"(?im)^\s*DevNo\s*=.*$").Cast<Match>().Select(x=>x.Value).ToArray();
         if(devices.Length!=1)throw new IOException("Нужен ровно один Rockchip с распознаваемой строкой DevNo.");
         string d=devices[0];
         if(!Regex.IsMatch(d,@"(?i)Vid\s*=\s*(?:0x)?2207\b")||!Regex.IsMatch(d,@"(?i)Pid\s*=\s*(?:0x)?330e\b")||!Regex.IsMatch(d,@"(?i)\b(Maskrom|Loader)\b"))throw new IOException("Не подтверждён RK3308 2207:330E.");
         var m=Regex.Match(d,@"(?i)LocationID\s*=\s*(\S+)");
         if(!m.Success)throw new IOException("Нет LocationID; безопасный выбор невозможен.");
-        location=m.Groups[1].Value.TrimEnd(',');usbMode=Regex.IsMatch(d,@"(?i)\bMaskrom\b")?"MaskROM":"Loader";cliUsbPlugCandidate=CliBootState.IsUsbPlugCandidate(d);usbStatus.Text="USB: RK3308 / "+usbMode+(cliUsbPlugCandidate?" (USB plug, требуется проверка)":"");Append("Цель: "+d.Trim()+"\r\n");
+        location=m.Groups[1].Value.TrimEnd(',');usbMode=Regex.IsMatch(d,@"(?i)\bMaskrom\b")?"MaskROM":"Loader";cliUsbPlugCandidate=CliBootState.IsUsbPlugCandidate(d);
+        if(!quiet){usbStatus.Text="USB: RK3308 / "+usbMode+(cliUsbPlugCandidate?" (USB plug, требуется проверка)":"");Append("Цель: "+d.Trim()+"\r\n");}
     }
     async Task<IReadTransport> OpenReadTransport(string temp,ReadBackend? required=null,bool allowWrite=false)
     {
@@ -343,12 +347,12 @@ internal sealed partial class MainWindow : Form
         string rawMode=mode;
         int index=0;RecoveryIdentity? first=null;
         int readsSinceIdentity=0;long lastIdentity=0;
-        async Task CheckNode()=>ReadTransportSelector.CheckNode(node,await Task.Run(WindowsUsbInventory.Scan));
+        async Task CheckNode()=>ReadTransportSelector.CheckNode(node,await Task.Run(WindowsUsbInventory.ScanFast));
         async Task CheckTarget()
         {
-            await CheckNode();await Identify(invalidate:false);await CheckNode();
+            await CheckNode();await Identify(invalidate:false,quiet:!allowWrite);await CheckNode();
             if(location!=loc||usbMode!=rawMode||cliUsbPlugCandidate!=plug||!CliBootState.CanRead(usbMode,cliUsbPlugCandidate))
-                throw new IOException("USB-цель или режим изменились. Чтение остановлено.");
+                {Append($"USB-цель изменилась: LocationID={location}, Mode={usbMode}, USB plug={cliUsbPlugCandidate}.\r\n");throw new IOException("USB-цель или режим изменились. Чтение остановлено.");}
         }
         async Task<RecoveryIdentity> Identity()
         {
@@ -373,7 +377,7 @@ internal sealed partial class MainWindow : Form
             liveCapacity=current.Capacity;
             if((ulong)lba+sectors>current.Capacity)throw new IOException("Диапазон вне Flash.");
             string path=Path.Combine(temp,$"range-{index++}.img");
-            await ReadRaw(lba,sectors,path);
+            await ReadRaw(lba,sectors,path,durable:allowWrite);
             if(allowWrite)await Identity();
             else {await CheckTarget();readsSinceIdentity++;}
             byte[] bytes=await File.ReadAllBytesAsync(path);File.Delete(path);
@@ -796,7 +800,7 @@ internal sealed partial class MainWindow : Form
             throw;
         }
     }
-    async Task ReadRaw(uint lba,uint sectors,string path)
+    async Task ReadRaw(uint lba,uint sectors,string path,bool durable=true)
     {
         LiveRange(lba,sectors);
         long expected=(long)sectors*Sector;
@@ -806,10 +810,12 @@ internal sealed partial class MainWindow : Form
         if(File.Exists(partial))throw new IOException("Существует незавершённый файл: "+partial);
         await Run(Target("rl",N(lba),N(sectors),partial));
         if(!File.Exists(partial)||new FileInfo(partial).Length!=expected)throw new IOException("Неверный размер прочитанного дампа. Незавершённый файл: "+partial);
-        using(var stream=new FileStream(partial,FileMode.Open,FileAccess.ReadWrite,FileShare.None))stream.Flush(true);
+        // A transport scratch file is consumed immediately and never published as a backup.
+        // Durable exports keep their flush; final capture still flushes at checkpoints.
+        if(durable){using var stream=new FileStream(partial,FileMode.Open,FileAccess.ReadWrite,FileShare.None);stream.Flush(true);}
         File.Move(partial,path);
     }
-    static Task<string> Hash(string path)=>Task.Run(()=>{using var f=File.OpenRead(path);return Convert.ToHexString(SHA256.HashData(f));});
+    static Task<string> Hash(string path)=>Task.Run(()=>{using var f=new FileStream(path,FileMode.Open,FileAccess.Read,FileShare.Read,128*1024,FileOptions.SequentialScan);return Convert.ToHexString(SHA256.HashData(f));});
     async Task Read()
     {
         uint lba=Number(start.Text),sectors=Number(count.Text);Range(lba,sectors);

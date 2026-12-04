@@ -9,10 +9,17 @@ internal sealed partial class MainWindow
     void RefreshPluginList()
     {
         if(pluginList==null)return;
-        pluginList.Rows.Clear();
-        foreach(string model in Models.Supported)
-            pluginList.Rows.Add(model,DonorPlugins.Status(assets,model),
-                File.Exists(Path.Combine(Models.DirectoryFor(assets.Firmware,model),"manifest.json"))?"Требует проверки":"Нет");
+        var rows=Models.Supported.Select(model=>new[]{
+            model,DonorPlugins.Status(assets,model),
+            File.Exists(Path.Combine(Models.DirectoryFor(assets.Firmware,model),"manifest.json"))?"Требует проверки":"Нет"}).ToArray();
+        if(pluginList.Rows.Count==rows.Length&&rows.Select((row,i)=>row.Select((value,j)=>Equals(pluginList.Rows[i].Cells[j].Value,value)).All(x=>x)).All(x=>x))return;
+        pluginList.SuspendLayout();
+        try
+        {
+            pluginList.Rows.Clear();
+            foreach(var row in rows)pluginList.Rows.Add(row.Cast<object>().ToArray());
+        }
+        finally{pluginList.ResumeLayout();}
     }
     async Task<bool> EnsurePlugin(string model,IWin32Window? owner=null)
     {

@@ -111,16 +111,31 @@ internal sealed partial class MainWindow
     static void FitCards(FlowLayoutPanel parent)
     {
         int width=Math.Max(320,parent.ClientSize.Width-parent.Padding.Horizontal-SystemInformation.VerticalScrollBarWidth-8);
-        foreach(Control c in parent.Controls)
+        parent.SuspendLayout();
+        try
         {
-            if(c is FlowLayoutPanel card&&Equals(card.Tag,"card"))
+            foreach(Control c in parent.Controls)
             {
-                card.MinimumSize=Size.Empty;card.MaximumSize=new Size(width,0);card.MinimumSize=new Size(width,0);
-                card.Width=width;
-                foreach(Control child in card.Controls)if(child is Label labelInCard)labelInCard.MaximumSize=new Size(Math.Max(240,width-card.Padding.Horizontal),0);
+                if(c is FlowLayoutPanel card&&Equals(card.Tag,"card"))
+                {
+                    var size=new Size(width,0);
+                    if(card.MinimumSize!=size||card.MaximumSize!=size||card.Width!=width)
+                    {
+                        card.SuspendLayout();
+                        try
+                        {
+                            card.MinimumSize=Size.Empty;card.MaximumSize=size;card.MinimumSize=size;
+                            card.Width=width;
+                            foreach(Control child in card.Controls)
+                                if(child is Label labelInCard)labelInCard.MaximumSize=new Size(Math.Max(240,width-card.Padding.Horizontal),0);
+                        }
+                        finally{card.ResumeLayout();}
+                    }
+                }
+                if(c is Label label&&label.MaximumSize!=new Size(width,0))label.MaximumSize=new Size(width,0);
             }
-            if(c is Label label)label.MaximumSize=new Size(width,0);
         }
+        finally{parent.ResumeLayout();}
     }
     static void Hint(FlowLayoutPanel parent,string text)
     {
@@ -256,7 +271,7 @@ internal sealed partial class MainWindow
         pollRunning=true;
         try
         {
-            var nodes=await Task.Run(WindowsUsbInventory.Scan);
+            var nodes=await Task.Run(WindowsUsbInventory.ScanFast);
             if(busy||IsDisposed||Disposing)return;
             string key=NodeKey(nodes);
             if(nodeSnapshot!=key)
