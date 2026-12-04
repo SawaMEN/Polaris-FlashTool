@@ -20,3 +20,9 @@ Verified literal format strings in the repository's upgrade_tool.exe: Flash Size
 Regression fixtures include the real rfi output above. FlashID, ChipInfo, Capability and actual data reading on this device still require confirmation. Do not treat successful rfi as proof of healthy NAND or authority to write. No automatic DB retry, no erase, no change to the write guard.
 
 Reference: https://gist.github.com/warpme/4f45d0f80fe94f8e66c2e663091097ba (RCI/RCB output).
+
+## PVCR 5001 capability (observed)
+
+`Flash ID:98 DC 90 26 76`, `Chip Info: 38 30 33 33 FF FF FF FF FF FF FF FF FF FF FF FF`, `Capability:33 0E 00 00 00 00 00 00`. Direct LBA is set (bit 0). The additional first-4MiB and Read LBA flags are not set. A read-only trial is now permitted with explicit warnings; exact length, identity, repeated samples at LBA 0, LBA 8192 and the tail are checked. RecoveryPlan, write session and permanent-loader guards still require the strict flag set; MaskROM writes remain blocked. Logical capture does not prove complete physical NAND or correct boot-area mapping. No claim of successful actual reading until device results arrive.
+
+References: https://sources.debian.org/src/rkdeveloptool/1.32%2Bgit20210408.46bb4c0-3/main.cpp and https://github.com/xboot/xrock/blob/main/main.c

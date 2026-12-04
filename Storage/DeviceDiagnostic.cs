@@ -47,13 +47,20 @@ internal static class DeviceDiagnostic
     public static bool Same(RecoveryIdentity a,RecoveryIdentity b)=>a.Location==b.Location&&a.Capacity==b.Capacity&&
         a.FlashId.Equals(b.FlashId,StringComparison.OrdinalIgnoreCase)&&a.ChipInfo.Equals(b.ChipInfo,StringComparison.OrdinalIgnoreCase)&&
         a.Capabilities.Raw.SequenceEqual(b.Capabilities.Raw);
-    public static bool CanRead(RecoveryIdentity i)=>i.Capabilities.DirectLba&&i.Capabilities.ReadLba&&i.Capabilities.First4MiB;
+    // Direct LBA permits a bounded read-only trial; advertised flags are not proof of actual data access.
+    // The stricter flag set remains mandatory for recovery/write and native boot-area operations.
+    public static bool CanRead(RecoveryIdentity i)=>i.Capacity>0&&i.Capabilities.DirectLba;
+    public static bool HasFullAddressing(RecoveryIdentity i)=>CanRead(i)&&i.Capabilities.ReadLba&&i.Capabilities.First4MiB;
+    public static string AddressingNotice(RecoveryIdentity i)=>HasFullAddressing(i)?
+        "Дополнительные флаги адресации заявлены; физическая полнота NAND не подтверждена.":
+        "Direct LBA заявлен, но First 4 MiB Access и/или Read LBA не заявлены. Допустимо только экспериментальное логическое чтение; карта адресов и полнота загрузочной области не подтверждены.";
     public static string Digest(byte[] bytes)=>Convert.ToHexString(SHA256.HashData(bytes));
     public static (DiagnosticState State,string Detail) Samples(byte[] a,byte[] b)
     {
         if(a.Length==0||a.Length!=b.Length)return (DiagnosticState.Failed,"Размер повторной выборки отличается или равен нулю.");
         string info=$"Размер выборки: {a.Length} байт; SHA256 A: {Digest(a)}; SHA256 B: {Digest(b)}.";
         if(!a.AsSpan().SequenceEqual(b))return (DiagnosticState.Failed,info+" Выборки различаются.");
+        if(a.All(x=>x==0xCC))return (DiagnosticState.Failed,info+" Только 0xCC — подозрительный заполнитель, чтение не подтверждено.");
         if(a.All(x=>x==0)||a.All(x=>x==255))return (DiagnosticState.Warning,info+" Выборки совпадают, но состоят только из 00 или FF. Не доказано, что данные отсутствуют физически.");
         return (DiagnosticState.Confirmed,info+" Выборки совпадают. Это не проверка всего NAND.");
     }
@@ -62,7 +69,11 @@ internal static class DeviceDiagnostic
         var a=new RecoveryIdentity("1",100,"0102030405","AABB",new LoaderCapabilities(new byte[]{13,0,0,0,0,0,0,0}));
         if(!Same(a,a with{FlashId="0102030405"})||Same(a,a with{Location="2"})||Same(a,a with{Capacity=101})||
             Same(a,a with{Capabilities=new LoaderCapabilities(new byte[8])})||!CanRead(a))throw new Exception("Diagnostic identity");
-        if(Samples(new byte[]{1,2},new byte[]{1,2}).State!=DiagnosticState.Confirmed||
+        var observed=a with{Capacity=950272,FlashId="98DC902676",ChipInfo="38303333FFFFFFFFFFFFFFFFFFFFFFFF",Capabilities=new LoaderCapabilities(new byte[]{0x33,0x0E,0,0,0,0,0,0})};
+        if(!CanRead(observed)||HasFullAddressing(observed)||!HasFullAddressing(a)||CanRead(a with{Capacity=0})||
+            CanRead(a with{Capabilities=new LoaderCapabilities(new byte[8])}))throw new Exception("Read-only capability policy");
+        if(Samples(new byte[]{0xCC,0xCC},new byte[]{0xCC,0xCC}).State!=DiagnosticState.Failed||
+            Samples(new byte[]{1,2},new byte[]{1,2}).State!=DiagnosticState.Confirmed||
             Samples(new byte[]{0,0},new byte[]{0,0}).State!=DiagnosticState.Warning||
             Samples(new byte[]{1,2},new byte[]{1,3}).State!=DiagnosticState.Failed||
             Samples(new byte[1],new byte[2]).State!=DiagnosticState.Failed)throw new Exception("Diagnostic samples");

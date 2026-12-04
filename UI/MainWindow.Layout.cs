@@ -217,7 +217,7 @@ internal sealed partial class MainWindow
         foreach(var button in modelButtons)button.Enabled=!busy&&modelSelected;
         foreach(var (button,backend) in deviceButtons)
             button.Enabled=!busy&&canOperate&&(!backend.HasValue||backend==activeBackend);
-        foreach(var button in recoveryButtons)button.Enabled=!busy&&canOperate&&has&&!cliUsbPlugCandidate&&(!deviceButtons.TryGetValue(button,out var required)||!required.HasValue||required==activeBackend);
+        foreach(var button in recoveryButtons)button.Enabled=!busy&&canOperate&&has&&!cliUsbPlugCandidate&&preparedIdentity!=null&&DeviceDiagnostic.HasFullAddressing(preparedIdentity)&&(!deviceButtons.TryGetValue(button,out var required)||!required.HasValue||required==activeBackend);
         driverStage.Text=driverReady?"Драйвер работает":usbState==RecoveryHints.UsbState.DriverMissing?"Драйвер не установлен для устройства":
             usbState is RecoveryHints.UsbState.DriverError or RecoveryHints.UsbState.Unsupported?"Ошибка или неподдерживаемый драйвер":
             stagedDriver==true?"Пакет Rockusb найден • проверка после подключения":stagedDriver==false?"Пакет Rockusb не обнаружен":"Проверка драйвера…";
@@ -237,7 +237,7 @@ internal sealed partial class MainWindow
         if(connectAction!=null){connectAction.Enabled=!busy&&CanConnect(modelSelected,usbState);connectAction.Text=canOperate?"Проверить подключение снова":"Подключиться";}
         toolStage.Text=canOperate?(cliUsbPlugCandidate?"USB plug: чтение доступно, запись заблокирована.":has?"Доступны инструменты устройства.":"Чтение доступно. Проверенного пакета восстановления пока нет."):"Инструменты устройства откроются после подключения.";
         if(deviceActions!=null)deviceActions.Visible=canOperate;
-        confirmed.Enabled=!busy&&canOperate&&has&&!cliUsbPlugCandidate;
+        confirmed.Enabled=!busy&&canOperate&&has&&!cliUsbPlugCandidate&&preparedIdentity!=null&&DeviceDiagnostic.HasFullAddressing(preparedIdentity);
         int completed=canOperate?2:driverReady||usbState==RecoveryHints.UsbState.Missing&&stagedDriver==true?1:0;
         stageProgress.Text=$"Подготовка: {completed}/2 • осталось {2-completed}";
         stageProgress.ForeColor=Muted;
@@ -349,18 +349,34 @@ internal sealed partial class MainWindow
             if(session.Mode!="Loader")throw new IOException("Рабочий Loader не подтверждён.");
             var identity=await session.Identity();
             if(expected!=null&&!DeviceDiagnostic.Same(expected,identity))throw new IOException("USB-цель изменилась. Подключитесь заново.");
-            if(!DeviceDiagnostic.CanRead(identity))throw new IOException("Loader не подтвердил чтение LBA.");
+            if(!DeviceDiagnostic.CanRead(identity))throw new IOException("Loader не заявил Direct LBA.");
+            Append(DeviceDiagnostic.AddressingNotice(identity)+"\r\n");
             // A previously verified device needs only a fresh identity check, not repeated long samples.
             if(expected==null)
             {
             uint sectors=Math.Min(64u,identity.Capacity);
+            status.Text="Пробное чтение начала памяти (1/3)…";
             byte[] first=await session.Read(0,sectors),second=await session.Read(0,sectors);
             if(first.Length!=sectors*512L||!first.AsSpan().SequenceEqual(second)||!DeviceDiagnostic.Same(identity,await session.Identity()))
                 throw new IOException("Повторное чтение памяти не совпало.");
+            var sampleResult=DeviceDiagnostic.Samples(first,second);
+            Append("LBA 0: "+sampleResult.Detail+"\r\n");
+            if(sampleResult.State==DiagnosticState.Failed)throw new IOException(sampleResult.Detail);
+            // An independent small range beyond the boot area detects a constant/fake mapping.
+            if(identity.Capacity>8192+sectors)
+            {
+                status.Text="Пробное чтение LBA 8192 (2/3)…";
+                byte[] middle=await session.Read(8192,sectors),again=await session.Read(8192,sectors);
+                var middleResult=DeviceDiagnostic.Samples(middle,again);
+                Append("LBA 8192: "+middleResult.Detail+"\r\n");
+                if(middle.Length!=sectors*512L||middleResult.State==DiagnosticState.Failed)throw new IOException("Проба LBA 8192 не подтверждена: "+middleResult.Detail);
+                if(first.AsSpan().SequenceEqual(middle))Append("ВНИМАНИЕ: выборки начала и LBA 8192 совпадают. Возможна однородная память или неверная адресация.\r\n");
+            }
             // Detect the known 0xCC padding failure before reading hundreds of MiB.
             const uint tailSectors=RawImageGuard.PaddingThreshold/512;
             if(identity.Capacity>=tailSectors)
             {
+                status.Text="Пробное чтение конца памяти (3/3)…";
                 uint tailStart=identity.Capacity-tailSectors;
                 var tail=await session.Read(tailStart,tailSectors);
                 var repeated=await session.Read(tailStart,tailSectors);
@@ -379,7 +395,7 @@ internal sealed partial class MainWindow
             usbStatus.Text=$"{(cliUsbPlugCandidate?"USB plug (только чтение)":"Loader")} • {(double)identity.Capacity*512/1048576:F0} МиБ";
             if(!cliUsbPlugCandidate)usbMode="Loader";
             Append(identity.Summary()+"\r\n");
-            nextStep.Text=cliUsbPlugCandidate?"USB plug отвечает на чтение; запись заблокирована.":RecoveryHints.Next(model,usbState,usbMode,true,null);
+            nextStep.Text=cliUsbPlugCandidate?"USB plug отвечает на чтение; запись заблокирована, адресация загрузочной области не подтверждена.":RecoveryHints.Next(model,usbState,usbMode,true,null);
             if(expected==null)Append("Короткие выборки совпали. Можно создать резервную копию.\r\n");
             else Append("Идентичность подключённого устройства повторно подтверждена.\r\n");
         }

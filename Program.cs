@@ -155,7 +155,7 @@ internal sealed partial class MainWindow : Form
         var draft=await Task.Run(()=>RecoveryDraft.Open(path,model));
         confirmed.Checked=false;
         var identity=await ReadRecoveryIdentity();
-        if(usbMode!="Loader"||!DeviceDiagnostic.CanRead(identity))throw new IOException("Не подтверждён Loader и прямой доступ к LBA.");
+        if(usbMode!="Loader"||!DeviceDiagnostic.HasFullAddressing(identity))throw new IOException("Не подтверждён Loader и полный набор флагов адресации для проверки черновика.");
         string temp=Path.Combine(Path.GetTempPath(),"Polaris-draft-check-"+Guid.NewGuid().ToString("N"));Directory.CreateDirectory(temp);
         try
         {
@@ -345,7 +345,8 @@ internal sealed partial class MainWindow : Form
         {
             await CheckNode();
             var current=await ReadRecoveryIdentity(allowUsbPlug:!allowWrite);
-            if(allowWrite&&!CliBootState.CanWrite(usbMode,cliUsbPlugCandidate))throw new IOException("Режим записи изменился.");
+            if(allowWrite&&(!CliBootState.CanWrite(usbMode,cliUsbPlugCandidate)||!DeviceDiagnostic.HasFullAddressing(current)))throw new IOException("Режим записи или обязательные флаги не подтверждены.");
+            if(!DeviceDiagnostic.CanRead(current))throw new IOException("Direct LBA не заявлен.");
             await CheckNode();
             if(current.Location!=loc||(first!=null&&!DeviceDiagnostic.Same(first,current)))throw new IOException("USB-цель изменилась.");
             first=current;return current;
@@ -381,9 +382,9 @@ internal sealed partial class MainWindow : Form
         {
             // Promote only the read-session contract, not the USB descriptor or write authority.
             var candidate=await Identity();
-            if(!DeviceDiagnostic.CanRead(candidate))throw new IOException("USB plug не подтвердил требуемые возможности чтения.");
+            if(!DeviceDiagnostic.CanRead(candidate))throw new IOException("USB plug не заявил Direct LBA.");
             mode="Loader";
-            Append("USB plug: FlashInfo, FlashID, ChipInfo и возможности чтения подтверждены. USB по-прежнему сообщает MaskROM. Только чтение.\r\n");
+            Append("USB plug: идентификаторы и Direct LBA получены. Выполняем проверку фактического чтения. USB по-прежнему сообщает MaskROM. Только чтение.\r\n"+DeviceDiagnostic.AddressingNotice(candidate)+"\r\n");
         }
         return new CliReadTransport(mode,Identity,ReadRange,allowWrite?WriteRange:null);
     }
@@ -435,7 +436,7 @@ internal sealed partial class MainWindow : Form
                     identity=await session!.Identity();
                     capacity.Text=N(identity.Capacity);
                     usbSafe=DeviceDiagnostic.CanRead(identity);
-                    Add(usbSafe?DiagnosticState.Confirmed:DiagnosticState.Warning,identity.Summary()+(usbSafe?"":"\r\nНе подтверждены требуемые возможности чтения."));
+                    Add(usbSafe&&DeviceDiagnostic.HasFullAddressing(identity)?DiagnosticState.Confirmed:DiagnosticState.Warning,identity.Summary()+"\r\n"+DeviceDiagnostic.AddressingNotice(identity)+(usbSafe?"":"\r\nDirect LBA отсутствует."));
                 }
                 catch(Exception e){usbSafe=false;identity=null;Add(DiagnosticState.Failed,e.Message);}
             }
@@ -730,7 +731,7 @@ internal sealed partial class MainWindow : Form
         Append(package.Summary()+"\r\n");
         if(!confirmed.Checked)throw new IOException("Подтвердите физическую ревизию платы, тип Flash и совместимость загрузчика.");
         await RequireFlash();
-        if(!CliBootState.CanWrite(usbMode,cliUsbPlugCandidate))throw new IOException("Постоянная запись Loader в MaskROM/USB plug запрещена.");
+        if(!CliBootState.CanWrite(usbMode,cliUsbPlugCandidate)||!DeviceDiagnostic.HasFullAddressing(await ReadRecoveryIdentity()))throw new IOException("Постоянная запись Loader: режим и полный набор флагов не подтверждены.");
         if(liveCapacity!=package.Profile.CapacitySectors)throw new IOException("Ёмкость не соответствует профилю.");
         string? loc=location;
         string flashId=FlashGeometry.ParseCliFlashId(await Run(Target("rid")));
@@ -1356,12 +1357,13 @@ internal sealed partial class MainWindow : Form
             if(session.Mode!="Loader")throw new IOException("Сначала нужен рабочий Loader, не MaskROM.");
             var initial=await session.Identity();
             if(expected!=null&&!DeviceDiagnostic.Same(expected,initial))throw new IOException("USB-цель изменилась после подготовки. Начните заново.");
-            if(!DeviceDiagnostic.CanRead(initial))throw new IOException("Loader не подтвердил чтение LBA.");
+            if(!DeviceDiagnostic.CanRead(initial))throw new IOException("Loader не заявил Direct LBA.");
+            if(!DeviceDiagnostic.HasFullAddressing(initial))Append("ВНИМАНИЕ: "+DeviceDiagnostic.AddressingNotice(initial)+"\r\n");
             long bytes=(long)initial.Capacity*512;
             long requiredSpace=OperationLimits.CaptureSpace(bytes,split);
             if(new DriveInfo(Path.GetPathRoot(dir)!).AvailableFreeSpace<requiredSpace)throw new IOException("Недостаточно места для дампа.");
             if(!guided&&!Ask($"{model}: {bytes:N0} байт, транспорт {session.Backend}. Два полных чтения и сравнение. Без записи/стирания. Продолжить?"))return;
-            File.WriteAllText(journal,"Model (operator-selected): "+model+"\r\n"+initial.Summary()+"\r\nTransport: "+session.Backend+"; logical LBA 0; no physical NAND/OOB.\r\nCAPTURE START\r\n");
+            File.WriteAllText(journal,"Model (operator-selected): "+model+"\r\n"+initial.Summary()+"\r\nTransport: "+session.Backend+"; logical LBA 0; no physical NAND/OOB.\r\n"+DeviceDiagnostic.AddressingNotice(initial)+"\r\nCAPTURE START\r\n");
             Append(initial.Summary()+"\r\n");stopRead.Enabled=true;
             async Task Check(){if(!DeviceDiagnostic.Same(initial,await session.Identity()))throw new IOException("USB-цель изменилась.");}
             void Progress(int phase,uint done,uint total)
@@ -1393,7 +1395,7 @@ internal sealed partial class MainWindow : Form
         {
             string zip=dir+".zip";await Task.Run(()=>DumpExport.Archive(dir,zip));Append("ZIP: "+zip+"\r\n");
         }
-        if(guided){SetOutcome("Резервная копия сохранена и проверена.");ShowJournal(true);}
+        if(guided){SetOutcome("Логический дамп сохранён; два чтения совпали. Физическая полнота NAND не доказана.");ShowJournal(true);}
     }
     async Task SplitExistingDump()
     {

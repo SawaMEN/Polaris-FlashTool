@@ -40,7 +40,7 @@ internal sealed class CompatibilityReview(CompatibilityInput input,Action<int,in
         if(id.Capacity==0||!DeviceDiagnostic.CanRead(id)){Add(DiagnosticState.Warning,"Loader не подтвердил необходимый доступ LBA.");Finish("Чтение запрещено.");return;}
         string geometry=session is WinUsbReadTransport native&&native.Geometry is FlashGeometry g?g.Summary():
             "CLI: подтверждены ёмкость и идентификаторы; полные поля физической геометрии не интерпретируются. См. FlashInfo в журнале.";
-        Add(DiagnosticState.Confirmed,id.Summary()+"\r\n"+geometry+"\r\nМаркировка чипа (оператор): "+Known(input.NandMark)+
+        Add(DeviceDiagnostic.HasFullAddressing(id)?DiagnosticState.Confirmed:DiagnosticState.Warning,id.Summary()+"\r\n"+DeviceDiagnostic.AddressingNotice(id)+"\r\n"+geometry+"\r\nМаркировка чипа (оператор): "+Known(input.NandMark)+
             "\r\nFlashID/ёмкость доноров неизвестны; модель NAND по этому ответу не доказана.");
         async Task Check(){Stop();if(!DeviceDiagnostic.Same(id,await session.Identity()))throw new IOException("Устройство изменилось.");}
         async Task<byte[]> Read(uint lba,uint sectors)

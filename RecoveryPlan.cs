@@ -26,7 +26,7 @@ internal sealed record RecoveryPlan(RecoveryPackage Package,PermanentLoader Load
             !current.FlashId.Equals(Loader.Profile.FlashId,StringComparison.OrdinalIgnoreCase)||
             !current.ChipInfo.Equals(Loader.Profile.ChipInfo,StringComparison.OrdinalIgnoreCase))
             throw new IOException("Ёмкость, FlashID или ChipInfo не соответствует проверенному профилю.");
-        if(!current.Capabilities.DirectLba||!current.Capabilities.ReadLba||!current.Capabilities.First4MiB)
+        if(!DeviceDiagnostic.HasFullAddressing(current))
             throw new IOException("Loader не подтвердил Direct LBA, Read LBA и доступ к первым 4 МиБ.");
         if(previous!=null&&(current.Location!=previous.Location||current.Capacity!=previous.Capacity||
             !current.FlashId.Equals(previous.FlashId,StringComparison.OrdinalIgnoreCase)||

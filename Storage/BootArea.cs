@@ -14,7 +14,7 @@ internal sealed record LoaderCapabilities(byte[] Raw)
     public bool First4MiB=>(Raw[0]&4)!=0;
     public bool ReadLba=>(Raw[0]&8)!=0;
     public bool NewIdb=>(Raw[1]&1)!=0;
-    public string Summary()=>$"Capability: {Convert.ToHexString(Raw)}\r\nDirect LBA: {DirectLba}; Vendor storage: {VendorStorage}; First 4 MiB: {First4MiB}; Read LBA: {ReadLba}; New IDB: {NewIdb}\r\nФлаги не подтверждают физические NAND/OOB-команды.";
+    public string Summary()=>$"Capability: {Convert.ToHexString(Raw)}\r\nDirect LBA: {DirectLba}; Vendor storage: {VendorStorage}; First 4 MiB Access (флаг): {First4MiB}; Read LBA (флаг): {ReadLba}; New IDB: {NewIdb}\r\nФлаги не подтверждают физические NAND/OOB-команды.";
 }
 internal static class BootArea
 {
