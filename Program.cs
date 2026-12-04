@@ -378,10 +378,10 @@ internal sealed partial class MainWindow : Form
     {
         string model=SelectedModel();
         using var save=new SaveFileDialog{Title="Локальный отчёт диагностики",Filter="Текст|*.txt",FileName=Models.DirectoryName(model)+"-diagnostic-"+DateTime.Now.ToString("yyyyMMdd-HHmmss")+".txt"};
-        if(save.ShowDialog(this)!=DialogResult.OK)return;
+        if(save.ShowDialog(this)!=DialogResult.OK){SetOutcome("Диагностика отменена.");return;}
         string dest=Path.GetFullPath(save.FileName);
         if(File.Exists(dest)||File.Exists(dest+".partial"))throw new IOException("Выберите новое имя отчёта.");
-        if(!Ask("Диагностика только читает память через выбранный WinUSB или Rockchip CLI (до 32 МиБ начальной области, небольшие повторные выборки и GPT). Не выполняет загрузку Loader, запись, стирание или reboot. Сохранить локальный отчёт?"))return;
+        if(!Ask("Диагностика только читает память через выбранный WinUSB или Rockchip CLI (до 32 МиБ начальной области, небольшие повторные выборки и GPT). Не выполняет загрузку Loader, запись, стирание или reboot. Сохранить локальный отчёт?")){SetOutcome("Диагностика отменена.");return;}
         confirmed.Checked=false;
         var report=new DeviceDiagnosticReport(model);
         string temp=Path.Combine(Path.GetTempPath(),"Polaris-diag-"+Guid.NewGuid().ToString("N"));

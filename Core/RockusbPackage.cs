@@ -38,6 +38,7 @@ internal static class RockusbPackage
             string root=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows),"System32","DriverStore","FileRepository");
             string inf=Path.Combine(source,"rockusb.inf");
             if(!File.Exists(inf)||!Directory.Exists(root))return false;
+            Verify(name=>File.OpenRead(Path.Combine(source,name)));
             using var original=File.OpenRead(inf);
             byte[] expected=SHA256.HashData(original);
             foreach(string folder in Directory.EnumerateDirectories(root,"rockusb.inf_*",SearchOption.TopDirectoryOnly))

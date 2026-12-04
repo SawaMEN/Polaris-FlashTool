@@ -153,11 +153,14 @@ internal sealed partial class MainWindow
         if(!CanOperate(modelSelect.SelectedItem is string,usbState,connectionReady)||identity==null)throw new IOException("Сначала подключите пылесос на главной странице.");
         string? key=nodeSnapshot;
         if(key==null||NodeKey(await Task.Run(WindowsUsbInventory.Scan))!=key)throw new IOException("USB-устройство изменилось. Подключитесь заново.");
+        bool manualConsent=confirmed.Checked;
         await PrepareConnectionCore(false,identity);
-        if(!connectionReady)throw new IOException("Доступ к памяти не подтверждён.");
+        if(!connectionReady||nodeSnapshot!=key)throw new IOException("Доступ к прежнему устройству не подтверждён.");
+        // Preflight invalidates confirmation; preserve the explicit board confirmation only for the same identity and node.
+        if(!recheck&&manualConsent)confirmed.Checked=true;
         await action();
         // Read-only operations can invalidate their own transport cache. Reconfirm the same device without sending a loader.
-        if(recheck&&!connectionReady&&!readStopRequested)
+        if(recheck&&!connectionReady&&!readStopRequested&&!cliQuarantined)
         {
             try
             {
@@ -216,8 +219,8 @@ internal sealed partial class MainWindow
         foreach(var button in recoveryButtons)button.Enabled=!busy&&canOperate&&has&&(!deviceButtons.TryGetValue(button,out var required)||!required.HasValue||required==activeBackend);
         driverStage.Text=driverReady?"Драйвер работает":usbState==RecoveryHints.UsbState.DriverMissing?"Драйвер не установлен для устройства":
             usbState is RecoveryHints.UsbState.DriverError or RecoveryHints.UsbState.Unsupported?"Ошибка или неподдерживаемый драйвер":
-            stagedDriver==true?"Пакет Rockusb установлен • проверка после подключения":stagedDriver==false?"Пакет Rockusb не найден":"Проверка драйвера…";
-        driverStage.ForeColor=driverReady||stagedDriver==true?Color.FromArgb(20,117,84):Muted;
+            stagedDriver==true?"Пакет Rockusb найден • проверка после подключения":stagedDriver==false?"Пакет Rockusb не обнаружен":"Проверка драйвера…";
+        driverStage.ForeColor=driverReady||usbState==RecoveryHints.UsbState.Missing&&stagedDriver==true?Color.FromArgb(20,117,84):Muted;
         if(driverAction!=null)
         {
             driverAction.Visible=!driverReady;
@@ -233,7 +236,8 @@ internal sealed partial class MainWindow
         if(connectAction!=null){connectAction.Enabled=!busy&&CanConnect(modelSelected,usbState);connectAction.Text=canOperate?"Проверить подключение снова":"Подключиться";}
         toolStage.Text=canOperate?(has?"Доступны инструменты устройства.":"Чтение доступно. Проверенного пакета восстановления пока нет."):"Инструменты устройства откроются после подключения.";
         if(deviceActions!=null)deviceActions.Visible=canOperate;
-        int completed=canOperate?2:driverReady||stagedDriver==true?1:0;
+        confirmed.Enabled=!busy&&canOperate&&has;
+        int completed=canOperate?2:driverReady||usbState==RecoveryHints.UsbState.Missing&&stagedDriver==true?1:0;
         stageProgress.Text=$"Подготовка: {completed}/2 • осталось {2-completed}";
         stageProgress.ForeColor=Muted;
     }
@@ -277,7 +281,7 @@ internal sealed partial class MainWindow
                 autoProbedNode=key;busy=true;EnableInputs(false);
                 try{await DetectUsbMode();}
                 catch(Exception e){lastAdvice="Не удалось определить режим автоматически. Проверьте подключение и журнал.";Append("USB: "+e.Message+"\r\n");}
-                finally{busy=false;EnableInputs(true);}
+                finally{autoProbedNode=key;busy=false;EnableInputs(true);}
             }
         }
         catch{if(!IsDisposed&&!Disposing&&!busy){connection.Text="Не удалось проверить USB";connection.ForeColor=Muted;usbState=RecoveryHints.UsbState.Unknown;lastAdvice="Не удалось прочитать состояние USB. Откройте проверку драйвера.";InvalidateUsb();confirmed.Checked=false;nodeSnapshot=null;autoProbedNode=null;}}
@@ -316,6 +320,7 @@ internal sealed partial class MainWindow
         usbState=RecoveryHints.Classify(nodes);
         if(usbState!=RecoveryHints.UsbState.Ready)throw new IOException("Сначала подготовьте драйвер на главной странице.");
         var backend=ReadTransportSelector.Select(nodes);
+        string initialNode=NodeKey(nodes);
         status.Text="Проверка режима и памяти…";
         await DetectUsbMode();
         if(usbMode=="MaskROM")
@@ -343,6 +348,9 @@ internal sealed partial class MainWindow
             var identity=await session.Identity();
             if(expected!=null&&!DeviceDiagnostic.Same(expected,identity))throw new IOException("USB-цель изменилась. Подключитесь заново.");
             if(!DeviceDiagnostic.CanRead(identity))throw new IOException("Loader не подтвердил чтение LBA.");
+            // A previously verified device needs only a fresh identity check, not repeated long samples.
+            if(expected==null)
+            {
             uint sectors=Math.Min(64u,identity.Capacity);
             byte[] first=await session.Read(0,sectors),second=await session.Read(0,sectors);
             if(first.Length!=sectors*512L||!first.AsSpan().SequenceEqual(second)||!DeviceDiagnostic.Same(identity,await session.Identity()))
@@ -360,8 +368,9 @@ internal sealed partial class MainWindow
                 using var sample=new MemoryStream(tail,false);
                 RawImageGuard.RejectPadding(sample);
             }
+            }
             var current=await Task.Run(WindowsUsbInventory.Scan);
-            if(ReadTransportSelector.Select(current)!=backend)throw new IOException("Транспорт изменился.");
+            if(ReadTransportSelector.Select(current)!=backend||expected!=null&&NodeKey(current)!=initialNode)throw new IOException("Транспорт или устройство изменились.");
             nodeSnapshot=NodeKey(current);activeBackend=backend;
             connectionReady=true;preparedIdentity=identity;lastAdvice=null;usbState=RecoveryHints.UsbState.Ready;
             capacity.Text=N(identity.Capacity);
@@ -369,7 +378,8 @@ internal sealed partial class MainWindow
             usbMode="Loader";
             Append(identity.Summary()+"\r\n");
             nextStep.Text=RecoveryHints.Next(model,usbState,usbMode,true,null);
-            Append("Короткие выборки совпали. Можно создать резервную копию.\r\n");
+            if(expected==null)Append("Короткие выборки совпали. Можно создать резервную копию.\r\n");
+            else Append("Идентичность подключённого устройства повторно подтверждена.\r\n");
         }
         finally{try{Directory.Delete(temp,true);}catch(IOException){}catch(UnauthorizedAccessException){}}
     }
@@ -509,15 +519,14 @@ internal sealed partial class MainWindow
         setup.Controls.Add(connection);setup.Controls.Add(usbStatus);setup.Controls.Add(loaderStatus);setup.Controls.Add(modelStatus);
         loaderSelect.Width=300;loaderSelect.Items.AddRange(LoaderCatalog.Choices.Cast<object>().ToArray());loaderSelect.SelectedIndex=0;
         setup.Controls.Add(TextLabel("Временный Loader",10,true));setup.Controls.Add(loaderSelect);
-        var usb=CardActions(setup);usb.Controls.Add(Make("Проверить драйвер",InspectWindowsDriver));usb.Controls.Add(Make("Определить режим",DetectUsbMode));
+        var usb=CardActions(setup);usb.Controls.Add(Make("Отчёт о драйвере",InspectWindowsDriver));
         // RAM loading is handled by the connection stage, not by duplicate buttons.
-        usb.Controls.Add(DeviceButton("Flash (CLI)",DiagnoseFlash,ReadBackend.RockchipCli));usb.Controls.Add(DeviceButton("Flash (WinUSB)",NativeDiagnostics,ReadBackend.WinUsb));
+        usb.Controls.Add(DeviceButton("Сведения о памяти",()=>activeBackend==ReadBackend.WinUsb?NativeDiagnostics():DiagnoseFlash()));
         var manual=Card(advanced,"Ручное чтение LBA");
         var rw=CardActions(manual);Field(rw,"Начальный LBA",start);Field(rw,"Секторов",count);Field(rw,"Ёмкость",capacity);
-        var read=CardActions(manual);read.Controls.Add(DeviceButton("Читать CLI",Read,ReadBackend.RockchipCli));read.Controls.Add(DeviceButton("Читать WinUSB",NativeRead,ReadBackend.WinUsb));
-        var dumpActions=CardActions(Card(advanced,"Полный дамп через выбранный транспорт"));
-        dumpActions.Controls.Add(DeviceButton("Rockchip CLI",()=>CaptureUnified(false,ReadBackend.RockchipCli),ReadBackend.RockchipCli));
-        dumpActions.Controls.Add(DeviceButton("WinUSB",()=>CaptureUnified(false,ReadBackend.WinUsb),ReadBackend.WinUsb));
+        var read=CardActions(manual);read.Controls.Add(DeviceButton("Читать выбранный диапазон",()=>activeBackend==ReadBackend.WinUsb?NativeRead():Read()));
+        var dumpActions=CardActions(Card(advanced,"Полный дамп без извлечения разделов"));
+        dumpActions.Controls.Add(DeviceButton("Сохранить RAW",()=>CaptureUnified(false,guided:true,expected:preparedIdentity)));
         var liveLayout=CardActions(Card(advanced,"Разметка подключённого устройства"));
         liveLayout.Controls.Add(DeviceButton("GPT: проверка USB",InspectDeviceGpt,ReadBackend.RockchipCli));
         liveLayout.Controls.Add(DeviceButton("IDB: USB",InspectBootUsb,ReadBackend.RockchipCli));
@@ -526,12 +535,13 @@ internal sealed partial class MainWindow
             ("Разделить RAW",SplitExistingDump),("Parameter: поиск",FindParameterInDump),("Parameter: извлечение",SplitParameterDump),("Parameter: анализ",InspectParameter),
             ("Сравнить RAW с базой",()=>CompareCapture(true)),("Сравнить блоки с базой",()=>CompareCapture(false)));
         Group(advanced,"Образы и черновики",("Анализ IMG",InspectSingleImage),("Sparse → RAW",ConvertSparse),("Rockchip: анализ",()=>InspectRockchip(false)),
-            ("Rockchip: распаковать",()=>InspectRockchip(true)),("Редактор черновика",EditDraft),("Проверить черновик",CheckDraft),("Проверить пакет",InspectPackage));
+            ("Rockchip: распаковать",()=>InspectRockchip(true)),("Редактор черновика",EditDraft),("Проверить пакет",InspectPackage));
+        liveLayout.Controls.Add(DeviceButton("Проверить черновик на устройстве",CheckDraft,ReadBackend.RockchipCli));
         Group(advanced,"NAND, OOB и ECC",("Карта маркеров",()=>InspectPhysicalNand(false)),("Сравнить NAND",()=>InspectPhysicalNand(true)),
             ("Разделить data/OOB",()=>InspectPhysicalNand(false,true)),("Legacy BCH",InspectLegacyEcc));
         Group(advanced,"Загрузочная область",("IDB: анализ",InspectBootDump),("IDB: legacy IMG",ExportLegacyIdb),("IDB: новый IMG",ExportNewIdb));
         var guarded=Card(advanced,"Проверенные операции записи","Требуется аппаратный профиль. Без него запись заблокирована.");
-        guarded.Controls.Add(confirmed);var writes=CardActions(guarded);writes.Controls.Add(ForRecovery(DeviceButton("Раздел (CLI)",Write,ReadBackend.RockchipCli,recheck:false)));writes.Controls.Add(ForRecovery(DeviceButton("Раздел (WinUSB)",NativeWrite,ReadBackend.WinUsb,recheck:false)));writes.Controls.Add(ForRecovery(DeviceButton("Постоянный Loader",InstallPermanentLoader,ReadBackend.RockchipCli,recheck:false)));
+        guarded.Controls.Add(confirmed);var writes=CardActions(guarded);writes.Controls.Add(ForRecovery(DeviceButton("Записать проверенный раздел",()=>activeBackend==ReadBackend.WinUsb?NativeWrite():Write(),recheck:false)));writes.Controls.Add(ForRecovery(DeviceButton("Постоянный Loader",InstallPermanentLoader,ReadBackend.RockchipCli,recheck:false)));
         var categories=new ComboBox{DropDownStyle=ComboBoxStyle.DropDownList,Width=340};
         var cards=advanced.Controls.OfType<FlowLayoutPanel>().Where(x=>Equals(x.Tag,"card")).ToArray();
         categories.Items.AddRange(new object[]{"Подключение и загрузчик","Чтение памяти","Разметка и загрузочная область","Анализ файлов и образов","Физическая NAND и ECC","Запись (только проверенный пакет)"});
