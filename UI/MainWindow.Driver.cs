@@ -1,0 +1,147 @@
+using System.Diagnostics;
+using System.Globalization;
+using System.Security.Cryptography;
+using System.Text.RegularExpressions;
+
+namespace PolarisFlashTool;
+
+internal sealed partial class MainWindow
+{
+    async Task InspectWindowsDriver()
+    {
+        var devices=await Task.Run(WindowsUsbInventory.Scan);
+        Append(WindowsUsbInventory.Report(devices)+"\r\n");
+        usbStatus.Text=devices.Count==1?"Windows: "+(string.IsNullOrWhiteSpace(devices[0].Service)?"нет службы драйвера":devices[0].Service):$"Windows: узлов RK3308 — {devices.Count}";
+    }
+    async Task DetectUsbMode()
+    {
+        InvalidateUsb();confirmed.Checked=false;
+        var devices=await Task.Run(WindowsUsbInventory.Scan);
+        Append(WindowsUsbInventory.Report(devices)+"\r\n");
+        if(devices.Count!=1||!devices[0].Ready)throw new IOException("Нужен один RK3308 с запущенным драйвером.");
+        string service=devices[0].Service;
+        if(service.Equals("WinUSB",StringComparison.OrdinalIgnoreCase))
+        {
+            var descriptor=await Task.Run(()=>{using var transport=WinUsbTransport.OpenSingle(descriptorOnly:true);return (transport.IsMaskrom,transport.IsUsbPlugCandidate);});
+            usbMode=descriptor.IsMaskrom?"MaskROM":"Loader";cliUsbPlugCandidate=descriptor.IsUsbPlugCandidate;
+            usbStatus.Text="USB: WinUSB / "+usbMode+(cliUsbPlugCandidate?" (USB plug, требуется проверка чтения)":"");
+            Append("Режим по USB descriptor: "+usbMode+(cliUsbPlugCandidate?"; SerialNo=rockchip, кандидат только для чтения":"")+". LocationID CLI и доступ к Flash не подтверждены.\r\n");
+        }
+        else if(service.Equals("Rockusb",StringComparison.OrdinalIgnoreCase))await Identify();
+        else throw new IOException("Неизвестная служба драйвера. Автоматический выбор транспорта запрещён.");
+    }
+    async Task<bool> InstallDriver()
+    {
+        if (System.Runtime.InteropServices.RuntimeInformation.OSArchitecture != System.Runtime.InteropServices.Architecture.X64)
+            throw new IOException("Встроенный драйвер Rockusb предназначен для Windows x64.");
+
+        string version = await Task.Run(() =>
+            RockusbPackage.Verify(name => File.OpenRead(Path.Combine(assets.DriverDirectory, name))));
+        var before = await Task.Run(WindowsUsbInventory.Scan);
+        if (RecoveryHints.Classify(before)==RecoveryHints.UsbState.Ready)
+        {
+            Append(WindowsUsbInventory.Report(before) + "\r\n");
+            Append("Работающий драйвер уже установлен. Замена не нужна.\r\n");
+            return true;
+        }
+        // The Install button is the explicit request; Windows UAC remains the confirmation.
+        Append($"Установка проверенного Rockusb {version}. Подтвердите запрос Windows.\r\n");
+
+        InvalidateUsb();
+        confirmed.Checked = false;
+        var startInfo = new ProcessStartInfo(Path.Combine(Environment.SystemDirectory, "pnputil.exe"))
+        {
+            UseShellExecute = true,
+            Verb = "runas",
+            WindowStyle = ProcessWindowStyle.Hidden
+        };
+        startInfo.ArgumentList.Add("/add-driver");
+        startInfo.ArgumentList.Add(Path.Combine(assets.DriverDirectory, "rockusb.inf"));
+        startInfo.ArgumentList.Add("/install");
+
+        int exitCode;
+        try
+        {
+            using var process = Process.Start(startInfo) ?? throw new IOException("Не удалось запустить установку драйвера.");
+            await process.WaitForExitAsync();
+            exitCode = process.ExitCode;
+        }
+        catch (System.ComponentModel.Win32Exception ex) when (ex.NativeErrorCode == 1223)
+        {
+            Append("Установка драйвера отменена.\r\n");
+            return false;
+        }
+
+        Append($"Установка Rockusb {version}: код Windows {exitCode}.\r\n");
+        if (exitCode == 3010)
+        {
+            MessageBox.Show(this, "Для завершения установки перезагрузите Windows.", "Драйвер USB");
+            return false;
+        }
+        if (exitCode is not (0 or 259))
+            throw new IOException($"Windows не установила Rockusb. Код: {exitCode}. Подробности в журнале Windows setupapi.dev.log.");
+
+        var after = await Task.Run(WindowsUsbInventory.Scan);
+        Append(WindowsUsbInventory.Report(after) + "\r\n");
+        if (RockusbPackage.IsActive(after, version))
+        {
+            usbStatus.Text = "USB: Rockusb " + after[0].Version;
+            Append($"Драйвер готов: Rockusb {after[0].Version}.\r\n");
+            return true;
+        }
+
+        if(after.Count==0&&await Task.Run(()=>RockusbPackage.IsStaged(assets.DriverDirectory)))
+        {
+            Append("Пакет Rockusb находится в хранилище драйверов Windows. Подключите устройство.\r\n");
+            return true;
+        }
+        string message = after.Count == 0
+            ? "Подключите пылесос и проверьте состояние драйвера на главной странице."
+            : "Windows пока не подтвердила Rockusb нужной версии на одном устройстве. Переподключите пылесос и нажмите «Проверить драйвер».";
+        MessageBox.Show(this, message, "Драйвер USB");
+        return false;
+    }
+    (LoaderChoice Choice,string Path) SelectedLoader()
+    {
+        var choice=loaderSelect.SelectedItem as LoaderChoice??throw new IOException("Выберите RAM Loader.");
+        string model=SelectedModel();
+        if(choice.RejectedOn5003&&model=="PVCR 5003")
+            throw new IOException("Этот Loader уже не подошёл PVCR 5003. Выберите другой.");
+        if(choice==LoaderCatalog.ForumCandidate)
+        {
+            if(localForumLoader==null)throw new IOException("Loader 2.11.143 отсутствует. Поместите проверенный файл рядом с EXE или импортируйте в дополнительных инструментах.");
+            return (choice,localForumLoader);
+        }
+        return (choice,Path.Combine(assets.Loader,choice.File));
+    }
+    async Task LoadRam(bool confirmedReadPath=false)
+    {
+        var selected=SelectedLoader();
+        var plan=await Task.Run(()=>{using var input=File.OpenRead(selected.Path);return LoaderCatalog.Validate(input,selected.Choice);});
+        Append(plan.Summary()+"\r\n");
+        await Identify();
+        if(usbMode!="MaskROM"||cliUsbPlugCandidate)throw new IOException("RAM Loader передаётся только в исходном MaskROM. Для USB plug сначала проверьте чтение.");
+        bool known=confirmedReadPath&&LoaderCatalog.KnownRamReadPath(SelectedModel(),selected.Choice,ReadBackend.RockchipCli);
+        if(known)Append("Автоподготовка: проверенный файл 2.11.143 для временного подключения PVCR 5001.\r\n");
+        if(known||Ask("Загрузить выбранный Loader в RAM? Совместимость не проверена. "+selected.Choice.Label))
+        {
+            confirmed.Checked=false;capacity.Clear();liveCapacity=0;
+            string result;
+            try{result=CliBootState.DownloadResult(await Run(Target("db",selected.Path)));}finally{InvalidateUsb();}
+            Append(result=="skip"?"CLI пропустил передачу Loader (skip). Проверяем текущее состояние, повторной передачи нет.\r\n":"CLI подтвердил передачу Loader; доступ к Flash ещё не подтверждён.\r\n");
+        }
+    }
+    async Task LoadNative()
+    {
+        var selected=SelectedLoader();
+        var plan=await Task.Run(()=>{using var input=File.OpenRead(selected.Path);return LoaderCatalog.Validate(input,selected.Choice);});
+        Append(plan.Summary()+"\r\n");
+        if(!Ask("Экспериментальная передача RAM Loader через WinUSB: "+selected.Choice.Label+". Подключите только один RK3308 в MaskROM. Совместимость DDR/NAND не подтверждена. Продолжить?"))return;
+        confirmed.Checked=false;InvalidateUsb();capacity.Clear();
+        await Task.Run(()=>{
+            using var usb=WinUsbTransport.OpenSingle(controlOnly:true);
+            MaskromBoot.Download(usb,plan,s=>Append(s+"\r\n"));
+        });
+        Append("Передача RAM Loader завершена. Запуск и доступ к Flash ещё не подтверждены. Выполните «RockUSB: диагностика» или «Чип / Flash». При ошибке не повторяйте автоматически.\r\n");
+    }
+}

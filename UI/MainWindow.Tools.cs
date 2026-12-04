@@ -7,10 +7,14 @@ internal sealed partial class MainWindow
         var hub=Page("Файлы и инструменты","Выберите задачу. Инструменты с USB доступны после подключения; работа с файлами не требует пылесоса.");
         void Link(string title,string description,int index)
         {
-            var card=Card(hub,title,description);
-            var button=StyledButton("Открыть");
+            var card=Card(hub,"");
+            card.Controls.Clear();
+            card.Padding=new Padding(10,4,10,4);card.Margin=new Padding(0,0,0,7);
+            var button=StyledButton(title);button.Font=new Font(Font,FontStyle.Bold);
+            button.MinimumSize=new Size(220,34);button.Margin=new Padding(0,2,0,2);
             button.Click+=(_,_)=>{if(!busy)ShowPage(index);};
-            navigation.Add(button);toolLinks.Add(button);CardActions(card).Controls.Add(button);
+            navigation.Add(button);toolLinks.Add(button);
+            card.Controls.Add(button);Hint(card,description);
         }
         Link("Резервные копии","Сохранить память устройства, проверить или сравнить существующую копию.",2);
         Link("Восстановление","Проверить совместимость и подготовить безопасную запись проверенной прошивки.",3);
@@ -74,7 +78,7 @@ internal sealed partial class MainWindow
         usb.Controls.Add(Make("Импорт Loader 2.11.143",ImportForumLoader));
         usb.Controls.Add(ForModel(Make("Сравнить другой Loader или драйвер",CompareLoaderHelp)));
         usb.Controls.Add(Make("Проверить компоненты программы",CheckRuntime));
-        var manual=Card(device,"Ручное чтение","Введите начальный адрес и количество секторов по 512 байт. Поддерживаются десятичные и шестнадцатеричные числа.");
+        var manual=Card(device,"Ручное чтение","Введите начальный адрес и количество секторов по 512 байт. Поддерживаются десятичные и шестнадцатеричные числа. Для полной копии используйте раздел резервных копий.");
         var rw=CardActions(manual);Field(rw,"Начальный LBA",start);Field(rw,"Секторов",count);Field(rw,"Ёмкость",capacity);capacity.ReadOnly=true;
         CardActions(manual).Controls.Add(DeviceButton("Сохранить диапазон",ReadSelectedRange));
 
@@ -86,7 +90,7 @@ internal sealed partial class MainWindow
         Group(files,"Сравнение с каталогами",("Сравнить полный дамп",()=>CompareCapture(true)),("Сравнить извлечённые разделы",()=>CompareCapture(false)));
 
         var expert=Page("Для специалистов","Низкоуровневые операции. Не все форматы поддерживаются каждым Loader. Подтверждение записи остаётся обязательным.");
-        Group(expert,"Разметка Parameter и GPT",("Найти Parameter в дампе",FindParameterInDump),("Извлечь разделы по Parameter",SplitParameterDump),("Создать файлы ремонта GPT",ExportGptRepair));
+        Group(expert,"Разметка Parameter и GPT",("Проверить текст Parameter",InspectOfflineParameter),("Найти Parameter в дампе",FindParameterInDump),("Извлечь разделы по Parameter",SplitParameterDump),("Создать файлы ремонта GPT",ExportGptRepair));
         var nand=Card(expert,"Физическая NAND и ECC","Для исходных физических файлов с известной геометрией. Логический дамп USB не содержит OOB.");
         var nandActions=CardActions(nand);
         nandActions.Controls.Add(Make("Карта маркеров Bad Blocks",()=>InspectPhysicalNand(false)));
@@ -172,6 +176,14 @@ internal sealed partial class MainWindow
             string magic=head.Length>=4?Convert.ToHexString(head.AsSpan(0,4)):"";
             if(magic is "424F4F54" or "4C445220" or "4C445200" or "524B4657" or "524B4146")
                 text.AppendLine(RockchipContainer.Parse(stream).Summary());
+            else if(magic=="5041524D"&&stream.Length<=1024*1024+12)
+            {
+                byte[] data=new byte[(int)stream.Length];stream.ReadExactly(data);
+                var parameter=ParameterDump.Parse(data,0);
+                text.AppendLine("PARM: CRC32 корректна. SHA256 текста: "+parameter.Sha256);
+                if(cap.HasValue)text.AppendLine(PartitionLayout.Format(PartitionLayout.ParseParameter(parameter.Text,cap.Value)));
+                else text.AppendLine("Для проверки границ требуется ёмкость исходного устройства.");
+            }
             else if(magic=="3AFF26ED")
                 text.AppendLine($"Android Sparse; размер RAW: {SparseImage.ExpandedLength(stream):N0} байт. Для полной проверки используйте преобразование.");
             else if(stream.Length<=1024*1024&&head.AsSpan().IndexOf((byte)0)<0&&
@@ -179,7 +191,7 @@ internal sealed partial class MainWindow
             {
                 using var reader=new StreamReader(stream,new System.Text.UTF8Encoding(false,true),true,1024,true);
                 string parameter=reader.ReadToEnd();
-                if(!cap.HasValue)text.AppendLine("Для проверки границ Parameter требуется подтверждённая ёмкость устройства. Подключите устройство или используйте извлечение по Parameter с собственным дампом.");
+                if(!cap.HasValue)text.AppendLine("Для проверки границ Parameter без устройства используйте «Для специалистов → Проверить текст Parameter» и укажите ёмкость исходного дампа.");
                 else text.AppendLine(PartitionLayout.Format(PartitionLayout.ParseParameter(parameter,cap.Value)));
             }
             else if(stream.Length%512==0&&stream.Length/512<=uint.MaxValue)
@@ -193,7 +205,7 @@ internal sealed partial class MainWindow
                     if((ulong)address+count>sectors)throw new IOException("Диапазон вне файла.");
                     byte[] data=new byte[checked((int)count*512)];stream.Position=(long)address*512;await stream.ReadExactlyAsync(data);return data;
                 }
-                if(sectors>=3)text.AppendLine(await PartitionLayout.InspectGpt(sectors,Reader));
+                if(sectors>=68)text.AppendLine(await PartitionLayout.InspectGpt(sectors,Reader));
                 stream.Position=0;
                 if(stream.Length>=2048)
                 {
@@ -208,5 +220,26 @@ internal sealed partial class MainWindow
             return text.ToString();
         });
         Append(report+"\r\n");SetOutcome("Анализ файла завершён.");ShowJournal(true);
+    }
+
+    async Task InspectOfflineParameter()
+    {
+        using var select=new OpenFileDialog{Title="Текст Parameter",Filter="Parameter|*.txt;*.parameter;parameter|Все файлы|*.*"};
+        if(select.ShowDialog(this)!=DialogResult.OK)return;
+        using var form=new Form{Text="Ёмкость исходной памяти",Size=new Size(500,180),StartPosition=FormStartPosition.CenterParent,FormBorderStyle=FormBorderStyle.FixedDialog,MaximizeBox=false,MinimizeBox=false};
+        var flow=new FlowLayoutPanel{Dock=DockStyle.Fill,FlowDirection=FlowDirection.TopDown,WrapContents=false,Padding=new Padding(12)};
+        form.Controls.Add(flow);
+        flow.Controls.Add(TextLabel("Укажите подтверждённую ёмкость в секторах (512 байт)."));
+        var value=new TextBox{Width=200,Text=preparedIdentity!=null?N(preparedIdentity.Capacity):""};flow.Controls.Add(value);
+        var ok=new Button{Text="Проверить",DialogResult=DialogResult.OK,AutoSize=true};flow.Controls.Add(ok);form.AcceptButton=ok;
+        if(form.ShowDialog(this)!=DialogResult.OK)return;
+        uint cap=Number(value.Text);string path=select.FileName;
+        string report=await Task.Run(()=>{
+            if(new FileInfo(path).Length>1024*1024)throw new IOException("Parameter слишком большой.");
+            string data=File.ReadAllText(path,new System.Text.UTF8Encoding(false,true));
+            return PartitionLayout.Format(PartitionLayout.ParseParameter(data,cap));
+        });
+        Append("Parameter: проверка объявленных границ, не абсолютных адресов.\r\n"+report+"\r\n");
+        SetOutcome("Parameter проверен.");ShowJournal(true);
     }
 }

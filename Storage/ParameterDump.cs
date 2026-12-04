@@ -35,22 +35,31 @@ internal static class ParameterDump
         uint cap=fullCapacity??checked((uint)(input.Length/512));
         if(cap==0||(ulong)cap*512<(ulong)input.Length)throw new InvalidDataException("Ёмкость меньше исследуемого диапазона.");
         int limit=(int)Math.Min(input.Length,32L*1024*1024);
-        byte[] head=new byte[limit];input.Position=0;input.ReadExactly(head);
+        byte[] head=new byte[64*1024];
         var results=new List<ParameterCandidate>();
-        for(int pos=0;pos+12<=head.Length;pos+=512)
+        for(int window=0;window<limit;)
         {
-            if(!head.AsSpan(pos,4).SequenceEqual("PARM"u8))continue;
-            uint n=BinaryPrimitives.ReadUInt32LittleEndian(head.AsSpan(pos+4));
-            if(n==0||n>1024*1024||(long)pos+n+12>head.Length)continue;
-            try
+            int length=Math.Min(head.Length,limit-window);
+            input.Position=window;input.ReadExactly(head.AsSpan(0,length));
+            for(int offset=0;offset+12<=length;offset+=512)
             {
-                var candidate=Parse(head.AsSpan(pos,(int)n+12).ToArray(),(uint)(pos/512));
-                PartitionLayout.ParseParameter(candidate.Text,cap);
-                results.Add(candidate);
-                if(results.Count>64)throw new IOException("Слишком много кандидатов PARM.");
+                if(!head.AsSpan(offset,4).SequenceEqual("PARM"u8))continue;
+                int pos=window+offset;
+                uint n=BinaryPrimitives.ReadUInt32LittleEndian(head.AsSpan(offset+4));
+                if(n==0||n>1024*1024||(long)pos+n+12>limit)continue;
+                try
+                {
+                    byte[] data=new byte[(int)n+12];
+                    input.Position=pos;input.ReadExactly(data);
+                    var candidate=Parse(data,(uint)(pos/512));
+                    PartitionLayout.ParseParameter(candidate.Text,cap);
+                    results.Add(candidate);
+                    if(results.Count>64)throw new IOException("Слишком много кандидатов PARM.");
+                }
+                catch(InvalidDataException){}
+                catch(DecoderFallbackException){}
             }
-            catch(InvalidDataException){}
-            catch(DecoderFallbackException){}
+            window+=length;
         }
         return results;
     }

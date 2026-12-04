@@ -329,7 +329,7 @@ internal sealed partial class MainWindow
         var identity=preparedIdentity??throw new IOException("Сначала подтвердите подключение.");
         if(suspectMemory&&!Ask("Память возвращает подозрительные данные 0xCC. Полный дамп может оказаться непригодным для восстановления. Рекомендуется сначала «Проверка памяти». Продолжить экспериментальное чтение?")){SetOutcome("Чтение отменено.");return;}
         status.Text="Создание резервной копии…";
-        await CaptureUnified(true,identity);
+        await CaptureUnified(identity);
     }
     Task PrepareConnection()=>PrepareConnectionCore(true,null);
     async Task PrepareConnectionCore(bool allowLoader,RecoveryIdentity? expected,bool modeAlreadyDetected=false)
