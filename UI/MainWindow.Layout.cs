@@ -183,6 +183,7 @@ internal sealed partial class MainWindow
         }
         pages[index].BringToFront();pageTitle.Text=(string)pages[index].Tag!;
         FitCards(pages[index]);
+        if(index==3)RefreshPluginList();
         if(homeLink!=null)homeLink.Visible=index!=0;
         if(serviceLink!=null)serviceLink.Visible=index==0;
         if(serviceCategory!=null)
@@ -494,21 +495,21 @@ internal sealed partial class MainWindow
         var configReview=Card(firmware,"Конфигурация оборудования","Сравнение параметров оборудования, драйверов и навигации PVCR 5004/6001. Сетевые данные и ключи не показываются.");
         CardActions(configReview).Controls.Add(Primary("Сравнить конфигурации",CompareDonorConfigurations));
         Group(firmware,"Доступные образы",("Открыть архив модели",InspectDonor),("Сравнить 5004 и 6001",CompareDonors));
-        var library=Card(firmware,"Комплект программы");
+        var library=Card(firmware,"Плагины данных","Архивы подключаются из папки plugins или рядом с EXE. При необходимости программа предложит скачать их.");
         var list=new DataGridView{ReadOnly=true,AllowUserToAddRows=false,AllowUserToDeleteRows=false,AllowUserToResizeRows=false,
             RowHeadersVisible=false,AutoSizeColumnsMode=DataGridViewAutoSizeColumnsMode.Fill,Height=145,Width=550,
             SelectionMode=DataGridViewSelectionMode.FullRowSelect,MultiSelect=false,BackgroundColor=Color.White,BorderStyle=BorderStyle.None,
             EnableHeadersVisualStyles=false,ColumnHeadersHeight=30,RowTemplate={Height=25}};
         list.ColumnHeadersDefaultCellStyle.BackColor=Canvas;list.ColumnHeadersDefaultCellStyle.ForeColor=Ink;
         list.Columns.Add("Model","Модель");list.Columns.Add("Archive","Архив");list.Columns.Add("Recovery","Проверенный пакет");
-        foreach(string model in Models.Supported)
-        {
-            string key=Models.DirectoryName(model);
-            list.Rows.Add(model,File.Exists(Path.Combine(Models.DirectoryFor(assets.Donors,model),key+"-blocks.zip"))?"Есть":"Нет",
-                File.Exists(Path.Combine(Models.DirectoryFor(assets.Firmware,model),"manifest.json"))?"Требует проверки":"Нет");
-        }
+        pluginList=list;RefreshPluginList();
         library.Controls.Add(list);library.SizeChanged+=(_,_)=>list.Width=Math.Max(270,library.Width-32);
-        CardActions(library).Controls.Add(Make("Проверить файлы",CheckRuntime));
+        var pluginActions=CardActions(library);
+        pluginActions.Controls.Add(Make("PVCR 5004 • скачать / проверить",()=>ManagePlugin("PVCR 5004")));
+        pluginActions.Controls.Add(Make("PVCR 6001 • скачать / проверить",()=>ManagePlugin("PVCR 6001")));
+        pluginActions.Controls.Add(Make("Папка плагинов",OpenPluginsFolder));
+        pluginActions.Controls.Add(Make("Обновить список",()=>{RefreshPluginList();return Task.CompletedTask;}));
+        pluginActions.Controls.Add(Make("Проверить компоненты",CheckRuntime));
 
         var advanced=Page("Инструменты","Дополнительные операции для диагностики и подготовки образов.");
         var diagnostics=CardActions(Card(advanced,"Диагностика и драйвер"));

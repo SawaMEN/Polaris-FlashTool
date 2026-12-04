@@ -271,7 +271,7 @@ internal static class FirmwareImage
         bool created=false;
         try
         {
-            using(var zip=ZipFile.OpenRead(Path.Combine(dir,key+"-blocks.zip")))
+            using(var zip=ZipFile.OpenRead(DonorPlugins.Require(assets,model)))
             {
                 var members=zip.Entries.Where(e=>e.FullName==name).ToArray();
                 if(members.Length!=1||members[0].Length!=item.Bytes)throw new IOException("Образ не соответствует каталогу.");

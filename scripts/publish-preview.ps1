@@ -24,14 +24,9 @@ if ($current -ne $commit) {
     return
 }
 
-$tag = 'windows-driver-preview'
-$title = 'Polaris Flash Tool — Windows x64 (без донорских образов)'
-$assets = 'Встроены Rockchip Upgrade Tool и два RAM Loader.'
-if ($env:POLARIS_REQUIRE_FULL_ASSETS -eq '1') {
-    $tag = 'windows-full-preview'
-    $title = 'Polaris Flash Tool — Windows x64'
-    $assets = 'Встроены Rockchip Upgrade Tool, два RAM Loader и донорские образы PVCR 5004/6001.'
-}
+$tag = 'windows-full-preview'
+$title = 'Polaris Flash Tool — Windows x64 (один EXE)'
+$assets = 'Встроены драйвер Rockusb, Rockchip Upgrade Tool и RAM Loader. Большие донорские архивы вынесены в отдельный релиз data-plugins; программа предлагает скачать их по необходимости.'
 $forumPath = Join-Path $root 'loaders/rk3308_loader_v2.11.143.bin'
 if (Test-Path -LiteralPath $forumPath -PathType Leaf) { $assets += ' Также встроен экспериментальный RAM Loader 2.11.143 (UART2 со слов автора).' }
 else { $assets += ' Loader 2.11.143 автоматически распознаётся рядом с EXE; в этой сборке он не встроен.' }
@@ -49,6 +44,33 @@ SHA-256: $hash
 $notesFile = Join-Path $env:RUNNER_TEMP 'polaris-preview-notes.md'
 Set-Content -LiteralPath $notesFile -Encoding UTF8 -Value $notes
 $tags = @(Invoke-GitHubCli api --paginate "repos/$repo/releases?per_page=100" --jq '.[].tag_name')
+
+# Publish independent, verified data assets before publishing the new executable.
+$pluginTag = 'data-plugins'
+$pluginSpec = (Get-Content -Raw (Join-Path $root 'assets/bundle.json') | ConvertFrom-Json).files | Where-Object { $_.path -like 'donors/*' }
+$pluginFiles = @()
+foreach ($item in $pluginSpec) {
+    $file = Get-Item -LiteralPath (Join-Path $root $item.path)
+    if ($file.Length -ne $item.bytes -or (Get-FileHash -LiteralPath $file.FullName -Algorithm SHA256).Hash -ne $item.sha256) { throw "Invalid plugin: $($item.path)" }
+    $pluginFiles += $file
+}
+if ($pluginFiles.Count -ne 2) { throw 'Expected two data plugins' }
+if ($tags -notcontains $pluginTag) {
+    Invoke-GitHubCli release create $pluginTag --repo $repo --target $commit --title 'Polaris Flash Tool — плагины данных' --notes 'Донорские ZIP для анализа и сравнения, не готовые прошивки. Поместите ZIP в plugins рядом с EXE. Программа проверяет SHA-256.' --prerelease --latest=false
+}
+$pluginRelease = ((Invoke-GitHubCli release view $pluginTag --repo $repo --json 'assets') -join "`n") | ConvertFrom-Json
+foreach ($file in $pluginFiles) {
+    $hashExpected = (Get-FileHash -LiteralPath $file.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
+    $remote = @(Invoke-GitHubCli api "repos/$repo/releases/tags/$pluginTag" --jq ".assets[] | select(.name == `"$($file.Name)`") | .digest")
+    if ($remote.Count -ne 1 -or $remote[0] -ne "sha256:$hashExpected") {
+        Invoke-GitHubCli release upload $pluginTag $file.FullName --repo $repo --clobber
+    }
+}
+$pluginRelease = ((Invoke-GitHubCli release view $pluginTag --repo $repo --json 'assets') -join "`n") | ConvertFrom-Json
+foreach ($file in $pluginFiles) {
+    if (@($pluginRelease.assets | Where-Object { $_.name -ceq $file.Name -and $_.size -eq $file.Length -and $_.state -eq 'uploaded' }).Count -ne 1) { throw "Plugin upload verification failed: $($file.Name)" }
+}
+
 if ($tags -contains $tag) {
     Invoke-GitHubCli release upload $tag $exe.FullName --repo $repo --clobber
     Invoke-GitHubCli release edit $tag --repo $repo --title $title --notes-file $notesFile --prerelease --latest=false

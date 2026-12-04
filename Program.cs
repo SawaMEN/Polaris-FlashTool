@@ -8,7 +8,7 @@ internal static class Program
 {
     [STAThread] static void Main(string[] args)
     {
-        if(args.Length>=1&&args[0]=="--self-test"){try{RecoveryPackage.SelfTest();RockUsbProtocol.SelfTest();FlashGeometry.SelfTest();PermanentLoader.SelfTest();PartitionLayout.SelfTest();SparseImage.SelfTest();BootArea.SelfTest();PhysicalNand.SelfTest();RockchipContainer.SelfTest();RecoveryPlan.SelfTest();MaskromBoot.SelfTest();NewIdb.SelfTest();DonorArchive.SelfTest();Models.SelfTest();LoaderCatalog.SelfTest();CliBootState.SelfTest();ParameterDump.SelfTest();OperationLimits.SelfTest();LegacyIdbReader.SelfTest();DeviceDiagnostic.SelfTest();CaptureComparison.SelfTest();RecoveryDraft.SelfTest();RawImageGuard.SelfTest();BoundedOutput.SelfTest();WindowsUsbInventory.SelfTest();NativeCapture.SelfTest();DumpExport.SelfTest();ReadTransportSelector.SelfTest();VerifiedWrite.SelfTest();BackupRecord.SelfTest();LegacyIdbEcc.SelfTest();DonorHardwareEvidence.SelfTest();RecoveryHints.SelfTest();CompatibilityReview.SelfTest();FirmwareConfiguration.SelfTest();Environment.ExitCode=0;}catch(Exception e){if(args.Length==2)File.WriteAllText(args[1],e.ToString());Environment.ExitCode=1;}return;}
+        if(args.Length>=1&&args[0]=="--self-test"){try{RecoveryPackage.SelfTest();RockUsbProtocol.SelfTest();FlashGeometry.SelfTest();PermanentLoader.SelfTest();PartitionLayout.SelfTest();SparseImage.SelfTest();BootArea.SelfTest();PhysicalNand.SelfTest();RockchipContainer.SelfTest();RecoveryPlan.SelfTest();MaskromBoot.SelfTest();NewIdb.SelfTest();DonorArchive.SelfTest();DonorPlugins.SelfTest();Models.SelfTest();LoaderCatalog.SelfTest();CliBootState.SelfTest();ParameterDump.SelfTest();OperationLimits.SelfTest();LegacyIdbReader.SelfTest();DeviceDiagnostic.SelfTest();CaptureComparison.SelfTest();RecoveryDraft.SelfTest();RawImageGuard.SelfTest();BoundedOutput.SelfTest();WindowsUsbInventory.SelfTest();NativeCapture.SelfTest();DumpExport.SelfTest();ReadTransportSelector.SelfTest();VerifiedWrite.SelfTest();BackupRecord.SelfTest();LegacyIdbEcc.SelfTest();DonorHardwareEvidence.SelfTest();RecoveryHints.SelfTest();CompatibilityReview.SelfTest();FirmwareConfiguration.SelfTest();Environment.ExitCode=0;}catch(Exception e){if(args.Length==2)File.WriteAllText(args[1],e.ToString());Environment.ExitCode=1;}return;}
         if(args.Length>=1&&(args[0]=="--asset-test"||args[0]=="--full-asset-test"))
         {
             try{EmbeddedAssetAudit.Check(args[0]=="--full-asset-test");Environment.ExitCode=0;}
@@ -22,10 +22,11 @@ internal static class Program
             {
                 ApplicationConfiguration.Initialize();
                 extracted=EmbeddedTools.Open();
+                if(args[0]=="--full-runtime-test")extracted=extracted with{PluginTestDirectory=Environment.GetEnvironmentVariable("POLARIS_TEST_PLUGIN_DIR")};
                 RuntimeReadiness.Check(extracted,args[0]=="--full-runtime-test");
                 if(args[0]=="--full-runtime-test")foreach(string model in new[]{"PVCR 5004","PVCR 6001"})
                 {
-                    string key=Models.DirectoryName(model);DonorHardwareEvidence.Inspect(Path.Combine(Models.DirectoryFor(extracted.Donors,model),key+"-blocks.zip"),model);
+                    DonorHardwareEvidence.Inspect(DonorPlugins.Require(extracted,model),model);
                 }
                 if(args[0]=="--full-runtime-test")FirmwareImage.FullTest(extracted);
                 if(args[0]=="--full-runtime-test")FirmwareConfiguration.FullTest(extracted);
@@ -1263,13 +1264,8 @@ internal sealed partial class MainWindow : Form
         if(!File.Exists(catalogPath))throw new IOException("Каталог "+model+" пока отсутствует.");
         var catalog=DonorArchive.Load(catalogPath,model);
         Append(catalog.Summary()+"\r\n");
-        string path=Path.Combine(dir,key+"-blocks.zip");
-        if(!File.Exists(path))
-        {
-            Append("В EXE встроен только каталог "+model+"; ZIP не включён в эту сборку.\r\n");
-            using var d=new OpenFileDialog{Filter="Архив донора ZIP|*.zip"};
-            if(d.ShowDialog(this)!=DialogResult.OK)return;path=d.FileName;
-        }
+        if(!await EnsurePlugin(model))return;
+        string path=await Task.Run(()=>DonorPlugins.Require(assets,model));
         bool extract=Ask("Извлечь проверенный донорский архив на ПК? Нет — только проверить SHA256. Прошивка не выполняется.");
         string? target=null;
         if(extract)
@@ -1287,8 +1283,8 @@ internal sealed partial class MainWindow : Form
         Append(DonorArchive.Compare(LoadModel("PVCR 5004"),LoadModel("PVCR 6001"))+"\r\n");
         foreach(string model in new[]{"PVCR 5004","PVCR 6001"})
         {
-            string key=Models.DirectoryName(model),path=Path.Combine(Models.DirectoryFor(assets.Donors,model),key+"-blocks.zip");
-            if(!File.Exists(path)){Append(model+": встроенного ZIP нет; аппаратные сведения из ранее исследованного архива.\r\n");continue;}
+            if(!await EnsurePlugin(model)){Append(model+": плагин не подключён; только сравнение каталогов.\r\n");continue;}
+            string path=await Task.Run(()=>DonorPlugins.Require(assets,model));
             Append(await Task.Run(()=>DonorHardwareEvidence.Inspect(path,model))+"\r\n");
         }
         Append(DonorHardwareEvidence.Summary()+"\r\n");

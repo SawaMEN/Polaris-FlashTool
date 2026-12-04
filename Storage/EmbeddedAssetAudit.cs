@@ -29,10 +29,8 @@ internal static class EmbeddedAssetAudit
             e.Name.Equals("DriverInstall.exe", StringComparison.OrdinalIgnoreCase)))
             throw new IOException("Payload must contain only the three Rockusb driver files.");
         RockusbPackage.Verify(name => Entry("driver/" + name).Open());
-        if(full)
-        {
-            Verify("donors/PVCR-5004/PVCR-5004-blocks.zip",96882902,"bcacdd46acdc1ec76b88165cb4bf47633ffd440c5a7f51b4acdc0810bd475bdf");
-            Verify("donors/PVCR-6001/PVCR-6001-blocks.zip",145897161,"27f458f7a7b768c1af9c6485d61563ea04bc64be776086d437d13194c20c6a96");
-        }
+        if(zip.Entries.Any(e=>e.Name.EndsWith("-blocks.zip",StringComparison.OrdinalIgnoreCase)||
+            e.FullName.Replace('\\','/').StartsWith("firmware/",StringComparison.OrdinalIgnoreCase)&&e.Name.Length!=0))
+            throw new IOException("Large donor/recovery images must not be embedded.");
     }
 }

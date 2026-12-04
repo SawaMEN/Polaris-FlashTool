@@ -6,6 +6,7 @@ internal sealed partial class MainWindow
 {
     async Task CompareDonorConfigurations()
     {
+        if(!await EnsurePlugin("PVCR 5004")||!await EnsurePlugin("PVCR 6001"))return;
         string temp=Path.Combine(Path.GetTempPath(),"Polaris-config-"+Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(temp);
         string report;

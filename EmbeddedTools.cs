@@ -4,6 +4,7 @@ namespace PolarisFlashTool;
 internal sealed record EmbeddedTools(string Cli, string DriverDirectory, string Loader, string Firmware, string Donors)
 {
     internal string? OwnedRoot {get; private init;}
+    internal string? PluginTestDirectory {get; init;}
     internal void Cleanup()
     {
         if(OwnedRoot!=null&&Directory.Exists(OwnedRoot))Directory.Delete(OwnedRoot,true);

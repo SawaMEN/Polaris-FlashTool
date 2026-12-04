@@ -6,10 +6,12 @@
 
 ## Скачать
 
-- **[Полная сборка для Windows x64](https://github.com/SawaMEN/Polaris-FlashTool/releases/download/windows-full-preview/PolarisFlashTool.exe)**
-- **[Сборка для Windows x64 без донорских образов](https://github.com/SawaMEN/Polaris-FlashTool/releases/tag/windows-driver-preview)**
+- **[PolarisFlashTool.exe для Windows x64](https://github.com/SawaMEN/Polaris-FlashTool/releases/download/windows-full-preview/PolarisFlashTool.exe)**
+- [Необязательные плагины данных](https://github.com/SawaMEN/Polaris-FlashTool/releases/tag/data-plugins)
 
-Скачайте один EXE и запустите. Драйвер, загрузчики, Upgrade Tool и библиотеки .NET встроены в обе сборки. Полная сборка также содержит донорские образы 5004 и 6001. Контрольная сумма указана в описании релиза.
+Один EXE содержит драйвер, загрузчики, Upgrade Tool, .NET и маленькие каталоги доноров. Большие ZIP не встроены. Скачивать их для USB, диагностики и создания своей копии не нужно.
+
+Плагины — оригинальные файлы PVCR-5004-blocks.zip и PVCR-6001-blocks.zip. Положите ZIP без распаковки рядом с EXE или в папку plugins. В разделе «Файлы и инструменты → Файлы прошивок» можно проверить, скачать или импортировать архив. При необходимости программа сама предлагает загрузку с GitHub. Если папка EXE недоступна для записи, используется %LOCALAPPDATA%/PolarisFlashTool/plugins. Скачивание можно отменить; неполный файл не подключается. Размер и SHA-256 проверяются до использования. Донорские плагины не дают разрешения на прошивку; проверенных пакетов восстановления пока нет.
 
 ## Как пользоваться
 

@@ -22,7 +22,15 @@ New-Item -ItemType Directory -Force -Path $reports | Out-Null
 $assetMode = '--asset-test'
 if ($env:POLARIS_REQUIRE_FULL_ASSETS -eq '1') { $assetMode = '--full-asset-test' }
 $runtimeMode = '--runtime-test'
-if ($env:POLARIS_REQUIRE_FULL_ASSETS -eq '1') { $runtimeMode = '--full-runtime-test' }
+if ($env:POLARIS_REQUIRE_FULL_ASSETS -eq '1') {
+  $runtimeMode = '--full-runtime-test'
+  $pluginTest = Join-Path $PSScriptRoot '.cache/plugin-test'
+  New-Item -ItemType Directory -Force $pluginTest | Out-Null
+  foreach ($model in @('PVCR-5004','PVCR-6001')) {
+    Copy-Item -LiteralPath (Join-Path $PSScriptRoot "donors/$model/$model-blocks.zip") -Destination $pluginTest -Force
+  }
+  $env:POLARIS_TEST_PLUGIN_DIR = $pluginTest
+}
 foreach ($mode in @('--self-test','--ui-self-test',$assetMode,$runtimeMode)) {
   $report = Join-Path $reports ($mode.TrimStart('-') + '-error.txt')
   if (Test-Path -LiteralPath $report) { Remove-Item -LiteralPath $report }

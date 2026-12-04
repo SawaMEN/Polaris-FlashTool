@@ -34,11 +34,11 @@ internal static class RuntimeReadiness
         {
             string key=Models.DirectoryName(model),dir=Models.DirectoryFor(assets.Donors,model);
             var catalog=DonorArchive.Load(Path.Combine(dir,"catalog.json"),model);
-            string path=Path.Combine(dir,key+"-blocks.zip");
-            if(!File.Exists(path))
+            string? path=DonorPlugins.Find(assets,DonorPlugins.Get(model));
+            if(path==null)
             {
-                if(requireFull)throw new IOException("В полной сборке отсутствует ZIP "+model);
-                Warn(model,"каталог есть, ZIP не встроен");
+                if(requireFull)throw new IOException("Отсутствует проверенный внешний плагин "+model);
+                Warn(model,"каталог есть; внешний ZIP не установлен или не прошёл проверку");
             }
             else
             {
