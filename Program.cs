@@ -8,7 +8,7 @@ internal static class Program
 {
     [STAThread] static void Main(string[] args)
     {
-        if(args.Length>=1&&args[0]=="--self-test"){try{RecoveryPackage.SelfTest();RockUsbProtocol.SelfTest();FlashGeometry.SelfTest();PermanentLoader.SelfTest();PartitionLayout.SelfTest();SparseImage.SelfTest();BootArea.SelfTest();PhysicalNand.SelfTest();RockchipContainer.SelfTest();RecoveryPlan.SelfTest();MaskromBoot.SelfTest();NewIdb.SelfTest();DonorArchive.SelfTest();DonorPlugins.SelfTest();Models.SelfTest();LoaderCatalog.SelfTest();CliBootState.SelfTest();ParameterDump.SelfTest();OperationLimits.SelfTest();LegacyIdbReader.SelfTest();DeviceDiagnostic.SelfTest();CaptureComparison.SelfTest();RecoveryDraft.SelfTest();RawImageGuard.SelfTest();BoundedOutput.SelfTest();WindowsUsbInventory.SelfTest();NativeCapture.SelfTest();DumpExport.SelfTest();ReadTransportSelector.SelfTest();VerifiedWrite.SelfTest();BackupRecord.SelfTest();LegacyIdbEcc.SelfTest();DonorHardwareEvidence.SelfTest();RecoveryHints.SelfTest();CompatibilityReview.SelfTest();FirmwareConfiguration.SelfTest();Environment.ExitCode=0;}catch(Exception e){if(args.Length==2)File.WriteAllText(args[1],e.ToString());Environment.ExitCode=1;}return;}
+        if(args.Length>=1&&args[0]=="--self-test"){try{RecoveryPackage.SelfTest();RockUsbProtocol.SelfTest();FlashGeometry.SelfTest();PermanentLoader.SelfTest();PartitionLayout.SelfTest();SparseImage.SelfTest();BootArea.SelfTest();ComLogExport.SelfTest();PhysicalNand.SelfTest();RockchipContainer.SelfTest();RecoveryPlan.SelfTest();MaskromBoot.SelfTest();NewIdb.SelfTest();DonorArchive.SelfTest();DonorPlugins.SelfTest();Models.SelfTest();LoaderCatalog.SelfTest();CliBootState.SelfTest();ParameterDump.SelfTest();OperationLimits.SelfTest();LegacyIdbReader.SelfTest();DeviceDiagnostic.SelfTest();CaptureComparison.SelfTest();RecoveryDraft.SelfTest();RawImageGuard.SelfTest();BoundedOutput.SelfTest();WindowsUsbInventory.SelfTest();NativeCapture.SelfTest();DumpExport.SelfTest();ReadTransportSelector.SelfTest();VerifiedWrite.SelfTest();BackupRecord.SelfTest();LegacyIdbEcc.SelfTest();DonorHardwareEvidence.SelfTest();RecoveryHints.SelfTest();CompatibilityReview.SelfTest();FirmwareConfiguration.SelfTest();Environment.ExitCode=0;}catch(Exception e){if(args.Length==2)File.WriteAllText(args[1],e.ToString());Environment.ExitCode=1;}return;}
         if(args.Length>=1&&(args[0]=="--asset-test"||args[0]=="--full-asset-test"))
         {
             try{EmbeddedAssetAudit.Check(args[0]=="--full-asset-test");Environment.ExitCode=0;}
@@ -1032,21 +1032,50 @@ internal sealed partial class MainWindow : Form
     Task NativeWrite()=>RecoverCore(false,true,ReadBackend.WinUsb);
     async Task InspectBootUsb()
     {
-        uint cap=await ProbeFlash();
-        capacity.Text=N(cap);
-        var caps=BootArea.ParseCliCapability(await Run(Target("rcb")));
-        Append(caps.Summary()+"\r\n");
-        if(!caps.First4MiB||!caps.ReadLba||!caps.DirectLba)
-            throw new IOException("Loader не подтвердил прямое чтение первых 4 МиБ; анализ IDB через USB не запускается.");
-        uint sectors=Math.Min(cap,8192u);
+        if(!Ask("Прочитать и сохранить до 4 МиБ логической загрузочной области дважды? Это не физический IDB/NAND/OOB и не готовый файл для записи.")){SetOutcome("Чтение отменено.");return;}
+        using var save=new SaveFileDialog{Filter="Логический RAW|*.img",FileName="boot-area-logical-unverified.img"};
+        if(save.ShowDialog(this)!=DialogResult.OK){SetOutcome("Чтение отменено.");return;}
+        string dest=Path.GetFullPath(save.FileName);
+        if(File.Exists(dest)||File.Exists(dest+".partial"))throw new IOException("Выберите новое имя файла.");
         string dir=Path.Combine(Path.GetTempPath(),"Polaris-IDB-"+Guid.NewGuid().ToString("N"));Directory.CreateDirectory(dir);
         try
         {
-            string file=Path.Combine(dir,"boot.img");await ReadRaw(0,sectors,file);
-            byte[] bytes=await File.ReadAllBytesAsync(file);
-            Append(await Task.Run(()=>BootArea.Inspect(bytes))+"\r\n");
+            using var session=await OpenReadTransport(dir);
+            var identity=await session.Identity();
+            if(session.Mode!="Loader"||!DeviceDiagnostic.CanRead(identity))throw new IOException("Direct LBA не подтверждён.");
+            Append(DeviceDiagnostic.AddressingNotice(identity)+"\r\n");
+            uint sectors=Math.Min(identity.Capacity,8192u);
+            if(sectors<4)throw new IOException("Недостаточная область чтения.");
+            uint sampleChunk=Math.Min(session.ChunkSectors,8192u);
+            async Task<byte[]> Pass(int phase)
+            {
+                byte[] all=new byte[checked((int)sectors*512)];
+                for(uint offset=0;offset<sectors;)
+                {
+                    uint n=Math.Min(sampleChunk,sectors-offset);
+                    if(!DeviceDiagnostic.Same(identity,await session.Identity()))throw new IOException("USB-цель изменилась.");
+                    byte[] data=await session.Read(offset,n);
+                    if(data.Length!=n*512L||!DeviceDiagnostic.Same(identity,await session.Identity()))throw new IOException("Неполное чтение или смена USB.");
+                    data.CopyTo(all,checked((int)offset*512));offset+=n;
+                    ReportRead((uint)(phase-1)*sectors+offset,sectors*2,"секторов");
+                }
+                return all;
+            }
+            stopRead.Enabled=true;
+            byte[] first=await Pass(1),second=await Pass(2);
+            var result=DeviceDiagnostic.Samples(first,second);
+            if(result.State==DiagnosticState.Failed)throw new IOException(result.Detail);
+            using(var sample=new MemoryStream(first,false))RawImageGuard.RejectPadding(sample);
+            if(readStopRequested)throw new OperationCanceledException();
+            using(var output=new FileStream(dest+".partial",FileMode.CreateNew,FileAccess.Write,FileShare.None))
+            {await output.WriteAsync(first);output.Flush(true);}
+            if(await Hash(dest+".partial")!=DeviceDiagnostic.Digest(first))throw new IOException("SHA256 файла не совпал.");
+            File.Move(dest+".partial",dest);
+            Append(result.Detail+"\r\n"+DeviceDiagnostic.AddressingNotice(identity)+"\r\nФайл: "+dest+"\r\n"+await Task.Run(()=>BootArea.Inspect(first))+"\r\n");
+            SetOutcome("Логическая загрузочная область сохранена; физическая полнота не доказана.");
+            ShowJournal(true);
         }
-        finally{Directory.Delete(dir,true);}
+        finally{stopRead.Enabled=false;try{Directory.Delete(dir,true);}catch(IOException){}catch(UnauthorizedAccessException){}}
     }
     async Task InspectBootDump()
     {

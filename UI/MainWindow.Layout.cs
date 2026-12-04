@@ -238,6 +238,7 @@ internal sealed partial class MainWindow
         toolStage.Text=canOperate?(cliUsbPlugCandidate?"USB plug: чтение доступно, запись заблокирована.":has?"Доступны инструменты устройства.":"Чтение доступно. Проверенного пакета восстановления пока нет."):"Инструменты устройства откроются после подключения.";
         if(deviceActions!=null)deviceActions.Visible=canOperate;
         confirmed.Enabled=!busy&&canOperate&&has&&!cliUsbPlugCandidate&&preparedIdentity!=null&&DeviceDiagnostic.HasFullAddressing(preparedIdentity);
+        if(comLogAction!=null)comLogAction.Enabled=!busy&&modelSelected&&driverReady&&activeBackend==ReadBackend.RockchipCli&&CliBootState.CanRead(usbMode,cliUsbPlugCandidate);
         int completed=canOperate?2:driverReady||usbState==RecoveryHints.UsbState.Missing&&stagedDriver==true?1:0;
         stageProgress.Text=$"Подготовка: {completed}/2 • осталось {2-completed}";
         stageProgress.ForeColor=Muted;
@@ -484,6 +485,8 @@ internal sealed partial class MainWindow
         var connectRow=CardActions(connect);
         connectAction=ForModel(Primary("Подключиться",ConnectStage));connectRow.Controls.Add(connectAction);
         connectRow.Controls.Add(Make("Как подключить",ConnectionHelp));
+        comLogAction=Make("Журнал контроллера USB",ExportComLog);connectRow.Controls.Add(comLogAction);
+        Hint(connect,"Журнал контроллера доступен в Loader / USB plug даже при ошибке чтения памяти.");
         var operation=Card(home,"3. Инструменты устройства");
         toolStage.ForeColor=Muted;operation.Controls.Add(toolStage);
         deviceActions=CardActions(operation);
@@ -547,7 +550,7 @@ internal sealed partial class MainWindow
         dumpActions.Controls.Add(DeviceButton("Сохранить RAW",()=>CaptureUnified(false,guided:true,expected:preparedIdentity)));
         var liveLayout=CardActions(Card(advanced,"Разметка подключённого устройства"));
         liveLayout.Controls.Add(DeviceButton("GPT: проверка USB",InspectDeviceGpt,ReadBackend.RockchipCli));
-        liveLayout.Controls.Add(DeviceButton("IDB: USB",InspectBootUsb,ReadBackend.RockchipCli));
+        liveLayout.Controls.Add(DeviceButton("Сохранить загрузочную область (логическая)",InspectBootUsb));
         liveLayout.Controls.Add(DeviceButton("IDB: читать 528 байт",CaptureLegacyIdb,ReadBackend.WinUsb));
         Group(advanced,"Разметка и сравнение файлов",("Проверить дамп на 0xCC",InspectDumpIntegrity),("GPT: анализ дампа",InspectDumpGpt),("GPT: файлы ремонта",ExportGptRepair),
             ("Разделить RAW",SplitExistingDump),("Parameter: поиск",FindParameterInDump),("Parameter: извлечение",SplitParameterDump),("Parameter: анализ",InspectParameter),
@@ -591,7 +594,7 @@ internal sealed partial class MainWindow
         string absent=Path.Combine(Path.GetTempPath(),"Polaris-ui-"+Guid.NewGuid().ToString("N"));
         using var window=new MainWindow(new EmbeddedTools(absent,absent,absent,absent,absent));
         window.VerifyConstructedUi();
-        if(window.modelSelect.SelectedIndex!=-1||window.loaderSelect.SelectedIndex!=0||window.recoveryButtons.Any(b=>b.Enabled)||window.deviceButtons.Keys.Any(b=>b.Enabled)||window.connectAction!.Enabled)
+        if(window.modelSelect.SelectedIndex!=-1||window.loaderSelect.SelectedIndex!=0||window.recoveryButtons.Any(b=>b.Enabled)||window.deviceButtons.Keys.Any(b=>b.Enabled)||window.connectAction!.Enabled||window.comLogAction!.Enabled)
             throw new Exception("Unsafe defaults.");
         window.ShowPage(4);window.ShowJournal(true);
         if(window.pageIndex!=4||window.workspace!.Panel2Collapsed||window.serviceCategory?.SelectedIndex!=3)throw new Exception("Navigation/journal.");
@@ -603,6 +606,9 @@ internal sealed partial class MainWindow
         if(!window.driverAction!.Enabled||window.connectAction.Enabled||window.deviceButtons.Keys.Any(b=>b.Enabled))throw new Exception("Driver stage guard.");
         window.usbState=RecoveryHints.UsbState.Ready;window.activeBackend=ReadBackend.WinUsb;window.RefreshActionState();
         if(!window.connectAction.Enabled||window.deviceButtons.Keys.Any(b=>b.Enabled))throw new Exception("Connection stage guard.");
+        window.activeBackend=ReadBackend.RockchipCli;window.usbMode="MaskROM";window.cliUsbPlugCandidate=true;window.RefreshActionState();
+        if(!window.comLogAction!.Enabled||window.deviceButtons.Keys.Any(b=>b.Enabled))throw new Exception("USB log must be available before memory verification, without enabling memory tools.");
+        window.activeBackend=ReadBackend.WinUsb;window.usbMode="Loader";window.cliUsbPlugCandidate=false;
         window.connectionReady=true;window.RefreshActionState();
         if(window.deviceButtons.Where(x=>!x.Value.HasValue&&!window.recoveryButtons.Contains(x.Key)).Any(x=>!x.Key.Enabled)||
            window.deviceButtons.Where(x=>x.Value==ReadBackend.RockchipCli).Any(x=>x.Key.Enabled)||window.recoveryButtons.Any(b=>b.Enabled))

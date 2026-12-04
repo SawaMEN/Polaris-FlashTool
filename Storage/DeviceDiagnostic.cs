@@ -70,6 +70,9 @@ internal static class DeviceDiagnostic
         if(!Same(a,a with{FlashId="0102030405"})||Same(a,a with{Location="2"})||Same(a,a with{Capacity=101})||
             Same(a,a with{Capabilities=new LoaderCapabilities(new byte[8])})||!CanRead(a))throw new Exception("Diagnostic identity");
         var observed=a with{Capacity=950272,FlashId="98DC902676",ChipInfo="38303333FFFFFFFFFFFFFFFFFFFFFFFF",Capabilities=new LoaderCapabilities(new byte[]{0x33,0x0E,0,0,0,0,0,0})};
+        var caps=observed.Capabilities;
+        if(!caps.ReadComLog||!caps.NewVendorStorage||caps.ReadIdbConfig||caps.ReadSecureMode||caps.NewIdb||
+            !caps.SwitchStorage||!caps.LbaParity||!caps.ReadOtpChip||caps.SwitchUsb3)throw new Exception("Observed 33 0E capability mapping");
         if(!CanRead(observed)||HasFullAddressing(observed)||!HasFullAddressing(a)||CanRead(a with{Capacity=0})||
             CanRead(a with{Capabilities=new LoaderCapabilities(new byte[8])}))throw new Exception("Read-only capability policy");
         if(Samples(new byte[]{0xCC,0xCC},new byte[]{0xCC,0xCC}).State!=DiagnosticState.Failed||

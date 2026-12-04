@@ -13,8 +13,16 @@ internal sealed record LoaderCapabilities(byte[] Raw)
     public bool VendorStorage=>(Raw[0]&2)!=0;
     public bool First4MiB=>(Raw[0]&4)!=0;
     public bool ReadLba=>(Raw[0]&8)!=0;
+    public bool NewVendorStorage=>(Raw[0]&0x10)!=0;
+    public bool ReadComLog=>(Raw[0]&0x20)!=0;
+    public bool ReadIdbConfig=>(Raw[0]&0x40)!=0;
+    public bool ReadSecureMode=>(Raw[0]&0x80)!=0;
     public bool NewIdb=>(Raw[1]&1)!=0;
-    public string Summary()=>$"Capability: {Convert.ToHexString(Raw)}\r\nDirect LBA: {DirectLba}; Vendor storage: {VendorStorage}; First 4 MiB Access (флаг): {First4MiB}; Read LBA (флаг): {ReadLba}; New IDB: {NewIdb}\r\nФлаги не подтверждают физические NAND/OOB-команды.";
+    public bool SwitchStorage=>(Raw[1]&2)!=0;
+    public bool LbaParity=>(Raw[1]&4)!=0;
+    public bool ReadOtpChip=>(Raw[1]&8)!=0;
+    public bool SwitchUsb3=>(Raw[1]&0x10)!=0;
+    public string Summary()=>$"Capability: {Convert.ToHexString(Raw)}\r\nDirect LBA: {DirectLba}; Vendor storage: {VendorStorage}; First 4 MiB Access (флаг): {First4MiB}; Read LBA (флаг): {ReadLba}; New IDB: {NewIdb}\r\nNew Vendor Storage: {NewVendorStorage}; Read Com Log: {ReadComLog}; Read IDB Config: {ReadIdbConfig}; Read Secure Mode: {ReadSecureMode}\r\nSwitch Storage: {SwitchStorage}; LBA Parity: {LbaParity}; Read OTP Chip: {ReadOtpChip}; Switch USB3: {SwitchUsb3}\r\nРасшифровка по битам, не по тексту CLI. Флаги не подтверждают физические NAND/OOB-команды.";
 }
 internal static class BootArea
 {
