@@ -82,4 +82,76 @@ internal sealed partial class MainWindow
         }
         finally{stopRead.Enabled=false;try{Directory.Delete(temp,true);}catch(IOException){}catch(UnauthorizedAccessException){}}
     }
+
+    Task CompareLoaderHelp()
+    {
+        MessageBox.Show(this,
+            "Сначала сохраните результаты текущего чтения (CSV и BIN).\r\n\r\n"+
+            "1. Остановите операции. Полностью обесточьте плату (включая батарею и USB), затем снова войдите в MaskROM по проверенной процедуре для вашей платы.\r\n"+
+            "2. Выберите другой временный RAM Loader из проверенного каталога. Для NAND сначала сравните кандидат 2022 / DDR589, а не eMMC 2019.\r\n"+
+            "3. Нажмите «Подключиться», подтвердите временную загрузку и повторите «Сравнить размеры чтения».\r\n"+
+            "4. Для сравнения WinUSB нужен вручную установленный драйвер WinUSB и подтверждённый режим Loader. Автоматической замены драйвера или перезагрузки нет.\r\n\r\n"+
+            "Выбор в списке не меняет уже работающий Loader. Никаких UL, WL или стирания.",
+            "Сравнение транспорта и RAM Loader",MessageBoxButtons.OK,MessageBoxIcon.Information);
+        return Task.CompletedTask;
+    }
+
+    async Task ProbeReadSizes()
+    {
+        if(!Ask("Сравнить независимые чтения одного адреса разными размерами (512 Б, 4, 32 и 64 КиБ), включая пересечение границы 32 МиБ? Сохраняются только диагностические данные. Никакой записи Flash.")){SetOutcome("Проверка отменена.");return;}
+        using var folder=new FolderBrowserDialog{Description="Папка для сравнительных выборок"};
+        if(folder.ShowDialog(this)!=DialogResult.OK){SetOutcome("Проверка отменена.");return;}
+        var expected=preparedIdentity??throw new IOException("Сначала подключитесь.");
+        string dir=Path.Combine(folder.SelectedPath,"Polaris-read-sizes-"+Guid.NewGuid().ToString("N"));
+        string temp=Path.Combine(dir,"transport-temp");Directory.CreateDirectory(temp);
+        try
+        {
+            using var session=await OpenReadTransport(temp);
+            var identity=await session.Identity();
+            if(session.Mode!="Loader"||!DeviceDiagnostic.Same(expected,identity)||!DeviceDiagnostic.CanRead(identity))throw new IOException("USB-цель изменилась.");
+            uint[] addresses={8192,65472,65536,65600};
+            uint[] sizes={1,8,64,128};
+            var tests=(from address in addresses from size in sizes where (ulong)address+size<=identity.Capacity select (address,size)).ToArray();
+            if(tests.Length==0)throw new IOException("Нет диапазонов для проверки.");
+            string csv=Path.Combine(dir,"read-sizes.csv.partial");
+            bool differs=false;uint done=0;
+            var samples=new List<(uint Address,uint Count,byte[] Data)>();
+            using(var report=new StreamWriter(new FileStream(csv,FileMode.CreateNew,FileAccess.Write,FileShare.None)))
+            {
+                report.WriteLine("# Transport: "+session.Backend+"; selected Loader (not proof of resident Loader): "+(loaderSelect.SelectedItem as LoaderChoice)?.File);
+                report.WriteLine("# "+identity.Summary().Replace("\r\n","\r\n# "));
+                report.WriteLine("start_lba,sectors,state,sha256_a,sha256_b,overlap_matches");
+                stopRead.Enabled=true;
+                foreach(var (address,size) in tests)
+                {
+                    if(readStopRequested)throw new OperationCanceledException();
+                    byte[] a=await session.Read(address,size),b=await session.Read(address,size);
+                    if(a.Length!=size*512L||b.Length!=a.Length)throw new IOException("Неполная выборка.");
+                    bool equal=a.AsSpan().SequenceEqual(b),cc=a.All(x=>x==0xcc);
+                    bool overlap=true;
+                    foreach(var sample in samples)
+                    {
+                        uint start=Math.Max(address,sample.Address),end=Math.Min(address+size,sample.Address+sample.Count);
+                        if(end>start&&!a.AsSpan(checked((int)(start-address)*512),checked((int)(end-start)*512)).SequenceEqual(sample.Data.AsSpan(checked((int)(start-sample.Address)*512),checked((int)(end-start)*512))))overlap=false;
+                    }
+                    string state=!equal?"mismatch":cc?"padding_cc":a.Contains((byte)0xcc)&&a.Skip(Math.Max(0,a.Length-512)).All(x=>x==0xcc)?"cc_suffix":"data";
+                    if(cc||!equal||!overlap||state=="cc_suffix")suspectMemory=true;
+                    if(!overlap)differs=true;
+                    string stem=$"lba-{address:X8}-{size:X4}";
+                    await File.WriteAllBytesAsync(Path.Combine(dir,stem+"-A.bin"),a);
+                    await File.WriteAllBytesAsync(Path.Combine(dir,stem+"-B.bin"),b);
+                    report.WriteLine($"{address},{size},{state},{DeviceDiagnostic.Digest(a)},{DeviceDiagnostic.Digest(b)},{overlap}");report.Flush();
+                    Append($"LBA 0x{address:X}, {size} сект.: {state}; перекрытие совпадает: {overlap}\r\n");
+                    samples.Add((address,size,a));ReportRead(++done,(uint)tests.Length,"диапазонов");
+                    if(!equal)throw new IOException("Повторные чтения различаются. Сравнение остановлено.");
+                }
+                if(!DeviceDiagnostic.Same(identity,await session.Identity()))throw new IOException("USB-цель изменилась.");
+            }
+            File.Move(csv,Path.Combine(dir,"read-sizes.csv"));
+            Append("Сравнительные выборки: "+dir+"\r\n");
+            SetOutcome(differs?"Обнаружена зависимость данных от размера команды. Запись запрещена.":"Сравнение размеров чтения завершено. Проверьте CSV.");
+            ShowJournal(true);
+        }
+        finally{stopRead.Enabled=false;try{Directory.Delete(temp,true);}catch(IOException){}catch(UnauthorizedAccessException){}}
+    }
 }

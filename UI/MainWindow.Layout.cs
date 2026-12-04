@@ -344,7 +344,7 @@ internal sealed partial class MainWindow
                 return;
             }
         }
-        if(cliUsbPlugCandidate)Append("MaskROM с SerialNo=rockchip: проверка USB plug без повторной загрузки и без записи.\r\n");
+        if(cliUsbPlugCandidate)Append("MaskROM с SerialNo=rockchip: проверка USB plug без повторной загрузки и без записи. Выбранный в списке Loader не заменяет уже работающий USB plug.\r\n");
         string temp=Path.Combine(Path.GetTempPath(),"Polaris-connect-"+Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(temp);
         try
@@ -550,6 +550,7 @@ internal sealed partial class MainWindow
         loaderSelect.Width=300;loaderSelect.Items.AddRange(LoaderCatalog.Choices.Cast<object>().ToArray());loaderSelect.SelectedIndex=0;
         setup.Controls.Add(TextLabel("Временный Loader",10,true));setup.Controls.Add(loaderSelect);
         var usb=CardActions(setup);usb.Controls.Add(Make("Отчёт о драйвере",InspectWindowsDriver));
+        usb.Controls.Add(ForModel(Make("Как сравнить другой Loader / WinUSB",CompareLoaderHelp)));
         // RAM loading is handled by the connection stage, not by duplicate buttons.
         usb.Controls.Add(DeviceButton("Сведения о памяти",()=>activeBackend==ReadBackend.WinUsb?NativeDiagnostics():DiagnoseFlash()));
         var manual=Card(advanced,"Ручное чтение LBA");
@@ -560,6 +561,7 @@ internal sealed partial class MainWindow
         var liveLayout=CardActions(Card(advanced,"Разметка подключённого устройства"));
         liveLayout.Controls.Add(DeviceButton("GPT: проверка USB",InspectDeviceGpt));
         liveLayout.Controls.Add(DeviceButton("Проверить границу 32 МиБ",ProbeMemoryBoundary));
+        liveLayout.Controls.Add(DeviceButton("Сравнить размеры чтения",ProbeReadSizes));
         liveLayout.Controls.Add(DeviceButton("Сохранить загрузочную область (логическая)",InspectBootUsb));
         liveLayout.Controls.Add(DeviceButton("IDB: читать 528 байт",CaptureLegacyIdb,ReadBackend.WinUsb));
         Group(advanced,"Разметка и сравнение файлов",("Проверить дамп на 0xCC",InspectDumpIntegrity),("GPT: анализ дампа",InspectDumpGpt),("GPT: файлы ремонта",ExportGptRepair),

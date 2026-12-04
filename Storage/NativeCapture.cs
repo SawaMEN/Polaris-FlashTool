@@ -22,6 +22,7 @@ internal static class NativeCapture
 {
     // A single exclusive USB handle is owned by the caller. Never reopen or retry.
     const uint Checkpoint=32768;
+    const uint IdentityCheckpoint=131072; // 64 MiB; each read also checks its USB target.
     const ushort Chunk=128;
     public static NativeCaptureResult Run(string directory,uint capacity,Func<uint,ushort,byte[]> read,
         Action checkIdentity,Func<bool> cancelled,Action<int,uint,uint> progress,Action<string> journal)
@@ -62,7 +63,8 @@ internal static class NativeCapture
                     await output.WriteAsync(data);hash.AppendData(data);readDone+=n;
                     if(readDone%Checkpoint==0||readDone==capacity)
                     {
-                        await Task.Run(()=>output.Flush(true));await checkIdentity();
+                        await Task.Run(()=>output.Flush(true));
+                        if(readDone%IdentityCheckpoint==0||readDone==capacity)await checkIdentity();
                         journal($"PASS 1 {readDone}/{capacity}");
                     }
                     if(readDone%8192==0||readDone==capacity)progress(1,readDone,capacity);
@@ -92,7 +94,8 @@ internal static class NativeCapture
                     disk.AppendData(saved,0,length);second.AppendData(data);verifyDone+=n;
                     if(verifyDone%Checkpoint==0||verifyDone==capacity)
                     {
-                        await checkIdentity();journal($"PASS 2 {verifyDone}/{capacity}");
+                        if(verifyDone%IdentityCheckpoint==0||verifyDone==capacity)await checkIdentity();
+                        journal($"PASS 2 {verifyDone}/{capacity}");
                     }
                     if(verifyDone%8192==0||verifyDone==capacity)progress(2,verifyDone,capacity);
                 }

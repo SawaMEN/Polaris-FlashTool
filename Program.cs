@@ -8,7 +8,7 @@ internal static class Program
 {
     [STAThread] static void Main(string[] args)
     {
-        if(args.Length>=1&&args[0]=="--self-test"){try{RecoveryPackage.SelfTest();RockUsbProtocol.SelfTest();FlashGeometry.SelfTest();PermanentLoader.SelfTest();PartitionLayout.SelfTest();SparseImage.SelfTest();BootArea.SelfTest();ComLogExport.SelfTest();PhysicalNand.SelfTest();RockchipContainer.SelfTest();RecoveryPlan.SelfTest();MaskromBoot.SelfTest();NewIdb.SelfTest();DonorArchive.SelfTest();DonorPlugins.SelfTest();Models.SelfTest();LoaderCatalog.SelfTest();CliBootState.SelfTest();ParameterDump.SelfTest();OperationLimits.SelfTest();LegacyIdbReader.SelfTest();DeviceDiagnostic.SelfTest();LogicalReadMap.SelfTest();CaptureComparison.SelfTest();RecoveryDraft.SelfTest();RawImageGuard.SelfTest();BoundedOutput.SelfTest();WindowsUsbInventory.SelfTest();NativeCapture.SelfTest();DumpExport.SelfTest();ReadTransportSelector.SelfTest();VerifiedWrite.SelfTest();BackupRecord.SelfTest();LegacyIdbEcc.SelfTest();DonorHardwareEvidence.SelfTest();RecoveryHints.SelfTest();CompatibilityReview.SelfTest();FirmwareConfiguration.SelfTest();Environment.ExitCode=0;}catch(Exception e){if(args.Length==2)File.WriteAllText(args[1],e.ToString());Environment.ExitCode=1;}return;}
+        if(args.Length>=1&&args[0]=="--self-test"){try{RecoveryPackage.SelfTest();RockUsbProtocol.SelfTest();FlashGeometry.SelfTest();PermanentLoader.SelfTest();PartitionLayout.SelfTest();SparseImage.SelfTest();BootArea.SelfTest();ComLogExport.SelfTest();PhysicalNand.SelfTest();RockchipContainer.SelfTest();RecoveryPlan.SelfTest();MaskromBoot.SelfTest();NewIdb.SelfTest();DonorArchive.SelfTest();DonorPlugins.SelfTest();Models.SelfTest();LoaderCatalog.SelfTest();CliBootState.SelfTest();CliReadProbePolicy.SelfTest();ParameterDump.SelfTest();OperationLimits.SelfTest();LegacyIdbReader.SelfTest();DeviceDiagnostic.SelfTest();LogicalReadMap.SelfTest();CaptureComparison.SelfTest();RecoveryDraft.SelfTest();RawImageGuard.SelfTest();BoundedOutput.SelfTest();WindowsUsbInventory.SelfTest();NativeCapture.SelfTest();DumpExport.SelfTest();ReadTransportSelector.SelfTest();VerifiedWrite.SelfTest();BackupRecord.SelfTest();LegacyIdbEcc.SelfTest();DonorHardwareEvidence.SelfTest();RecoveryHints.SelfTest();CompatibilityReview.SelfTest();FirmwareConfiguration.SelfTest();Environment.ExitCode=0;}catch(Exception e){if(args.Length==2)File.WriteAllText(args[1],e.ToString());Environment.ExitCode=1;}return;}
         if(args.Length>=1&&(args[0]=="--asset-test"||args[0]=="--full-asset-test"))
         {
             try{EmbeddedAssetAudit.Check(args[0]=="--full-asset-test");Environment.ExitCode=0;}
@@ -309,13 +309,13 @@ internal sealed partial class MainWindow : Form
         Append("ExitCode: "+p.ExitCode+"\r\n");
         if(check&&(p.ExitCode!=0||Regex.IsMatch(result,@"(?im)\b(fail(?:ed|ure)?|error|unsuccessful|invalid|not found|no devices?)\b|\bno rockusb\b")))
         {
-            InvalidateUsb();confirmed.Checked=false;throw new IOException("CLI сообщил об ошибке. Продолжение остановлено.");
+            InvalidateUsb();confirmed.Checked=false;throw new IOException($"CLI: {string.Join(" ",args.Take(args.Length>2&&args[0]=="-s"?3:1))}, код {p.ExitCode}. Продолжение остановлено; автоматического повтора нет.");
         }
         return result;
     }
-    async Task Identify()
+    async Task Identify(bool invalidate=true)
     {
-        InvalidateUsb();
+        if(invalidate)InvalidateUsb();
         string output=await Run(new[]{"ld"});
         var devices=Regex.Matches(output,@"(?im)^\s*DevNo\s*=.*$").Cast<Match>().Select(x=>x.Value).ToArray();
         if(devices.Length!=1)throw new IOException("Нужен ровно один Rockchip с распознаваемой строкой DevNo.");
@@ -340,27 +340,42 @@ internal sealed partial class MainWindow : Form
         bool plug=cliUsbPlugCandidate;
         if(allowWrite&&!CliBootState.CanWrite(mode,plug))throw new IOException("Запись в режиме MaskROM/USB plug запрещена.");
         string loc=location??throw new IOException("Нет LocationID.");
+        string rawMode=mode;
         int index=0;RecoveryIdentity? first=null;
+        int readsSinceIdentity=0;long lastIdentity=0;
         async Task CheckNode()=>ReadTransportSelector.CheckNode(node,await Task.Run(WindowsUsbInventory.Scan));
+        async Task CheckTarget()
+        {
+            await CheckNode();await Identify(invalidate:false);await CheckNode();
+            if(location!=loc||usbMode!=rawMode||cliUsbPlugCandidate!=plug||!CliBootState.CanRead(usbMode,cliUsbPlugCandidate))
+                throw new IOException("USB-цель или режим изменились. Чтение остановлено.");
+        }
         async Task<RecoveryIdentity> Identity()
         {
-            await CheckNode();
-            var current=await ReadRecoveryIdentity(allowUsbPlug:!allowWrite);
+            await CheckTarget();
+            var current=await ReadRecoveryIdentity(allowUsbPlug:!allowWrite,alreadyIdentified:true);
             if(allowWrite&&(!CliBootState.CanWrite(usbMode,cliUsbPlugCandidate)||!DeviceDiagnostic.HasFullAddressing(current)))throw new IOException("Режим записи или обязательные флаги не подтверждены.");
             if(!DeviceDiagnostic.CanRead(current))throw new IOException("Direct LBA не заявлен.");
             await CheckNode();
             if(current.Location!=loc||(first!=null&&!DeviceDiagnostic.Same(first,current)))throw new IOException("USB-цель изменилась.");
-            first=current;return current;
+            first=current;readsSinceIdentity=0;lastIdentity=Environment.TickCount64;return current;
         }
         async Task<byte[]> ReadRange(uint lba,uint sectors)
         {
             if(readStopRequested)throw new OperationCanceledException();
             if(sectors==0||sectors>65536)throw new IOException("Диапазон чтения превышает лимит.");
-            var current=await Identity();
+            // Read-only sessions check the same PnP node, location and mode on every
+            // command. Expensive flash identity is refreshed at bounded intervals.
+            RecoveryIdentity current;
+            if(allowWrite||CliReadProbePolicy.NeedsFull(first!=null,readsSinceIdentity,Environment.TickCount64-lastIdentity))
+                current=await Identity();
+            else {await CheckTarget();current=first!;}
+            liveCapacity=current.Capacity;
             if((ulong)lba+sectors>current.Capacity)throw new IOException("Диапазон вне Flash.");
             string path=Path.Combine(temp,$"range-{index++}.img");
             await ReadRaw(lba,sectors,path);
-            await Identity();
+            if(allowWrite)await Identity();
+            else {await CheckTarget();readsSinceIdentity++;}
             byte[] bytes=await File.ReadAllBytesAsync(path);File.Delete(path);
             return bytes;
         }
@@ -703,9 +718,9 @@ internal sealed partial class MainWindow : Form
     }
     static string N(uint n)=>"0x"+n.ToString("X",CultureInfo.InvariantCulture);
     void Range(uint lba,uint sectors){uint cap=Number(capacity.Text);if(sectors==0||cap==0||(ulong)lba+sectors>cap)throw new IOException("Диапазон вне ёмкости.");}
-    async Task<uint> ProbeFlash()
+    async Task<uint> ProbeFlash(bool alreadyIdentified=false)
     {
-        await Identify();
+        if(!alreadyIdentified)await Identify();
         liveCapacity=FlashGeometry.ParseCliCapacity(await Run(Target("rfi")));
         usbStatus.Text=$"USB: RK3308 / {liveCapacity} сект.";
         Append($"Ёмкость по USB: {liveCapacity} секторов, {(ulong)liveCapacity*512} байт\r\n");
@@ -822,9 +837,9 @@ internal sealed partial class MainWindow : Form
         var package=await Task.Run(()=>RecoveryPackage.Open(dir,model));
         Append(package.Summary()+"\r\n");
     }
-    async Task<RecoveryIdentity> ReadRecoveryIdentity(bool allowUsbPlug=false)
+    async Task<RecoveryIdentity> ReadRecoveryIdentity(bool allowUsbPlug=false,bool alreadyIdentified=false)
     {
-        uint cap=await ProbeFlash();
+        uint cap=await ProbeFlash(alreadyIdentified);
         if(!CliBootState.CanWrite(usbMode,cliUsbPlugCandidate)&&!(allowUsbPlug&&CliBootState.CanRead(usbMode,cliUsbPlugCandidate)))throw new IOException("Рабочий режим Loader/USB plug не подтверждён.");
         string loc=location??throw new IOException("Нет USB location.");
         string id=FlashGeometry.ParseCliFlashId(await Run(Target("rid")));
