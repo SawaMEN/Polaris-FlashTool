@@ -52,7 +52,7 @@ foreach ($spec in $loaderSpecs) { Copy-Item -LiteralPath $loaderFiles[$spec.file
 if (@(Get-ChildItem (Join-Path $stage 'tool') -Filter upgrade_tool.exe -Recurse -File).Count -ne 1) { throw 'Expected one upgrade_tool.exe' }
 # Model-specific reviewed recovery packages; never copy a donor as firmware.
 $firmware = Join-Path $PSScriptRoot 'firmware'
-foreach ($model in @('PVCR-5003','PVCR-5004','PVCR-6001')) {
+foreach ($model in @('PVCR-5001','PVCR-5003','PVCR-5004','PVCR-6001')) {
     $source = Join-Path $firmware $model
     if (Test-Path (Join-Path $source 'manifest.json')) {
         $target = Join-Path (Join-Path $stage 'firmware') $model
