@@ -59,7 +59,10 @@ internal static class LoaderAnalyzer
         var text=new StringBuilder();
         text.AppendLine("АВТОМАТИЧЕСКИЙ АНАЛИЗ ROCKCHIP LOADER");
         text.AppendLine($"Проверено: {analyses.Count}/3; модель: {model??"не выбрана"}.");
-        text.AppendLine("Выбор по умолчанию: "+LoaderCatalog.Recommended(model,forumAvailable).Label);
+        var automaticOrder=LoaderCatalog.AutomaticOrder(model,forumAvailable);
+        text.AppendLine("Первый автоматический кандидат: "+LoaderCatalog.Recommended(model,forumAvailable).Label);
+        text.AppendLine("Очередь безопасного автовыбора: "+string.Join(" → ",automaticOrder.Select(x=>x.Label)));
+        text.AppendLine("Неизвестные/отклонённые варианты автоматически не загружаются.");
         foreach(var a in analyses)
         {
             text.AppendLine();
