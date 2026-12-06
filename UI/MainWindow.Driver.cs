@@ -142,17 +142,41 @@ internal sealed partial class MainWindow
         }
         return (choice,Path.Combine(assets.Loader,choice.File));
     }
-    async Task LoadRam(bool confirmedReadPath=false)
+    async Task<(LoaderChoice Choice,string Path)> PreflightAutomaticLoader()
+    {
+        // File-only failures can select the next catalog entry before any USB
+        // transfer. This is not permission to retry a failed RAM download.
+        while(true)
+        {
+            var selected=SelectedLoader();
+            try
+            {
+                await Task.Run(()=>{using var input=File.OpenRead(selected.Path);LoaderCatalog.Validate(input,selected.Choice);});
+                return selected;
+            }
+            catch(Exception e) when((e is IOException or UnauthorizedAccessException or InvalidDataException)&&
+                autoLoaderSelect.Checked&&operationLoaderOverride==null)
+            {
+                rejectedAutomaticLoaders.Add(selected.Choice.File);
+                Append("Loader исключён до передачи USB: "+selected.Choice.Label+"; "+e.Message+"\r\n");
+                UpdateLoaderStatus();
+            }
+        }
+    }
+    async Task LoadRam(bool confirmedReadPath=false,(LoaderChoice Choice,string Path)? candidate=null)
     {
         ramLoaderTransferConfirmed=false;
-        var selected=SelectedLoader();
-        var plan=await Task.Run(()=>{using var input=File.OpenRead(selected.Path);return LoaderCatalog.Validate(input,selected.Choice);});
+        var selected=candidate??SelectedLoader();
+        // Hold the exact validated file across the external CLI invocation.
+        using var source=new FileStream(selected.Path,FileMode.Open,FileAccess.Read,FileShare.Read);
+        var plan=await Task.Run(()=>LoaderCatalog.Validate(source,selected.Choice));
         Append(plan.Summary()+"\r\n");
         await Identify();
         if(usbMode!="MaskROM"||cliUsbPlugCandidate)throw new IOException("RAM Loader передаётся только в исходном MaskROM. Для USB plug сначала проверьте чтение.");
         bool known=confirmedReadPath&&LoaderCatalog.KnownRamReadPath(SelectedModel(),selected.Choice,ReadBackend.RockchipCli);
         if(known)Append("Автоподготовка: проверенный файл 2.11.143 для временного подключения PVCR 5001.\r\n");
-        if(known||Ask("Загрузить выбранный Loader в RAM? Совместимость не проверена. "+selected.Choice.Label))
+        if(!known&&!Ask("Загрузить выбранный Loader в RAM? Совместимость не проверена. "+selected.Choice.Label))
+            throw new OperationCanceledException();
         {
             confirmed.Checked=false;capacity.Clear();liveCapacity=0;
             string result;
@@ -198,10 +222,10 @@ internal sealed partial class MainWindow
         finally{autoProbedNode=nodeSnapshot;}
     }
     string LibUsbPath=>Path.Combine(assets.OwnedRoot??throw new IOException("Нет пути встроенных компонентов."),"libusb","libusb-1.0.dll");
-    async Task LoadNative()
+    async Task LoadNative((LoaderChoice Choice,string Path)? candidate=null)
     {
         ramLoaderTransferConfirmed=false;
-        var selected=SelectedLoader();
+        var selected=candidate??SelectedLoader();
         var plan=await Task.Run(()=>{using var input=File.OpenRead(selected.Path);return LoaderCatalog.Validate(input,selected.Choice);});
         Append(plan.Summary()+"\r\n");
         var nodes=await Task.Run(WindowsUsbInventory.ScanFast);

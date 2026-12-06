@@ -628,15 +628,16 @@ internal sealed partial class MainWindow
         if(usbMode=="MaskROM"&&!cliUsbPlugCandidate)
         {
             if(!allowLoader)throw new IOException("Устройство вернулось в MaskROM. Подключитесь заново.");
-            LoaderChoice? attemptedAutomaticLoader=autoLoaderSelect.Checked?AutomaticLoaderChoice():null;
-            transferredChoice=SelectedLoader().Choice;
+            var selected=await PreflightAutomaticLoader();
+            LoaderChoice? attemptedAutomaticLoader=autoLoaderSelect.Checked?selected.Choice:null;
+            transferredChoice=selected.Choice;
             loadedRamChoice=null;loadedRamNode=null;loadedRamUsbPlug=false;displayedRamChoice=null;displayedRamNode=null;
             lastAdvice=RecoveryHints.AfterLoaderFailure;
             Append("MaskROM: для доступа к памяти требуется временный Loader.\r\n");
             autoRamAttempted=true;
             try
             {
-                if(backend!=ReadBackend.RockchipCli)await LoadNative();else await LoadRam(KnownRamReadPath());
+                if(backend!=ReadBackend.RockchipCli)await LoadNative(selected);else await LoadRam(KnownRamReadPath(),selected);
             }
             finally
             {
