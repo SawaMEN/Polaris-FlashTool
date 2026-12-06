@@ -7,7 +7,7 @@ using Microsoft.Win32.SafeHandles;
 namespace PolarisFlashTool;
 
 // WinUSB only; does not install or replace an existing USB driver.
-internal sealed class WinUsbTransport:IRockUsbBulk,IMaskromControl,IDisposable
+internal sealed class WinUsbTransport:INativeRockUsb
 {
     readonly SafeFileHandle file;
     IntPtr handle;
@@ -160,7 +160,7 @@ internal sealed class WinUsbTransport:IRockUsbBulk,IMaskromControl,IDisposable
     {
         if(!IsMaskrom||IsUsbPlugCandidate||index is not (0x471 or 0x472)||data.Length<1||data.Length>4096)throw new IOException("Недопустимый MaskROM control request.");
         var setup=new ControlSetup{RequestType=0x40,Request=0x0c,Value=0,Index=index,Length=(ushort)data.Length};
-        if(!WinUsb_ControlTransfer(handle,setup,data,(uint)data.Length,out uint done,IntPtr.Zero))throw Error("MaskROM control transfer");
+        if(!WinUsb_ControlTransfer(handle,setup,data,(uint)data.Length,out uint done,IntPtr.Zero))throw Error($"MaskROM control transfer (wIndex=0x{index:X}, bytes={data.Length})");
         return checked((int)done);
     }
     public void Send(byte[] data)

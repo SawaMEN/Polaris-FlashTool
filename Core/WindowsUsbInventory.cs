@@ -13,6 +13,7 @@ internal sealed record WindowsUsbDevice(string Instance,string Description,strin
     public bool Ready=>Status.HasValue&&(Status.Value&8)!=0&&(Status.Value&0x400)==0;
     public string Backend=>!Ready?"Не подтверждён запуск драйвера":
         Service.Equals("WinUSB",StringComparison.OrdinalIgnoreCase)?"WinUSB (нативный интерфейс — требуется проверка доступа)":
+        Service.Equals("libusb0",StringComparison.OrdinalIgnoreCase)||Service.Equals("libusbK",StringComparison.OrdinalIgnoreCase)?"libusb (экспериментальный транспорт, только чтение)":
         Service.Equals("Rockusb",StringComparison.OrdinalIgnoreCase)?"Rockchip CLI (Rockusb)":"Неизвестный драйвер — проверьте вручную";
 }
 internal static class WindowsUsbInventory

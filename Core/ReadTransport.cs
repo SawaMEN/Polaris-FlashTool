@@ -1,6 +1,6 @@
 namespace PolarisFlashTool;
 
-internal enum ReadBackend { RockchipCli, WinUsb }
+internal enum ReadBackend { RockchipCli, WinUsb, LibUsb }
 internal static class ReadTransportSelector
 {
     public static ReadBackend Select(IReadOnlyList<WindowsUsbDevice> devices)
@@ -9,6 +9,7 @@ internal static class ReadTransportSelector
         return devices[0].Service.ToUpperInvariant() switch
         {
             "WINUSB"=>ReadBackend.WinUsb,
+            "LIBUSB0" or "LIBUSBK"=>ReadBackend.LibUsb,
             "ROCKUSB"=>ReadBackend.RockchipCli,
             _=>throw new IOException("Неизвестная служба драйвера. Автоматический выбор запрещён.")
         };
@@ -24,6 +25,8 @@ internal static class ReadTransportSelector
         var a=new WindowsUsbDevice("test","test","WinUSB","test","1","test.inf",8,null);
         if(Select(new[]{a})!=ReadBackend.WinUsb||Select(new[]{a with{Service="Rockusb"}})!=ReadBackend.RockchipCli)throw new Exception("Transport selection");
         void Reject(Action action){try{action();}catch(IOException){return;}throw new Exception("Unsafe transport accepted");}
+        if(Select(new[]{a with{Service="libusb0"}})!=ReadBackend.LibUsb||Select(new[]{a with{Service="libusbK"}})!=ReadBackend.LibUsb)throw new Exception("libusb selection");
+        LibUsbTransport.SelfTest();
         Reject(()=>Select(Array.Empty<WindowsUsbDevice>()));
         Reject(()=>Select(new[]{a,a}));
         Reject(()=>Select(new[]{a with{Service="unknown"}}));
@@ -58,27 +61,30 @@ internal sealed class CliReadTransport(string mode,Func<Task<RecoveryIdentity>> 
 }
 internal sealed class WinUsbReadTransport: IWriteTransport
 {
-    readonly WinUsbTransport transport;
+    readonly INativeRockUsb transport;
+    readonly ReadBackend backend;
     readonly RockUsbProtocol usb;
     readonly WindowsUsbDevice node;
     readonly Func<bool> cancelled;
     readonly bool allowWrite;
     NativeFlashIdentity? initial;
     internal FlashGeometry? Geometry=>initial?.Geometry;
-    public ReadBackend Backend=>ReadBackend.WinUsb;
+    public ReadBackend Backend=>backend;
     public string Mode {get;}
     public uint ChunkSectors=>8192;
-    public WinUsbReadTransport(WindowsUsbDevice node,Func<bool> cancelled,bool allowWrite=false)
+    public WinUsbReadTransport(WindowsUsbDevice node,Func<bool> cancelled,bool allowWrite=false,string libusbPath="")
     {
         this.node=node;this.cancelled=cancelled;this.allowWrite=allowWrite;
+        backend=ReadTransportSelector.Select(new[]{node});
+        if(backend==ReadBackend.RockchipCli||allowWrite&&backend==ReadBackend.LibUsb)throw new IOException("libusb допускает только диагностику и чтение.");
         ReadTransportSelector.CheckNode(node,WindowsUsbInventory.ScanFast());
         // Descriptor-only probe is needed in MaskROM where bulk endpoints may
         // not exist. Open one bulk session only if Loader is confirmed.
         bool maskrom,plug;
-        using(var probe=WinUsbTransport.OpenSingle(descriptorOnly:true)){maskrom=probe.IsMaskrom;plug=probe.IsUsbPlugCandidate;}
+        using(var probe=LibUsbTransport.OpenFor(backend,libusbPath,descriptorOnly:true)){maskrom=probe.IsMaskrom;plug=probe.IsUsbPlugCandidate;}
         if(allowWrite&&(maskrom||plug))throw new IOException("Запись WinUSB в MaskROM/USB plug запрещена.");
         ReadTransportSelector.CheckNode(node,WindowsUsbInventory.ScanFast());
-        transport=WinUsbTransport.OpenSingle(descriptorOnly:maskrom&&!plug);
+        transport=LibUsbTransport.OpenFor(backend,libusbPath,descriptorOnly:maskrom&&!plug);
         try
         {
             if(transport.IsMaskrom!=maskrom||transport.IsUsbPlugCandidate!=plug)throw new IOException("Режим USB изменился при открытии.");
@@ -96,7 +102,7 @@ internal sealed class WinUsbReadTransport: IWriteTransport
         if(initial!=null&&current!=initial)throw new IOException("Геометрия или идентификаторы Flash изменились.");
         if(allowWrite&&(!new LoaderCapabilities(Convert.FromHexString(current.Capability)).ReadLba||!new LoaderCapabilities(Convert.FromHexString(current.Capability)).First4MiB))throw new IOException("Для записи необходим полный набор флагов адресации.");
         initial=current;
-        return new RecoveryIdentity("WinUSB (exclusive session)",current.Geometry.Sectors,current.Geometry.FlashId,current.ChipInfo,new LoaderCapabilities(Convert.FromHexString(current.Capability)));
+        return new RecoveryIdentity(backend+" (exclusive session)",current.Geometry.Sectors,current.Geometry.FlashId,current.ChipInfo,new LoaderCapabilities(Convert.FromHexString(current.Capability)));
     });
     public Task<byte[]> Read(uint lba,uint sectors)=>Task.Run(()=>{
         if(Mode!="Loader"||initial==null||sectors==0||sectors>65536||(ulong)lba+sectors>initial.Geometry.Sectors)

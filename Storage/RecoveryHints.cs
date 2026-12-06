@@ -10,7 +10,7 @@ internal static class RecoveryHints
         if(nodes.Count!=1)return UsbState.Multiple;
         var n=nodes[0];
         if(!n.Ready)return n.Problem==28?UsbState.DriverMissing:UsbState.DriverError;
-        return n.Service.Equals("WinUSB",StringComparison.OrdinalIgnoreCase)||n.Service.Equals("Rockusb",StringComparison.OrdinalIgnoreCase)?UsbState.Ready:UsbState.Unsupported;
+        return n.Service.Equals("WinUSB",StringComparison.OrdinalIgnoreCase)||n.Service.Equals("Rockusb",StringComparison.OrdinalIgnoreCase)||n.Service.Equals("libusb0",StringComparison.OrdinalIgnoreCase)||n.Service.Equals("libusbK",StringComparison.OrdinalIgnoreCase)?UsbState.Ready:UsbState.Unsupported;
     }
     public static string Next(string? model,UsbState state,string? mode,bool sampleRead,string? issue)
     {

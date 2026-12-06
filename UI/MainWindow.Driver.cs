@@ -20,15 +20,15 @@ internal sealed partial class MainWindow
         Append(WindowsUsbInventory.Report(devices)+"\r\n");
         if(devices.Count!=1||!devices[0].Ready)throw new IOException("Нужен один RK3308 с запущенным драйвером.");
         string service=devices[0].Service;
-        if(service.Equals("WinUSB",StringComparison.OrdinalIgnoreCase))
+        if(!service.Equals("Rockusb",StringComparison.OrdinalIgnoreCase))
         {
-            var descriptor=await Task.Run(()=>{using var transport=WinUsbTransport.OpenSingle(descriptorOnly:true);return (transport.IsMaskrom,transport.IsUsbPlugCandidate);});
+            var backend=ReadTransportSelector.Select(devices);
+            var descriptor=await Task.Run(()=>{using var transport=LibUsbTransport.OpenFor(backend,LibUsbPath,descriptorOnly:true);return (transport.IsMaskrom,transport.IsUsbPlugCandidate);});
             usbMode=descriptor.IsMaskrom?"MaskROM":"Loader";cliUsbPlugCandidate=descriptor.IsUsbPlugCandidate;
-            usbStatus.Text="USB: WinUSB / "+usbMode+(cliUsbPlugCandidate?" (USB plug, требуется проверка чтения)":"");
+            usbStatus.Text="USB: "+backend+" / "+usbMode+(cliUsbPlugCandidate?" (USB plug, требуется проверка чтения)":"");
             Append("Режим по USB descriptor: "+usbMode+(cliUsbPlugCandidate?"; SerialNo=rockchip, кандидат только для чтения":"")+". LocationID CLI и доступ к Flash не подтверждены.\r\n");
         }
-        else if(service.Equals("Rockusb",StringComparison.OrdinalIgnoreCase))await Identify();
-        else throw new IOException("Неизвестная служба драйвера. Автоматический выбор транспорта запрещён.");
+        else await Identify();
     }
     async Task<bool> InstallDriver()
     {
@@ -131,15 +131,19 @@ internal sealed partial class MainWindow
             Append(result=="skip"?"CLI пропустил передачу Loader (skip). Проверяем текущее состояние, повторной передачи нет.\r\n":"CLI подтвердил передачу Loader; доступ к Flash ещё не подтверждён.\r\n");
         }
     }
+    string LibUsbPath=>Path.Combine(assets.OwnedRoot??throw new IOException("Нет пути встроенных компонентов."),"libusb","libusb-1.0.dll");
     async Task LoadNative()
     {
         var selected=SelectedLoader();
         var plan=await Task.Run(()=>{using var input=File.OpenRead(selected.Path);return LoaderCatalog.Validate(input,selected.Choice);});
         Append(plan.Summary()+"\r\n");
-        if(!Ask("Экспериментальная передача RAM Loader через WinUSB: "+selected.Choice.Label+". Подключите только один RK3308 в MaskROM. Совместимость DDR/NAND не подтверждена. Продолжить?"))return;
+        var nodes=await Task.Run(WindowsUsbInventory.ScanFast);
+        var backend=ReadTransportSelector.Select(nodes);
+        if(!Ask("Экспериментальная передача RAM Loader через "+backend+": "+selected.Choice.Label+". Подключите только один RK3308 в MaskROM. Совместимость DDR/NAND не подтверждена. Продолжить?"))return;
         confirmed.Checked=false;InvalidateUsb();capacity.Clear();
         await Task.Run(()=>{
-            using var usb=WinUsbTransport.OpenSingle(controlOnly:true);
+            ReadTransportSelector.CheckNode(nodes[0],WindowsUsbInventory.ScanFast());
+            using var usb=LibUsbTransport.OpenFor(backend,LibUsbPath,controlOnly:true);
             MaskromBoot.Download(usb,plan,s=>Append(s+"\r\n"));
         });
         Append("Передача RAM Loader завершена. Запуск и доступ к Flash ещё не подтверждены. Выполните «RockUSB: диагностика» или «Чип / Flash». При ошибке не повторяйте автоматически.\r\n");

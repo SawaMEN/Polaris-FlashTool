@@ -73,6 +73,38 @@ foreach ($spec in $specs) {
     # Donor ZIPs are never embedded. Only their small trusted catalogs are included.
     Write-Host "External donor plugin: $($spec.Model)"
 }
+# Independent libusb Windows transport: official pinned unmodified distribution.
+$libArchive = Join-Path $cache 'libusb-1.0.29.7z'
+$libHash = '964a38152ca9a104cd00ec8d2f0617b89cd814f9b635e29763c68563d951521d'
+if (!(Test-Path -LiteralPath $libArchive) -or (Get-FileHash -LiteralPath $libArchive -Algorithm SHA256).Hash -ne $libHash) {
+    Invoke-WebRequest -UseBasicParsing 'https://github.com/libusb/libusb/releases/download/v1.0.29/libusb-1.0.29.7z' -OutFile $libArchive
+}
+if ((Get-Item -LiteralPath $libArchive).Length -ne 4908465 -or (Get-FileHash -LiteralPath $libArchive -Algorithm SHA256).Hash -ne $libHash) { throw 'libusb archive integrity mismatch' }
+$seven = Get-Command 7z.exe -ErrorAction SilentlyContinue
+$sevenPath = if ($seven) { $seven.Source } else { Join-Path $env:ProgramFiles '7-Zip\7z.exe' }
+if (!(Test-Path -LiteralPath $sevenPath)) { throw '7-Zip is required to build the libusb component.' }
+$libExtract = Join-Path $cache 'libusb-1.0.29'
+if (Test-Path $libExtract) { Remove-Item $libExtract -Recurse -Force }
+& $sevenPath x -y "-o$libExtract" $libArchive | Out-Null
+if ($LASTEXITCODE -ne 0) { throw 'libusb extraction failed' }
+$dlls = @(Get-ChildItem -LiteralPath $libExtract -Recurse -File -Filter 'libusb-1.0.dll' | Where-Object { $_.FullName -match '(?i)[\\/]MinGW64[\\/]dll[\\/]' -and $_.FullName -notmatch '(?i)arm64|aarch64' } | Sort-Object FullName)
+if ($dlls.Count -eq 0) { throw 'Expected x64 MinGW libusb DLL in official archive' }
+$libStage = Join-Path $stage 'libusb'
+New-Item -ItemType Directory -Force $libStage | Out-Null
+Copy-Item -LiteralPath $dlls[0].FullName -Destination (Join-Path $libStage 'libusb-1.0.dll')
+# LGPL license from pinned source archive, not an arbitrary unverified text.
+$sourceArchive = Join-Path $cache 'libusb-1.0.29.tar.bz2'
+$sourceHash = '5977fc950f8d1395ccea9bd48c06b3f808fd3c2c961b44b0c2e6e29fc3a70a85'
+if (!(Test-Path -LiteralPath $sourceArchive) -or (Get-FileHash -LiteralPath $sourceArchive -Algorithm SHA256).Hash -ne $sourceHash) {
+    Invoke-WebRequest -UseBasicParsing 'https://github.com/libusb/libusb/releases/download/v1.0.29/libusb-1.0.29.tar.bz2' -OutFile $sourceArchive
+}
+if ((Get-FileHash -LiteralPath $sourceArchive -Algorithm SHA256).Hash -ne $sourceHash) { throw 'libusb source integrity mismatch' }
+$sourceExtract = Join-Path $cache 'libusb-source'
+New-Item -ItemType Directory -Force $sourceExtract | Out-Null
+& tar.exe -xf $sourceArchive -C $sourceExtract 'libusb-1.0.29/COPYING'
+if ($LASTEXITCODE -ne 0) { throw 'libusb license extraction failed' }
+Copy-Item -LiteralPath (Join-Path $sourceExtract 'libusb-1.0.29/COPYING') -Destination (Join-Path $libStage 'COPYING.txt')
+'libusb 1.0.29; unmodified upstream x64 DLL; LGPL-2.1-or-later; source: https://github.com/libusb/libusb/releases/tag/v1.0.29' | Set-Content -LiteralPath (Join-Path $libStage 'NOTICE.txt')
 $payload = Join-Path $PSScriptRoot 'payload.zip'
 if (Test-Path $payload) { Remove-Item $payload -Force }
 Add-Type -AssemblyName System.IO.Compression.FileSystem

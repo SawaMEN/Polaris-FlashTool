@@ -214,7 +214,7 @@ internal sealed partial class MainWindow
         foreach(var button in modelButtons)button.Enabled=!busy&&modelSelected;
         foreach(var (button,backend) in deviceButtons)
             button.Enabled=!busy&&canOperate&&(!backend.HasValue||backend==activeBackend);
-        foreach(var button in recoveryButtons)button.Enabled=!busy&&canOperate&&has&&!suspectMemory&&!cliUsbPlugCandidate&&preparedIdentity!=null&&DeviceDiagnostic.HasFullAddressing(preparedIdentity)&&(!deviceButtons.TryGetValue(button,out var required)||!required.HasValue||required==activeBackend);
+        foreach(var button in recoveryButtons)button.Enabled=!busy&&canOperate&&activeBackend!=ReadBackend.LibUsb&&has&&!suspectMemory&&!cliUsbPlugCandidate&&preparedIdentity!=null&&DeviceDiagnostic.HasFullAddressing(preparedIdentity)&&(!deviceButtons.TryGetValue(button,out var required)||!required.HasValue||required==activeBackend);
         driverStage.Text=driverReady?"Драйвер работает":usbState==RecoveryHints.UsbState.DriverMissing?"Драйвер не установлен для устройства":
             usbState is RecoveryHints.UsbState.DriverError or RecoveryHints.UsbState.Unsupported?"Ошибка или неподдерживаемый драйвер":
             stagedDriver==true?"Пакет Rockusb найден • проверка после подключения":stagedDriver==false?"Пакет Rockusb не обнаружен":"Проверка драйвера…";
@@ -234,7 +234,7 @@ internal sealed partial class MainWindow
         if(connectAction!=null){connectAction.Enabled=!busy&&CanConnect(modelSelected,usbState);connectAction.Text=canOperate?"Проверить подключение снова":"Подключиться";}
         toolStage.Text=canOperate?(suspectMemory?"Доступна диагностика и экспериментальное чтение. Восстановление заблокировано.":cliUsbPlugCandidate?"USB plug: чтение доступно, запись заблокирована.":has?"Доступны инструменты устройства.":"Чтение доступно. Проверенного пакета восстановления пока нет."):"Инструменты устройства откроются после подключения.";
         if(deviceActions!=null)deviceActions.Visible=canOperate;
-        confirmed.Enabled=!busy&&canOperate&&has&&!suspectMemory&&!cliUsbPlugCandidate&&preparedIdentity!=null&&DeviceDiagnostic.HasFullAddressing(preparedIdentity);
+        confirmed.Enabled=!busy&&canOperate&&activeBackend!=ReadBackend.LibUsb&&has&&!suspectMemory&&!cliUsbPlugCandidate&&preparedIdentity!=null&&DeviceDiagnostic.HasFullAddressing(preparedIdentity);
         if(comLogAction!=null)comLogAction.Enabled=!busy&&modelSelected&&driverReady&&activeBackend==ReadBackend.RockchipCli&&CliBootState.CanRead(usbMode,cliUsbPlugCandidate);
         int completed=canOperate?2:driverReady||usbState==RecoveryHints.UsbState.Missing&&stagedDriver==true?1:0;
         stageProgress.Text=$"Подготовка: {completed}/2 • осталось {2-completed}";
@@ -354,7 +354,7 @@ internal sealed partial class MainWindow
             lastAdvice=RecoveryHints.AfterLoaderFailure;
             Append("MaskROM: для доступа к памяти требуется временный Loader.\r\n");
             autoRamAttempted=true;
-            if(backend==ReadBackend.WinUsb)await LoadNative();else await LoadRam(KnownRamReadPath());
+            if(backend!=ReadBackend.RockchipCli)await LoadNative();else await LoadRam(KnownRamReadPath());
             // No automatic retry or transport change. A cancelled loader stays MaskROM.
             await DetectUsbMode();
             if(usbMode!="Loader"&&!cliUsbPlugCandidate)

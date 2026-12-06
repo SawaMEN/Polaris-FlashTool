@@ -69,8 +69,8 @@ internal sealed partial class MainWindow
         if(required.HasValue&&required.Value!=backend)throw new IOException("Выбранный транспорт не соответствует установленному драйверу.");
         var node=devices[0];
         Append("Транспорт зафиксирован: "+backend+". Автоматического переключения нет.\r\n");
-        if(backend==ReadBackend.WinUsb)
-            return await Task.Run(()=>new WinUsbReadTransport(node,()=>readStopRequested,allowWrite));
+        if(backend!=ReadBackend.RockchipCli)
+            return await Task.Run(()=>new WinUsbReadTransport(node,()=>readStopRequested,allowWrite,backend==ReadBackend.LibUsb?LibUsbPath:""));
         await Identify();
         string mode=usbMode??throw new IOException("Не определён режим.");
         bool plug=cliUsbPlugCandidate;
