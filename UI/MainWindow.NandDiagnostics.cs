@@ -47,20 +47,18 @@ internal sealed partial class MainWindow
             if(session is not IReadMethodTransport methods||session is not IRamReadLimitAccess ram)
                 throw new IOException("Транспорт не поддерживает изолированную RAM-диагностику.");
 
-            var profile=RamReadLimitProfiles.Rk3308UsbPlugV13;
-            byte[] check1=await ram.ReadRam(profile.Check1Address,profile.Check1.Length);
-            byte[] check2=await ram.ReadRam(profile.Check2Address,profile.Check2.Length);
-            byte[] limitBytes=await ram.ReadRam(profile.LimitAddress,4);
-            uint currentLimit=BinaryPrimitives.ReadUInt32LittleEndian(limitBytes);
-            var match=RamReadLimitProfiles.Detect(check1,check2,currentLimit,identity.Capacity);
+            var detection=await RamReadLimitProfiles.Probe(ram,identity.Capacity);
+            var match=detection.Match;
             if(match==null)
             {
-                Append("Автоанализ RAM: известный профиль не совпал.\r\n"+
-                    "  0x"+profile.Check1Address.ToString("X8")+": "+Convert.ToHexString(check1)+"\r\n"+
-                    "  0x"+profile.Check2Address.ToString("X8")+": "+Convert.ToHexString(check2)+"\r\n"+
-                    "  0x"+profile.LimitAddress.ToString("X8")+": 0x"+currentLimit.ToString("X8")+"\r\n"+
-                    "Другой Loader автоматически не патчится. Для него нужен отдельный проверенный runtime-профиль.\r\n");
-                SetOutcome("Профиль RAM не подтверждён; изменений нет.");
+                Append("Автоанализ RAM: ни один зарегистрированный runtime-профиль не совпал.\r\n");
+                foreach(var probe in detection.Probes)
+                    Append("  "+probe.Profile.Id+"; "+
+                        "0x"+probe.Profile.Check1Address.ToString("X8")+": "+Convert.ToHexString(probe.Check1)+"; "+
+                        "0x"+probe.Profile.Check2Address.ToString("X8")+": "+Convert.ToHexString(probe.Check2)+"; "+
+                        "0x"+probe.Profile.LimitAddress.ToString("X8")+": 0x"+probe.CurrentLimit.ToString("X8")+"\r\n");
+                Append("Другой Loader автоматически не патчится. Для него нужен отдельный проверенный runtime-профиль.\r\n");
+                SetOutcome("Поддерживаемый RAM-профиль не подтверждён; изменений нет.");
                 ShowJournal(true);return;
             }
             Append("Найден точный runtime-профиль:\r\n"+RamReadLimitProfiles.Summary(match)+"\r\n");
