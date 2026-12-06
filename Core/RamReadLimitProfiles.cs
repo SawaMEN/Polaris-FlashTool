@@ -35,8 +35,8 @@ internal static class RamReadLimitProfiles
         {
             byte[] check1=await ram.ReadRam(profile.Check1Address,profile.Check1.Length);
             byte[] check2=await ram.ReadRam(profile.Check2Address,profile.Check2.Length);
-            uint current=System.Buffers.Binary.BinaryPrimitives.ReadUInt32LittleEndian(
-                await ram.ReadRam(profile.LimitAddress,4));
+            byte[] limitBytes=await ram.ReadRam(profile.LimitAddress,4);
+            uint current=BinaryPrimitives.ReadUInt32LittleEndian(limitBytes);
             var probe=new RamReadLimitProbe(profile,check1,check2,current);
             probes.Add(probe);
             var match=Detect(profile,check1,check2,current,capacity);
