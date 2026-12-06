@@ -37,7 +37,7 @@ internal static class LogicalReadMap
             bool equal=a.AsSpan().SequenceEqual(b);
             if(!equal){state="mismatch";mismatch++;}
             else if(a.AsSpan().IndexOfAnyExcept((byte)0xcc)<0){state="padding_cc";padding++;}
-            else if(ContainsCcRun(a)){state="padding_cc_mixed";padding++;}
+            else if(ContainsCcRun(a)||ReadComparison.CcSectors(a)>0){state="padding_cc_mixed";padding++;}
             else if((a[0]==0||a[0]==255)&&a.AsSpan().IndexOfAnyExcept(a[0])<0){state="uniform_00_ff";uniform++;}
             else{state="stable";stable++;}
             string hashA=DeviceDiagnostic.Digest(a),hashB=equal?hashA:DeviceDiagnostic.Digest(b);
@@ -93,6 +93,11 @@ internal static class LogicalReadMap
         }
         var r=Scan(5,2,(a,n)=>Task.FromResult(Read(a,n)),()=>Task.CompletedTask,()=>false,report,(_,_)=>{}).GetAwaiter().GetResult();
         if(r.Completed!=5||r.Stable!=1||r.Padding!=1||r.Uniform!=1||r.Stopped||!report.ToString().Contains("2,2,padding_cc"))throw new Exception("Logical map classification");
+        using var isolatedReport=new StringWriter();
+        byte[] isolated=new byte[1024];Array.Fill(isolated,(byte)0xcc,0,512);
+        var isolatedResult=Scan(2,2,(a,n)=>Task.FromResult(isolated),()=>Task.CompletedTask,()=>false,isolatedReport,(_,_)=>{}).GetAwaiter().GetResult();
+        if(isolatedResult.Padding!=1||!isolatedReport.ToString().Contains("padding_cc_mixed"))
+            throw new Exception("Isolated CC sector classification");
         int calls=0;
         r=Scan(10,2,(a,n)=>{calls++;throw new IOException("transport");},()=>Task.CompletedTask,()=>false,TextWriter.Null,(_,_)=>{}).GetAwaiter().GetResult();
         if(!r.Stopped||r.Completed!=0||calls!=1)throw new Exception("Logical map retried after error");
