@@ -75,7 +75,7 @@ internal sealed class RockUsbRamProtocol(IRockUsbBulk io)
             command[12]==0&&command[14]==10&&command[15]==0x18&&
             BinaryPrimitives.ReadUInt32BigEndian(command.AsSpan(17))==ReadLimitAddress&&
             BinaryPrimitives.ReadUInt16BigEndian(command.AsSpan(22))==4&&
-            BinaryPrimitives.ReadUInt32LittleEndian(payload)>=Boundary;
+            BinaryPrimitives.ReadUInt32LittleEndian(payload)>=65536;
     }
 
     static byte[] Packet(byte opcode,uint tag,uint address,ushort size,bool read)
