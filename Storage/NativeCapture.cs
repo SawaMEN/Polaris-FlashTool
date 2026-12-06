@@ -31,13 +31,16 @@ internal static class NativeCapture
             ()=>{checkIdentity();return Task.CompletedTask;},cancelled,progress,journal).GetAwaiter().GetResult();
     }
     public static async Task<NativeCaptureResult> RunAsync(string directory,uint capacity,uint chunk,Func<uint,uint,Task<byte[]>> read,
-        Func<Task> checkIdentity,Func<bool> cancelled,Action<int,uint,uint> progress,Action<string> journal)
+        Func<Task> checkIdentity,Func<bool> cancelled,Action<int,uint,uint> progress,Action<string> journal,
+        TextWriter? verificationMap=null)
     {
         if(capacity==0||chunk==0||chunk>Checkpoint||Checkpoint%chunk!=0)throw new IOException("Неизвестная ёмкость или размер диапазона.");
         long total=(long)capacity*512;
         string partial=Path.Combine(directory,"full-dump.img.partial"),final=Path.Combine(directory,"full-dump.img");
         if(File.Exists(partial)||File.Exists(final))throw new IOException("Файл дампа уже существует.");
         uint readDone=0,verifyDone=0;
+        ulong ccSectors=0;
+        verificationMap?.WriteLine("start_lba,sectors,state,sha256_first,sha256_second,cc_sectors");
         void Stop(){if(cancelled())throw new OperationCanceledException();}
         async Task<byte[]> Read(uint address,uint count)
         {
@@ -90,12 +93,25 @@ internal static class NativeCapture
                     uint n=Math.Min(chunk,capacity-verifyDone);
                     byte[] data=await Read(verifyDone,n);
                     int length=checked((int)n*512);await input.ReadExactlyAsync(saved.AsMemory(0,length));
-                    if(!saved.AsSpan(0,length).SequenceEqual(data))throw new IOException($"Повторное чтение отличается, диапазон LBA {verifyDone}–{(ulong)verifyDone+n-1}. Дамп не подтверждён.");
+                    bool equal=saved.AsSpan(0,length).SequenceEqual(data);
+                    if(verificationMap!=null)
+                    {
+                        uint cc=ReadComparison.CcSectors(data);
+                        ccSectors+=cc;
+                        string state=!equal?"mismatch":cc==n?"padding_cc":cc>0?"padding_cc_mixed":
+                            (data[0]==0||data[0]==255)&&data.AsSpan().IndexOfAnyExcept(data[0])<0?"uniform_00_ff":"stable";
+                        string diskRange=Convert.ToHexString(SHA256.HashData(saved.AsSpan(0,length)));
+                        string usbRange=equal?diskRange:DeviceDiagnostic.Digest(data);
+                        verificationMap.WriteLine($"{verifyDone},{n},{state},{diskRange},{usbRange},{cc}");
+                        if(!equal)verificationMap.Flush();
+                    }
+                    if(!equal)throw new IOException($"Повторное чтение отличается, диапазон LBA {verifyDone}–{(ulong)verifyDone+n-1}. Дамп не подтверждён.");
                     disk.AppendData(saved,0,length);second.AppendData(data);verifyDone+=n;
                     if(verifyDone%Checkpoint==0||verifyDone==capacity)
                     {
                         if(verifyDone%IdentityCheckpoint==0||verifyDone==capacity)await checkIdentity();
                         journal($"PASS 2 {verifyDone}/{capacity}");
+                        verificationMap?.Flush();
                     }
                     if(verifyDone%8192==0||verifyDone==capacity)progress(2,verifyDone,capacity);
                 }
@@ -109,10 +125,19 @@ internal static class NativeCapture
             // Two identical reads may still return a transport fill pattern.
             try{using var check=File.OpenRead(partial);RawImageGuard.RejectPadding(check);}
             catch(SuspectPaddingException){journal($"BOTH PASSES COMPLETE; DATA SUSPECT; read {readSeconds:F1}s; verify {verifySeconds:F1}s; SHA256 {firstHash}");throw;}
+            // The automatic post-repair capture is intentionally stricter than
+            // the legacy manual capture: even one fully CC-filled logical sector
+            // is unresolved evidence, not proof of recovered NAND.
+            if(verificationMap!=null&&ccSectors>0)
+                throw new IOException($"Полное чтение совпало, но обнаружены секторы 0xCC: {ccSectors}. Сохранён неподтверждённый .partial.");
+            verificationMap?.WriteLine($"# complete; verified_sectors={verifyDone}; total={capacity}; cc_sectors={ccSectors}; sha256={firstHash}");
+            verificationMap?.Flush();
             File.Move(partial,final);
         }
         catch
         {
+            verificationMap?.WriteLine($"# unverified; first_pass={readDone}; second_pass={verifyDone}; total={capacity}; cc_sectors={ccSectors}");
+            verificationMap?.Flush();
             journal($"CAPTURE INCOMPLETE OR UNVERIFIED; first {readDone}/{capacity}; second {verifyDone}/{capacity}; no automatic retry");
             throw;
         }
@@ -155,6 +180,33 @@ internal static class NativeCapture
             }
             catch(SuspectPaddingException){rejectedPadding=true;}
             if(!rejectedPadding||reads!=64||File.Exists(Path.Combine(padded,"full-dump.img"))||new FileInfo(Path.Combine(padded,"full-dump.img.partial")).Length!=4096L*512)throw new Exception("Padded diagnostic capture");
+            string mapped=Dir("mapped");
+            using(var map=new StringWriter())
+            {
+                var mappedResult=RunAsync(mapped,5,2,(a,n)=>Task.FromResult(Read(a,(ushort)n)),
+                    ()=>Task.CompletedTask,()=>false,NoProgress,NoJournal,map).GetAwaiter().GetResult();
+                if(mappedResult.Bytes!=5*512L||!map.ToString().Contains("4,1,stable,")||
+                    !map.ToString().Contains("# complete; verified_sectors=5; total=5; cc_sectors=0"))
+                    throw new Exception("Verified capture map");
+            }
+            string isolated=Dir("isolated-cc");
+            using(var map=new StringWriter())
+            {
+                bool rejected=false;
+                try
+                {
+                    RunAsync(isolated,5,2,(a,n)=>{
+                        var data=Read(a,(ushort)n);if(a==2)Array.Fill(data,(byte)0xcc,0,512);
+                        return Task.FromResult(data);
+                    },()=>Task.CompletedTask,()=>false,NoProgress,NoJournal,map).GetAwaiter().GetResult();
+                }
+                catch(IOException){rejected=true;}
+                if(!rejected||File.Exists(Path.Combine(isolated,"full-dump.img"))||
+                    new FileInfo(Path.Combine(isolated,"full-dump.img.partial")).Length!=5*512L||
+                    !map.ToString().Contains("2,2,padding_cc_mixed,")||
+                    !map.ToString().Contains("# unverified; first_pass=5; second_pass=5; total=5; cc_sectors=1"))
+                    throw new Exception("Isolated CC capture accepted");
+            }
             calls=0;
             Reject("mismatch",(a,n)=>{var b=Read(a,n);if(++calls==4)b[0]^=1;return b;},()=>{},()=>false);
             Reject("short",(a,n)=>new byte[1],()=>{},()=>false);

@@ -12,7 +12,8 @@ internal sealed partial class MainWindow
             throw new IOException("Недостаточная ёмкость для полной контрольной выборки после 32 МиБ; RAM-патч не применяется.");
         if(usbMode!="Loader"&& !cliUsbPlugCandidate)
             throw new IOException("Нужен работающий Loader/USB plug. В исходном MaskROM чтение RAM недоступно.");
-        if(!Ask("Polaris проверит две сигнатуры работающего usbplug и переменную ограничения в RAM. Если совпадёт профиль RK3308 usbplug_v1.3, можно будет временно изменить только RAM. Профиль опубликован для Capsule-14 и не считается универсальным. Если сейчас используется Rockchip CLI, программа автоматически переключит драйвер на libusb; Windows может показать UAC. NAND, разделы и постоянный Loader не записываются. Продолжить?"))
+        string backupRoot=AutomaticBackupRoot();
+        if(!Ask("Polaris проверит две сигнатуры работающего usbplug и переменную ограничения в RAM. Если совпадёт профиль RK3308 usbplug_v1.3, можно будет временно изменить только RAM. Профиль опубликован для Capsule-14 и не считается универсальным. Если сейчас используется Rockchip CLI, программа автоматически переключит драйвер на libusb; Windows может показать UAC. После успешного контроля программа дважды прочитает всю логическую память и сохранит дамп и карту в "+backupRoot+". NAND, разделы и постоянный Loader не записываются. Продолжить?"))
         {SetOutcome("Автоматическая проверка отменена.");return;}
         string? beforeInstance=null;
         WindowsUsbDevice? reboundNode=null;
@@ -132,7 +133,8 @@ internal sealed partial class MainWindow
                     !lba.AsSpan().SequenceEqual(lbaRepeat)||!image.AsSpan().SequenceEqual(lba)||ReadComparison.CcSectors(image)>0||
                     !DeviceDiagnostic.Same(identity,await session.Identity()))
                     throw new IOException("RAM limit уже равен ёмкости, но контрольное чтение за границей 32 МиБ не подтверждено.");
-                SetOutcome("RAM limit уже равен ёмкости; IMAGE/LBA подтвердили чтение без CC на границе.");
+                Append("RAM limit уже равен ёмкости; IMAGE/LBA подтвердили чтение без CC на границе.\r\n");
+                await CaptureAfterRamRepair(session,identity,backupRoot);
                 ShowJournal(true);return;
             }
             byte[] beforeImage=await methods.Read(boundary.Lba,boundary.Sectors,0);
@@ -226,8 +228,11 @@ internal sealed partial class MainWindow
                 suspectMemory=true;
                 Append($"RAM read-limit изменён: 0x{match.CurrentLimit:X8} → 0x{identity.Capacity:X8}.\r\n"+
                     $"Новых читаемых секторов на контрольной границе: {newlyReadable}/64. IMAGE/LBA совпадают, повторы стабильны, перекрытие согласовано.\r\n"+
-                    "Данные до границы не изменились. Патч действует только до отключения питания/перезагрузки. NAND не записывалась; запись заблокирована до завершения работы программы. Теперь выполните полную «Проверку памяти» и сохраните RAW-дамп.\r\n");
-                SetOutcome("Ограничение снято временно в RAM. Полная карта чтения ещё обязательна.");
+                    "Данные до границы не изменились. Патч действует только до отключения питания/перезагрузки. NAND не записывалась; запись заблокирована до завершения работы программы. Начинаю полное двойное чтение без смены USB-сеанса.\r\n");
+                // The repair itself was verified. Cancellation or an error during
+                // capture must not cause another RAM command or an automatic retry.
+                patchApplied=false;
+                await CaptureAfterRamRepair(session,identity,backupRoot);
                 ShowJournal(true);
             }
             catch(OperationCanceledException)

@@ -12,7 +12,7 @@ internal sealed record BackupRecord(int Schema,string Model,DateTimeOffset Creat
     public void Validate()
     {
         if(Schema!=1||!Models.Supported.Contains(Model,StringComparer.Ordinal)||CreatedUtc==default||
-            Transport is not ("WinUsb" or "RockchipCli")||CapacitySectors==0||!Hex(FlashId,10)||!Hex(ChipInfo,32)||!Hex(Capability,16)||!Hex(Sha256,64))
+            Transport is not ("WinUsb" or "RockchipCli" or "LibUsb")||CapacitySectors==0||!Hex(FlashId,10)||!Hex(ChipInfo,32)||!Hex(Capability,16)||!Hex(Sha256,64))
             throw new InvalidDataException("Некорректные метаданные резервной копии.");
     }
     internal static BackupRecord Create(string dir,string model,RecoveryIdentity id,ReadBackend backend,NativeCaptureResult result)
@@ -97,13 +97,14 @@ internal sealed record BackupRecord(int Schema,string Model,DateTimeOffset Creat
         try
         {
             var id=new RecoveryIdentity("test",2,"1234567890",new string('A',32),new LoaderCapabilities(new byte[]{13,0,0,0,0,0,0,0}));
-            string Make(string name,byte[] bytes)
+            string Make(string name,byte[] bytes,ReadBackend backend=ReadBackend.WinUsb)
             {
                 string dir=Path.Combine(root,name);Directory.CreateDirectory(dir);File.WriteAllBytes(Path.Combine(dir,"full-dump.img"),bytes);
-                Create(dir,"PVCR 5003",id,ReadBackend.WinUsb,new NativeCaptureResult(Convert.ToHexString(SHA256.HashData(bytes)),bytes.Length,0,0));return dir;
+                Create(dir,"PVCR 5003",id,backend,new NativeCaptureResult(Convert.ToHexString(SHA256.HashData(bytes)),bytes.Length,0,0));return dir;
             }
             byte[] first=new byte[1024],second=new byte[1024];second[512]=1;
-            string a=Make("a",first),b=Make("b",second);
+            string a=Make("a",first),b=Make("b",second,ReadBackend.LibUsb);
+            if(Open(b).Transport!="LibUsb")throw new Exception("libusb backup metadata");
             var r=Open(a);r.Verify(a).GetAwaiter().GetResult();
             if(!r.Matches(id,"PVCR 5003")||r.Matches(id,"PVCR 5004")||!Compare(a,b).GetAwaiter().GetResult().Contains("изменённых секторов: 1"))throw new Exception("Backup catalog");
             File.WriteAllBytes(Path.Combine(a,"full-dump.img"),second);

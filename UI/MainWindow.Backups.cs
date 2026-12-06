@@ -56,6 +56,75 @@ internal sealed partial class MainWindow
             Append("Не удалось очистить временную папку: "+e.Message+"\r\n");
         }
     }
+    static string AutomaticBackupRoot()
+    {
+        string documents=Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments);
+        if(string.IsNullOrWhiteSpace(documents)||!Path.IsPathFullyQualified(documents))
+            throw new IOException("Не удалось определить локальную папку документов.");
+        return Path.Combine(documents,"PolarisFlashTool","Backups");
+    }
+
+    // Reuse the exact exclusive native session that passed the volatile RAM
+    // repair check. No driver change, reopen, reset, or NAND write is allowed.
+    async Task CaptureAfterRamRepair(IReadTransport session,RecoveryIdentity initial,string root)
+    {
+        if(session.Backend is not (ReadBackend.WinUsb or ReadBackend.LibUsb)||
+            !ramRepairWriteLock||!suspectMemory||!DeviceDiagnostic.CanRead(initial))
+            throw new IOException("Не подтверждён сеанс чтения после RAM-патча.");
+        string model=SelectedModel();
+        Directory.CreateDirectory(root);
+        long bytes=(long)initial.Capacity*512;
+        if(new DriveInfo(Path.GetPathRoot(root)!).AvailableFreeSpace<OperationLimits.CaptureSpace(bytes,false))
+            throw new IOException("Недостаточно места для автоматического резервного дампа: "+root);
+        string dir=Path.Combine(root,Models.DirectoryName(model)+"-ram-capture-"+Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(dir);
+        string journal=Path.Combine(dir,"capture.txt");
+        string partialMap=Path.Combine(dir,"logical-read-map.csv.partial");
+        string finalMap=Path.Combine(dir,"logical-read-map.csv");
+        confirmed.Checked=false;
+        Append("Автоматическое двойное чтение всей логической памяти: "+dir+"\r\n");
+        File.WriteAllText(journal,"Model (operator-selected): "+model+"\r\n"+initial.Summary()+
+            "\r\nTransport: "+session.Backend+"; same volatile RAM repair session; logical LBA only. No Flash write authority.\r\n");
+        async Task Check()
+        {
+            if(!DeviceDiagnostic.Same(initial,await session.Identity()))
+                throw new IOException("USB-цель изменилась во время автоматического чтения.");
+        }
+        void Progress(int phase,uint done,uint total)
+        {
+            ulong all=(ulong)total*2,completed=(ulong)(phase-1)*total+done;
+            operationProgress.Style=ProgressBarStyle.Continuous;
+            operationProgress.Value=(int)(completed*100/all);
+            if(!readStopRequested)status.Text=$"Дамп: проход {phase}/2, {completed:N0}/{all:N0} сект.; осталось {all-completed:N0}";
+        }
+        try
+        {
+            NativeCaptureResult result;
+            using(var stream=new FileStream(partialMap,FileMode.CreateNew,FileAccess.Write,FileShare.None))
+            using(var map=new StreamWriter(stream))
+            {
+                result=await NativeCapture.RunAsync(dir,initial.Capacity,session.ChunkSectors,session.Read,Check,
+                    ()=>readStopRequested,Progress,s=>File.AppendAllText(journal,s+"\r\n"),map);
+                map.Flush();stream.Flush(true);
+            }
+            File.Move(partialMap,finalMap);
+            BackupRecord.Create(dir,model,initial,session.Backend,result);
+            Append($"Два полных чтения и файл совпадают, секторы 0xCC не найдены. SHA256: {result.Sha256}\r\n"+
+                $"Дамп: {dir}\r\nКарта: {finalMap}\r\nЗапись NAND не разрешена.\r\n");
+            SetOutcome("Полный логический дамп и карта сохранены; запись NAND заблокирована.");
+        }
+        catch
+        {
+            // If final metadata publication failed, do not leave a final-looking
+            // image without its verified capture manifest.
+            string final=Path.Combine(dir,"full-dump.img"),partial=final+".partial";
+            if(!File.Exists(Path.Combine(dir,BackupRecord.Manifest))&&File.Exists(final)&&!File.Exists(partial))
+                File.Move(final,partial);
+            Append("Автоматический захват не подтверждён. Сохранены доступные файлы: "+dir+"\r\n");
+            throw;
+        }
+    }
+
     async Task CaptureUnified(RecoveryIdentity expected)
     {
         string model=SelectedModel();
