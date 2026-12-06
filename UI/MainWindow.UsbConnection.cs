@@ -61,16 +61,17 @@ internal sealed partial class MainWindow
         location=m.Groups[1].Value.TrimEnd(',');usbMode=Regex.IsMatch(d,@"(?i)\bMaskrom\b")?"MaskROM":"Loader";cliUsbPlugCandidate=CliBootState.IsUsbPlugCandidate(d);
         if(!quiet){usbStatus.Text="USB: RK3308 / "+usbMode+(cliUsbPlugCandidate?" (USB plug, требуется проверка)":"");Append("Цель: "+d.Trim()+"\r\n");}
     }
-    async Task<IReadTransport> OpenReadTransport(string temp,ReadBackend? required=null,bool allowWrite=false)
+    async Task<IReadTransport> OpenReadTransport(string temp,ReadBackend? required=null,bool allowWrite=false,bool alternateLbaRead=false)
     {
         if(allowWrite&&suspectMemory)throw new IOException("Запись запрещена: обнаружен подозрительный заполнитель памяти.");
         var devices=await Task.Run(WindowsUsbInventory.Scan);
         var backend=ReadTransportSelector.Select(devices);
+        if(alternateLbaRead&&(allowWrite||backend!=ReadBackend.LibUsb))throw new IOException("Альтернативный LBA доступен только для чтения через libusb.");
         if(required.HasValue&&required.Value!=backend)throw new IOException("Выбранный транспорт не соответствует установленному драйверу.");
         var node=devices[0];
         Append("Транспорт зафиксирован: "+backend+". Автоматического переключения нет.\r\n");
         if(backend!=ReadBackend.RockchipCli)
-            return await Task.Run(()=>new WinUsbReadTransport(node,()=>readStopRequested,allowWrite,backend==ReadBackend.LibUsb?LibUsbPath:""));
+            return await Task.Run(()=>new WinUsbReadTransport(node,()=>readStopRequested,allowWrite,backend==ReadBackend.LibUsb?LibUsbPath:"",alternateLbaRead));
         await Identify();
         string mode=usbMode??throw new IOException("Не определён режим.");
         bool plug=cliUsbPlugCandidate;

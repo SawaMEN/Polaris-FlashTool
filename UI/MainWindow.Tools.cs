@@ -68,6 +68,7 @@ internal sealed partial class MainWindow
         var compare=Card(device,"Проблемы чтения","Единый тест границы 32 МиБ, размеров команд и повторяемости. Можно сравнить с прежним RAW без нового полного дампа.");
         var tests=CardActions(compare);
         tests.Controls.Add(DeviceButton("Проверить чтение (32 МиБ)",ProbeReadSizes));
+        tests.Controls.Add(DeviceButton("Альтернативное LBA (32 МиБ)",ProbeAlternateLba,ReadBackend.LibUsb));
         tests.Controls.Add(DeviceButton("Проверить чтение с прежним дампом",ProbeAgainstDump));
         tests.Controls.Add(DeviceButton("Проверить разметку устройства",InspectDeviceGpt));
         tests.Controls.Add(DeviceButton("Сохранить начало памяти",InspectBootUsb));

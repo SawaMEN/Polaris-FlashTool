@@ -51,6 +51,7 @@ internal sealed partial class MainWindow
     }
 
     Task ProbeReadSizes()=>RunReadComparison(null);
+    Task ProbeAlternateLba()=>RunReadComparison(null,alternateLbaRead:true);
 
     async Task ProbeAgainstDump()
     {
@@ -59,7 +60,7 @@ internal sealed partial class MainWindow
         await RunReadComparison(select.FileName);
     }
 
-    async Task RunReadComparison(string? baselinePath)
+    async Task RunReadComparison(string? baselinePath,bool alternateLbaRead=false)
     {
         var expected=preparedIdentity??throw new IOException("Сначала подключитесь.");
         using var baseline=baselinePath==null?null:new FileStream(baselinePath,FileMode.Open,FileAccess.Read,FileShare.Read,64*1024,FileOptions.RandomAccess);
@@ -71,9 +72,10 @@ internal sealed partial class MainWindow
         string csv=Path.Combine(dir,"read-test.csv.partial");
         try
         {
-            using var session=await OpenReadTransport(temp);
+            using var session=await OpenReadTransport(temp,alternateLbaRead:alternateLbaRead);
             var identity=await session.Identity();
             if(session.Mode!="Loader"||!DeviceDiagnostic.Same(expected,identity)||!DeviceDiagnostic.CanRead(identity))throw new IOException("USB-цель изменилась.");
+            Append("Метод чтения: "+(alternateLbaRead?"RWMETHOD_LBA (1), экспериментальный":"RWMETHOD_IMAGE (0) / стандартный")+"\r\n");
             var tests=ReadComparison.Plan(identity.Capacity,SelectedModel()=="PVCR 5001");
             var samples=new List<ReadProbeSample>();
             var newSectors=new HashSet<uint>();var ccSectors=new HashSet<uint>();
@@ -83,6 +85,7 @@ internal sealed partial class MainWindow
                 report.WriteLine("# Model (operator-selected): "+SelectedModel());
                 report.WriteLine("# Transport: "+session.Backend+"; selected Loader (NOT proof of resident Loader): "+(loaderSelect.SelectedItem as LoaderChoice)?.File);
                 report.WriteLine("# "+identity.Summary().Replace("\r\n","\r\n# "));
+                report.WriteLine("# Read method: "+(alternateLbaRead?"RWMETHOD_LBA (1)":"standard"));
                 report.WriteLine("# Baseline: "+(baselinePath==null?"not selected":Path.GetFileName(baselinePath))+"; origin is not independently verified.");
                 report.WriteLine("start_lba,sectors,state,sha256_a,sha256_b,overlap_matches,cc_sectors,baseline_sha256,baseline_equal,new_non_cc_sectors_after_32MiB");
                 stopRead.Enabled=true;

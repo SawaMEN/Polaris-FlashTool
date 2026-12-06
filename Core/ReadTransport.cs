@@ -72,10 +72,11 @@ internal sealed class WinUsbReadTransport: IWriteTransport
     public ReadBackend Backend=>backend;
     public string Mode {get;}
     public uint ChunkSectors=>8192;
-    public WinUsbReadTransport(WindowsUsbDevice node,Func<bool> cancelled,bool allowWrite=false,string libusbPath="")
+    public WinUsbReadTransport(WindowsUsbDevice node,Func<bool> cancelled,bool allowWrite=false,string libusbPath="",bool alternateLbaRead=false)
     {
         this.node=node;this.cancelled=cancelled;this.allowWrite=allowWrite;
         backend=ReadTransportSelector.Select(new[]{node});
+        if(alternateLbaRead&&(allowWrite||backend!=ReadBackend.LibUsb))throw new IOException("Альтернативный LBA: только чтение через libusb.");
         if(backend==ReadBackend.RockchipCli||allowWrite&&backend==ReadBackend.LibUsb)throw new IOException("libusb допускает только диагностику и чтение.");
         ReadTransportSelector.CheckNode(node,WindowsUsbInventory.ScanFast());
         if(backend==ReadBackend.LibUsb)
@@ -86,7 +87,7 @@ internal sealed class WinUsbReadTransport: IWriteTransport
             try
             {
                 ReadTransportSelector.CheckNode(node,WindowsUsbInventory.ScanFast());
-                Mode="Loader";usb=new RockUsbProtocol(transport);
+                Mode="Loader";usb=new RockUsbProtocol(transport,alternateLbaRead);
             }
             catch{transport.Dispose();throw;}
             return;
