@@ -24,9 +24,8 @@ internal static class LoaderAnalyzer
                 input.Position=0;
                 var container=RockchipContainer.Parse(input);
                 var usbParts=container.Parts.Where(p=>p.Kind=="472").ToArray();
-                bool rawSignatures=usbParts.Any(p=>
-                    Contains(input,p,RamReadLimitProfiles.Rk3308UsbPlugV13.Check1)&&
-                    Contains(input,p,RamReadLimitProfiles.Rk3308UsbPlugV13.Check2));
+                bool rawSignatures=usbParts.Any(p=>RamReadLimitProfiles.All.Any(profile=>
+                    Contains(input,p,profile.Check1)&&Contains(input,p,profile.Check2)));
                 string compatibility=choice.RejectedOn5003
                     ?"PVCR 5003: исключён из автоматического выбора."
                     :choice==LoaderCatalog.ForumCandidate
