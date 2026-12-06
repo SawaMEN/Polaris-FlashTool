@@ -257,7 +257,7 @@ internal sealed partial class MainWindow
             if(nodeSnapshot!=key)
             {
                 if(loadedRamNode!=null&&!loadedRamNode.Equals(key,StringComparison.OrdinalIgnoreCase))
-                {loadedRamChoice=null;loadedRamNode=null;}
+                {loadedRamChoice=null;loadedRamNode=null;loadedRamUsbPlug=false;}
                 nodeSnapshot=key;autoProbedNode=null;lastAdvice=null;InvalidateUsb();confirmed.Checked=false;
             }
             usbState=RecoveryHints.Classify(nodes);
@@ -348,43 +348,56 @@ internal sealed partial class MainWindow
         if(usbState!=RecoveryHints.UsbState.Ready)throw new IOException("Сначала подготовьте драйвер на главной странице.");
         var backend=ReadTransportSelector.Select(nodes);
         string initialNode=NodeKey(nodes);
+        bool ramTransferCompleted=false;
         status.Text="Проверка режима и памяти…";
         if(!modeAlreadyDetected)await DetectUsbMode();
         else if(initialNode!=nodeSnapshot)throw new IOException("USB-устройство изменилось после проверки режима.");
         if(usbMode=="MaskROM"&&!cliUsbPlugCandidate)
         {
             if(!allowLoader)throw new IOException("Устройство вернулось в MaskROM. Подключитесь заново.");
+            loadedRamChoice=null;loadedRamNode=null;loadedRamUsbPlug=false;
             lastAdvice=RecoveryHints.AfterLoaderFailure;
             Append("MaskROM: для доступа к памяти требуется временный Loader.\r\n");
             autoRamAttempted=true;
-            if(backend!=ReadBackend.RockchipCli)await LoadNative();else await LoadRam(KnownRamReadPath());
-            // Wait for USB re-enumeration, then bind the requested driver at most once.
-            // No automatic retry of a RAM download and no persistent write.
+            try
+            {
+                if(backend!=ReadBackend.RockchipCli)await LoadNative();else await LoadRam(KnownRamReadPath());
+            }
+            finally
+            {
+                ramTransferCompleted=ramLoaderTransferConfirmed;
+                ramLoaderTransferConfirmed=false;
+            }
+            // RAM Loader may re-enumerate with Rockusb while still reporting
+            // Mode=Maskrom/SerialNo=rockchip. This is the expected usbplug state,
+            // not a reason to redownload the Loader or abandon the connection.
             var afterNodes=await StableUsbNodes();
             if(preferLibUsb)afterNodes=await EnsureLibUsbDriver(afterNodes);
             await DetectUsbMode();
             afterNodes=await Task.Run(WindowsUsbInventory.ScanFast);
-            if(ramLoaderTransferConfirmed&&usbMode=="Loader"&&!cliUsbPlugCandidate)
-            {
-                loadedRamChoice=SelectedLoader().Choice;
-                loadedRamNode=NodeKey(afterNodes);
-            }
-            ramLoaderTransferConfirmed=false;
             var afterBackend=ReadTransportSelector.Select(afterNodes);
             if(afterBackend!=backend)
             {
-                lastAdvice=$"Windows сменила драйвер после RAM Loader: {backend} → {afterBackend}. Проверьте драйвер в обоих USB-состояниях. Не загружайте Loader повторно без полного обесточивания.";
-                nextStep.Text=lastAdvice;Append(lastAdvice+"\r\n");ShowJournal(true);
-                return;
+                if(!CliBootState.CanContinueAfterRamTransfer(ramTransferCompleted,afterBackend,usbMode,cliUsbPlugCandidate))
+                {
+                    lastAdvice=$"Windows сменила драйвер после RAM Loader: {backend} → {afterBackend}, но новый USB-сеанс не подтвердил ожидаемый Rockusb/Loader или usbplug. Не загружайте Loader повторно без полного обесточивания.";
+                    nextStep.Text=lastAdvice;Append(lastAdvice+"\r\n");ShowJournal(true);
+                    return;
+                }
+                Append($"После передачи RAM Loader Windows переключила драйвер: {backend} → {afterBackend}. Это ожидаемое переподключение; проверяем текущий USB-сеанс без повторной загрузки.\r\n");
+                backend=afterBackend;
+                initialNode=NodeKey(afterNodes);
             }
             if(usbMode!="Loader"&&!cliUsbPlugCandidate)
             {
                 lastAdvice=RecoveryHints.AfterLoaderFailure;
                 nextStep.Text=lastAdvice;
-                Append("Устройство остаётся в MaskROM. Проверьте совместимость Loader. Автоматического повтора нет.\r\n");
+                Append("Устройство остаётся в исходном MaskROM. Запуск USB plug/Loader не подтверждён. Автоматического повтора нет.\r\n");
                 ShowJournal(true);
                 return;
             }
+            if(usbMode=="MaskROM"&&cliUsbPlugCandidate&&!ramTransferCompleted)
+                Append("USB plug обнаружен, но передача RAM Loader этой программой в текущей операции не подтверждена. Разрешена только диагностика/чтение.\r\n");
         }
         if(cliUsbPlugCandidate&&expected==null)Append("USB plug обнаружен: подключаемся без повторной загрузки.\r\n");
         string temp=Path.Combine(Path.GetTempPath(),"Polaris-connect-"+Guid.NewGuid().ToString("N"));
@@ -441,12 +454,24 @@ internal sealed partial class MainWindow
             var current=await Task.Run(WindowsUsbInventory.Scan);
             if(ReadTransportSelector.Select(current)!=backend||expected!=null&&NodeKey(current)!=initialNode)throw new IOException("Транспорт или устройство изменились.");
             nodeSnapshot=NodeKey(current);activeBackend=backend;
+            if(ramTransferCompleted&&backend==ReadBackend.RockchipCli&&
+                (usbMode=="Loader"&&!cliUsbPlugCandidate||usbMode=="MaskROM"&&cliUsbPlugCandidate))
+            {
+                loadedRamChoice=SelectedLoader().Choice;
+                loadedRamNode=nodeSnapshot;
+                loadedRamUsbPlug=usbMode=="MaskROM"&&cliUsbPlugCandidate;
+                Append(loadedRamUsbPlug
+                    ?"RAM Loader подтверждён в этой USB-сессии как USB plug. Доступ к Flash проверен чтением; запись отдельно заблокирована до проверки полного набора флагов.\\r\\n"
+                    :"RAM Loader подтверждён в этой USB-сессии как обычный Loader.\\r\\n");
+            }
             connectionReady=true;preparedIdentity=identity;lastAdvice=null;usbState=RecoveryHints.UsbState.Ready;
             capacity.Text=N(identity.Capacity);
             usbStatus.Text=$"{(cliUsbPlugCandidate?"USB plug (только чтение)":"Loader")} • {(double)identity.Capacity*512/1048576:F0} МиБ";
             if(!cliUsbPlugCandidate)usbMode="Loader";
             if(expected==null)Append(identity.Summary()+"\r\n");
-            nextStep.Text=suspectMemory?"Подключено, но содержимое памяти подозрительно.":cliUsbPlugCandidate?"USB plug отвечает на чтение; запись заблокирована, адресация загрузочной области не подтверждена.":RecoveryHints.Next(model,usbState,usbMode,true,null);
+            nextStep.Text=suspectMemory?"Подключено, но содержимое памяти подозрительно.":cliUsbPlugCandidate?
+                loadedRamUsbPlug&&DeviceDiagnostic.HasFullAddressing(identity)?"USB plug запущен этой программой; экспериментальная запись требует отдельной проверки.":"USB plug отвечает на чтение; запись заблокирована до подтверждения полного набора флагов адресации и целостности памяти.":
+                RecoveryHints.Next(model,usbState,usbMode,true,null);
             if(expected==null)Append(suspectMemory?"Подключение подтверждено с предупреждением. Рекомендуется карта логического чтения.\r\n":"Короткие выборки совпали. Можно создать резервную копию.\r\n");
             else Append("Идентичность подключённого устройства повторно подтверждена.\r\n");
         }
@@ -550,7 +575,7 @@ internal sealed partial class MainWindow
         BuildTools();
         // No redundant arbitrary image input: writes use reviewed packages only.
         loaderSelect.SelectedIndexChanged+=(_,_)=>{confirmed.Checked=false;InvalidateUsb();UpdateLoaderStatus();};
-        modelSelect.SelectedIndexChanged+=(_,_)=>{loadedRamChoice=null;loadedRamNode=null;ramLoaderTransferConfirmed=false;autoProbedNode=null;lastAdvice=null;confirmed.Checked=false;capacity.Clear();start.Text="0x0";count.Clear();InvalidateUsb();loaderSelect.SelectedItem=LoaderCatalog.Recommended(modelSelect.SelectedItem as string,localForumLoader!=null);UpdateLoaderStatus();RefreshActionState();};
+        modelSelect.SelectedIndexChanged+=(_,_)=>{loadedRamChoice=null;loadedRamNode=null;loadedRamUsbPlug=false;ramLoaderTransferConfirmed=false;autoProbedNode=null;lastAdvice=null;confirmed.Checked=false;capacity.Clear();start.Text="0x0";count.Clear();InvalidateUsb();loaderSelect.SelectedItem=LoaderCatalog.Recommended(modelSelect.SelectedItem as string,localForumLoader!=null);UpdateLoaderStatus();RefreshActionState();};
         foreach(var t in new[]{start,capacity})t.TextChanged+=(_,_)=>confirmed.Checked=false;
         FormClosing+=(_,e)=>{if(busy){e.Cancel=true;MessageBox.Show("Дождитесь завершения операции. Не отключайте USB.");}};
         Shown+=async(_,_)=>{usbTimer.Start();await PollUsb();};
