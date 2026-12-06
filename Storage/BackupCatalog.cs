@@ -4,6 +4,7 @@ using System.Text.RegularExpressions;
 
 namespace PolarisFlashTool;
 
+internal sealed record BackupListEntry(string Directory,string Model,string Created,string Size,string State,bool HasMetadata);
 internal sealed record BackupRecord(int Schema,string Model,DateTimeOffset CreatedUtc,string Transport,uint CapacitySectors,string FlashId,string ChipInfo,string Capability,string Sha256)
 {
     public const string Manifest="backup-info.json";
@@ -45,22 +46,37 @@ internal sealed record BackupRecord(int Schema,string Model,DateTimeOffset Creat
     }
     public bool Matches(RecoveryIdentity id,string model)=>Model==model&&CapacitySectors==id.Capacity&&
         FlashId.Equals(id.FlashId,StringComparison.OrdinalIgnoreCase)&&ChipInfo.Equals(id.ChipInfo,StringComparison.OrdinalIgnoreCase);
-    public static string List(string root)
+    internal static IReadOnlyList<BackupListEntry> Scan(string root)
     {
-        var lines=new List<string>();int total=0,known=0,unknown=0;
+        if(!Directory.Exists(root))return Array.Empty<BackupListEntry>();
+        if((File.GetAttributes(root)&FileAttributes.ReparsePoint)!=0)throw new IOException("Папка копий является ссылкой.");
+        var rows=new List<BackupListEntry>();
         foreach(string dir in new[]{root}.Concat(Directory.EnumerateDirectories(root).Take(1000)))
         {
             if((File.GetAttributes(dir)&FileAttributes.ReparsePoint)!=0)continue;
-            if(!File.Exists(Path.Combine(dir,Manifest))&&!File.Exists(Path.Combine(dir,"full-dump.img"))&&!File.Exists(Path.Combine(dir,"full-dump.img.partial")))continue;
-            total++;
+            string image=Path.Combine(dir,"full-dump.img"),partial=image+".partial";
+            if(!File.Exists(Path.Combine(dir,Manifest))&&!File.Exists(image)&&!File.Exists(partial))continue;
             try
             {
-                var r=Open(dir);known++;
-                lines.Add($"{Path.GetFileName(dir)} | {r.Model} | {r.CreatedUtc:O} | {(long)r.CapacitySectors*512:N0} байт | требуется проверка SHA256");
+                var record=Open(dir);
+                if(!File.Exists(image)||(File.GetAttributes(image)&FileAttributes.ReparsePoint)!=0||
+                    new FileInfo(image).Length!=(long)record.CapacitySectors*512)
+                    throw new IOException("Размер или файл не подтверждён.");
+                rows.Add(new(dir,record.Model,record.CreatedUtc.ToLocalTime().ToString("yyyy-MM-dd HH:mm"),
+                    $"{record.CapacitySectors/2048.0:F1} МиБ","SHA-256 не проверен",true));
             }
-            catch(Exception e){unknown++;lines.Add(Path.GetFileName(dir)+" | старый, незавершённый или неизвестный захват: "+e.Message);}
+            catch(Exception e) when(e is IOException or InvalidDataException or UnauthorizedAccessException or System.Text.Json.JsonException)
+            {
+                rows.Add(new(dir,"—","—","—",File.Exists(partial)?"Незавершённая / неподтверждённая":"Не подтверждена",false));
+            }
         }
-        return $"Найдено: {total}; с метаданными: {known}; без подтверждённых метаданных: {unknown}. Проверка содержимого отдельно. До 1000 подпапок, без рекурсии.\r\n"+string.Join("\r\n",lines);
+        return rows.OrderByDescending(x=>x.Created,StringComparer.Ordinal).ThenBy(x=>x.Directory,StringComparer.OrdinalIgnoreCase).ToArray();
+    }
+    public static string List(string root)
+    {
+        var rows=Scan(root);int known=rows.Count(x=>x.HasMetadata);
+        return $"Найдено: {rows.Count}; с метаданными: {known}; без подтверждённых метаданных: {rows.Count-known}. Проверка содержимого отдельно. До 1000 подпапок, без рекурсии.\r\n"+
+            string.Join("\r\n",rows.Select(x=>$"{Path.GetFileName(x.Directory)} | {x.Model} | {x.Created} | {x.Size} | {x.State}"));
     }
     public static async Task<string> Compare(string first,string second,Action<string>? progress=null)
     {
@@ -105,6 +121,11 @@ internal sealed record BackupRecord(int Schema,string Model,DateTimeOffset Creat
             byte[] first=new byte[1024],second=new byte[1024];second[512]=1;
             string a=Make("a",first),b=Make("b",second,ReadBackend.LibUsb);
             if(Open(b).Transport!="LibUsb")throw new Exception("libusb backup metadata");
+            string partialDir=Path.Combine(root,"partial");Directory.CreateDirectory(partialDir);
+            File.WriteAllBytes(Path.Combine(partialDir,"full-dump.img.partial"),first);
+            var rows=Scan(root);
+            if(rows.Count!=3||rows.Count(x=>x.HasMetadata)!=2||rows.Single(x=>x.Directory==partialDir).HasMetadata||
+                Scan(Path.Combine(root,"absent")).Count!=0)throw new Exception("Backup inventory");
             var r=Open(a);r.Verify(a).GetAwaiter().GetResult();
             if(!r.Matches(id,"PVCR 5003")||r.Matches(id,"PVCR 5004")||!Compare(a,b).GetAwaiter().GetResult().Contains("изменённых секторов: 1"))throw new Exception("Backup catalog");
             File.WriteAllBytes(Path.Combine(a,"full-dump.img"),second);

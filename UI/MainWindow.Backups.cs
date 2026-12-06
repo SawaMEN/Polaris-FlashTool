@@ -7,6 +7,48 @@ namespace PolarisFlashTool;
 
 internal sealed partial class MainWindow
 {
+    DataGridView? backupList;
+    readonly Label backupInventoryStatus=new(){AutoSize=true};
+    string? backupLibraryRoot;
+    string? SelectedBackupPath=>backupList?.CurrentRow?.Tag as string;
+    async Task RefreshBackupInventory()
+    {
+        if(backupList==null)return;
+        string? selected=SelectedBackupPath;
+        string root=backupLibraryRoot??AutomaticBackupRoot();
+        var rows=await Task.Run(()=>BackupRecord.Scan(root));
+        backupList.Rows.Clear();
+        foreach(var entry in rows)
+        {
+            int i=backupList.Rows.Add(entry.Model,entry.Created,entry.Size,entry.State);
+            backupList.Rows[i].Tag=entry.Directory;
+            if(entry.Directory==selected)backupList.CurrentCell=backupList.Rows[i].Cells[0];
+        }
+        backupInventoryStatus.Text=$"Найдено: {rows.Count} • с метаданными: {rows.Count(x=>x.HasMetadata)} • "+root;
+    }
+    async Task ChangeBackupLibrary()
+    {
+        string? path=SelectBackupFolder("Папка с резервными копиями");
+        if(path==null){SetOutcome("Выбор отменён.");return;}
+        backupLibraryRoot=Path.GetFullPath(path);await RefreshBackupInventory();
+        SetOutcome("Библиотека копий обновлена.");
+    }
+    async Task VerifySelectedBackup()
+    {
+        string root=SelectedBackupPath??throw new IOException("Выберите копию в списке.");
+        var record=await Task.Run(()=>BackupRecord.Open(root));
+        await Task.Run(()=>record.Verify(root));
+        foreach(DataGridViewRow row in backupList!.Rows)
+            if(Equals(row.Tag,root))row.Cells[3].Value="SHA-256 совпадает";
+        Append("Проверена копия: "+root+"\r\nSHA256 "+record.Sha256+"\r\n");
+        SetOutcome("Размер и SHA-256 копии совпадают. Аппаратная совместимость не подтверждена.");
+    }
+    Task OpenSelectedBackup()
+    {
+        string root=SelectedBackupPath??throw new IOException("Выберите копию в списке.");
+        if((File.GetAttributes(root)&FileAttributes.ReparsePoint)!=0)throw new IOException("Папка является ссылкой.");
+        Process.Start(new ProcessStartInfo(root){UseShellExecute=true});return Task.CompletedTask;
+    }
     string? SelectBackupFolder(string title)
     {
         using var d=new FolderBrowserDialog{Description=title};
@@ -27,18 +69,16 @@ internal sealed partial class MainWindow
     }
     async Task CompareBackups()
     {
-        string? a=SelectBackupFolder("Первый дамп");if(a==null)return;
+        string? a=SelectedBackupPath??SelectBackupFolder("Первый дамп");if(a==null)return;
         string? b=SelectBackupFolder("Второй дамп");if(b==null)return;
         if(Path.GetFullPath(a).Equals(Path.GetFullPath(b),StringComparison.OrdinalIgnoreCase))throw new IOException("Выберите две разные копии.");
         Append(await Task.Run(()=>BackupRecord.Compare(a,b,s=>Append(s+"\r\n")))+"\r\n");
     }
     async Task PrepareOwnBackup()
     {
-        string model=SelectedModel();
-        string? root=SelectBackupFolder("Собственная резервная копия с backup-info.json");
+        string? root=SelectedBackupPath??SelectBackupFolder("Собственная резервная копия с backup-info.json");
         if(root==null)return;
         var r=await Task.Run(()=>BackupRecord.Open(root));
-        if(r.Model!=model)throw new IOException("Модель копии не совпадает.");
         await Task.Run(()=>r.Verify(root));
         string dir=Path.Combine(root,"own-blocks-"+Guid.NewGuid().ToString("N"));
         Append(await Task.Run(()=>DumpExport.Split(Path.Combine(root,"full-dump.img"),dir,s=>Append(s+"\r\n")))+"\r\n");
@@ -64,6 +104,21 @@ internal sealed partial class MainWindow
         return Path.Combine(documents,"PolarisFlashTool","Backups");
     }
 
+    static string ReportsRoot()
+    {
+        string path=Path.Combine(Path.GetDirectoryName(AutomaticBackupRoot())!,"Reports");
+        Directory.CreateDirectory(path);return path;
+    }
+    string AutomaticReportPath(string purpose,string extension)
+    {
+        string name=Models.DirectoryName(SelectedModel())+"-"+purpose+"-"+DateTime.Now.ToString("yyyyMMdd-HHmmss")+"-"+Guid.NewGuid().ToString("N")[..8];
+        return Path.Combine(ReportsRoot(),name+extension);
+    }
+    Task OpenReportsFolder()
+    {
+        Process.Start(new ProcessStartInfo(ReportsRoot()){UseShellExecute=true});
+        return Task.CompletedTask;
+    }
     // Reuse the exact exclusive native session that passed the volatile RAM
     // repair check. No driver change, reopen, reset, or NAND write is allowed.
     async Task CaptureAfterRamRepair(IReadTransport session,RecoveryIdentity initial,string root)
@@ -169,8 +224,16 @@ internal sealed partial class MainWindow
                 operationProgress.Value=(int)(completed*100/all);
                 if(!readStopRequested)status.Text=$"Проход {phase}/2: {completed:N0} / {all:N0} сект.; осталось {all-completed:N0}";
             }
-            // CLI needs UI-context callbacks, WinUSB reads are dispatched by its adapter.
-            var result=await NativeCapture.RunAsync(dir,initial.Capacity,session.ChunkSectors,session.Read,Check,()=>readStopRequested,Progress,s=>File.AppendAllText(journal,s+"\r\n"));
+            // Both ordinary and post-repair captures now require a full map.
+            NativeCaptureResult result;
+            string mapPath=Path.Combine(dir,"logical-read-map.csv");
+            using(var stream=new FileStream(mapPath+".partial",FileMode.CreateNew,FileAccess.Write,FileShare.None))
+            using(var map=new StreamWriter(stream))
+            {
+                result=await NativeCapture.RunAsync(dir,initial.Capacity,session.ChunkSectors,session.Read,Check,()=>readStopRequested,Progress,s=>File.AppendAllText(journal,s+"\r\n"),map);
+                map.Flush();stream.Flush(true);
+            }
+            File.Move(mapPath+".partial",mapPath);
             BackupRecord.Create(dir,model,initial,session.Backend,result);
             Append($"Два прохода и файл совпадают. SHA256: {result.Sha256}\r\nРазмер: {result.Bytes:N0} байт.\r\nЧтение: {result.ReadSeconds:F1} с; повторная проверка: {result.VerifySeconds:F1} с.\r\nДамп: {dir}\r\n");
         }
@@ -183,6 +246,13 @@ internal sealed partial class MainWindow
             catch(Exception e) when(e is IOException or InvalidDataException or UnauthorizedAccessException){Append("Диагностическое извлечение недоступно: "+e.Message+"\r\n");}
             SetOutcome("Чтение завершено, дамп непригоден для записи. Сохранён .partial.");ShowJournal(true);return;
         }
+        catch
+        {
+            string final=Path.Combine(dir,"full-dump.img"),partial=final+".partial";
+            if(!File.Exists(Path.Combine(dir,BackupRecord.Manifest))&&File.Exists(final)&&!File.Exists(partial))File.Move(final,partial);
+            Append("Неподтверждённые файлы сохранены: "+dir+"\r\n");
+            throw;
+        }
         finally
         {
             stopRead.Enabled=false;InvalidateUsb();
@@ -192,6 +262,7 @@ internal sealed partial class MainWindow
         operationProgress.Style=ProgressBarStyle.Marquee;
         try{Append(await Task.Run(()=>DumpExport.Split(Path.Combine(dir,"full-dump.img"),Path.Combine(dir,"blocks"),s=>Append(s+"\r\n")))+"\r\n");}
         catch(InvalidDataException e){Append("GPT не подтверждена: "+e.Message+"\r\nПолный дамп сохранён; для Parameter используйте отдельные функции.\r\n");}
-        SetOutcome("Логический дамп сохранён; два чтения совпали.");ShowJournal(true);
+        SetOutcome("Логический дамп и карта сохранены; два чтения совпали.");ShowJournal(true);
+        await RefreshBackupInventory();
     }
 }

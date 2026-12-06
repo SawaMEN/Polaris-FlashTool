@@ -269,9 +269,7 @@ internal sealed partial class MainWindow
     }
     async Task ScanLogicalMemory()
     {
-        using var save=new SaveFileDialog{Filter="CSV карта чтения|*.csv",FileName=Models.DirectoryName(SelectedModel())+"-logical-read-map.csv"};
-        if(save.ShowDialog(this)!=DialogResult.OK){SetOutcome("Проверка отменена.");return;}
-        string dest=Path.GetFullPath(save.FileName);
+        string dest=AutomaticReportPath("logical-read-map",".csv");
         if(File.Exists(dest)||File.Exists(dest+".partial"))throw new IOException("Выберите новое имя отчёта.");
         var expected=preparedIdentity??throw new IOException("Сначала подключитесь.");
         string temp=Path.Combine(Path.GetTempPath(),"Polaris-read-map-"+Guid.NewGuid().ToString("N"));Directory.CreateDirectory(temp);
@@ -322,9 +320,7 @@ internal sealed partial class MainWindow
     async Task RunBoundaryMatrix()
     {
         var expected=preparedIdentity??throw new IOException("Сначала подключитесь.");
-        using var folder=new FolderBrowserDialog{Description="Папка для отчёта и RAW-выборок IMAGE/LBA"};
-        if(folder.ShowDialog(this)!=DialogResult.OK){SetOutcome("Проверка отменена.");return;}
-        string dir=Path.Combine(folder.SelectedPath,"Polaris-boundary-matrix-"+Guid.NewGuid().ToString("N"));
+        string dir=AutomaticReportPath("boundary-matrix","");
         string temp=Path.Combine(dir,"transport-temp");Directory.CreateDirectory(dir);
         string csv=Path.Combine(dir,"boundary-matrix.csv.partial");
         readStopRequested=false;
@@ -419,9 +415,7 @@ internal sealed partial class MainWindow
         var expected=preparedIdentity??throw new IOException("Сначала подключитесь.");
         using var baseline=baselinePath==null?null:new FileStream(baselinePath,FileMode.Open,FileAccess.Read,FileShare.Read,64*1024,FileOptions.RandomAccess);
         if(baseline!=null&&baseline.Length!=(long)expected.Capacity*512)throw new IOException("Размер прежнего RAW не соответствует текущей ёмкости.");
-        using var folder=new FolderBrowserDialog{Description="Папка для отчёта и диагностических выборок"};
-        if(folder.ShowDialog(this)!=DialogResult.OK){SetOutcome("Проверка отменена.");return;}
-        string dir=Path.Combine(folder.SelectedPath,"Polaris-read-test-"+Guid.NewGuid().ToString("N"));
+        string dir=AutomaticReportPath("read-test","");
         string temp=Path.Combine(dir,"transport-temp");Directory.CreateDirectory(temp);
         string csv=Path.Combine(dir,"read-test.csv.partial");
         try

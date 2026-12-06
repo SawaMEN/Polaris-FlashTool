@@ -203,6 +203,8 @@ internal sealed partial class MainWindow : Form
         confirmed.Enabled=v;modelSelect.Enabled=v;autoLoaderSelect.Enabled=v;automaticFolder.Enabled=v;loaderSelect.Enabled=v&&!autoLoaderSelect.Checked;
         driverSelect.Enabled=v;automaticConnection.Enabled=v;
         foreach(var selector in taskSelectors)selector.Enabled=v;
+        if(backupList!=null)backupList.Enabled=v;
+        if(pluginList!=null)pluginList.Enabled=v;
         foreach(var b in navigation)b.Enabled=v;
         capacity.ReadOnly=true;
         if(v)RefreshActionState();
@@ -265,9 +267,10 @@ internal sealed partial class MainWindow : Form
         File.Move(partial,path);
     }
     static Task<string> Hash(string path)=>Task.Run(()=>{using var f=new FileStream(path,FileMode.Open,FileAccess.Read,FileShare.Read,128*1024,FileOptions.SequentialScan);return Convert.ToHexString(SHA256.HashData(f));});
-    async Task InspectDonor()
+    Task InspectDonor()=>InspectDonorModel(SelectedModel());
+    async Task InspectDonorModel(string model)
     {
-        string model=SelectedModel(),key=Models.DirectoryName(model);
+        string key=Models.DirectoryName(model);
         string dir=Models.DirectoryFor(assets.Donors,model);
         string catalogPath=Path.Combine(dir,"catalog.json");
         if(!File.Exists(catalogPath))throw new IOException("Каталог "+model+" пока отсутствует.");

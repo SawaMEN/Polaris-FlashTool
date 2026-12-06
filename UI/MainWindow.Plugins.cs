@@ -75,6 +75,13 @@ internal sealed partial class MainWindow
         if(ok){Append("Плагин сохранён и проверен: "+Path.Combine(dir,spec.Name)+"\r\n");SetOutcome("Плагин подключён.");}
         return ok;
     }
+    string SelectedPluginModel()
+    {
+        string model=pluginList?.CurrentRow?.Cells[0].Value as string??throw new IOException("Выберите архив в библиотеке.");
+        _=DonorPlugins.Get(model);return model;
+    }
+    Task ManageSelectedPlugin()=>ManagePlugin(SelectedPluginModel());
+    Task InspectSelectedPlugin()=>InspectDonorModel(SelectedPluginModel());
     async Task ManagePlugin(string model)
     {
         if(await EnsurePlugin(model))SetOutcome("Плагин "+model+" доступен и проверен.");

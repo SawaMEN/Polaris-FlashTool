@@ -26,7 +26,23 @@ internal sealed partial class MainWindow
         var backupActions=CardActions(save);
         backupActions.Controls.Add(DeviceButton("Создать копию",RunWizard,primary:true));
         backupActions.Controls.Add(Make("Открыть папку копий",OpenAutomaticBackups));
-        Group(backup,"Уже сохранённые копии",("Найти копии в папке",ListBackups),("Проверить целостность",VerifyBackup),("Сравнить две копии",CompareBackups),("Извлечь разделы своей копии",PrepareOwnBackup));
+        var inventory=Card(backup,"Библиотека копий","Выберите копию для проверки, сравнения или извлечения. Метаданные не означают, что содержимое уже проверено.");
+        backupInventoryStatus.Text="Обновите список для просмотра копий.";backupInventoryStatus.ForeColor=Muted;inventory.Controls.Add(backupInventoryStatus);
+        backupList=new DataGridView{ReadOnly=true,AllowUserToAddRows=false,AllowUserToDeleteRows=false,AllowUserToResizeRows=false,
+            RowHeadersVisible=false,AutoSizeColumnsMode=DataGridViewAutoSizeColumnsMode.Fill,Height=175,Width=550,
+            SelectionMode=DataGridViewSelectionMode.FullRowSelect,MultiSelect=false,BackgroundColor=Color.White,BorderStyle=BorderStyle.None,
+            EnableHeadersVisualStyles=false,ColumnHeadersHeight=30,RowTemplate={Height=26}};
+        backupList.ColumnHeadersDefaultCellStyle.BackColor=Canvas;
+        backupList.Columns.Add("Model","Модель");backupList.Columns.Add("Date","Создана");backupList.Columns.Add("Size","Размер");backupList.Columns.Add("State","Состояние");
+        inventory.Controls.Add(backupList);inventory.SizeChanged+=(_,_)=>backupList.Width=Math.Max(230,inventory.Width-inventory.Padding.Horizontal);
+        var libraryActions=CardActions(inventory);
+        libraryActions.Controls.Add(Make("Обновить список",RefreshBackupInventory));
+        libraryActions.Controls.Add(Make("Другая папка",ChangeBackupLibrary));
+        var selectedActions=CardActions(inventory);
+        selectedActions.Controls.Add(Make("Проверить выбранную копию",VerifySelectedBackup));
+        selectedActions.Controls.Add(Make("Открыть выбранную папку",OpenSelectedBackup));
+        selectedActions.Controls.Add(Make("Сравнить с другой копией",CompareBackups));
+        selectedActions.Controls.Add(Make("Извлечь разделы",PrepareOwnBackup));
 
         var recovery=Page("Прошивка","Выберите проверенное восстановление или отдельный экспериментальный сценарий.");
         var donorFlash=Card(recovery,"PVCR 6001 → PVCR 5001","Экспериментальная запись восьми разделов. Принудительный режим допускает известный сбой чтения 0xCC и отсутствующие дополнительные флаги. Совместимость и загрузка не гарантированы.");
@@ -52,7 +68,7 @@ internal sealed partial class MainWindow
         CardActions(browser).Controls.Add(Primary("Просмотреть файлы",BrowseFirmware));
         var configReview=Card(firmware,"Конфигурация оборудования","Сравнение параметров оборудования, драйверов и навигации PVCR 5004/6001. Сетевые данные и ключи не показываются.");
         CardActions(configReview).Controls.Add(Primary("Сравнить конфигурации",CompareDonorConfigurations));
-        Group(firmware,"Доступные образы",("Проверить или извлечь архив модели",InspectDonor),("Сравнить 5004 и 6001",CompareDonors));
+        Group(firmware,"Доступные образы",("Сравнить 5004 и 6001",CompareDonors));
         var library=Card(firmware,"Плагины данных","Архивы подключаются из папки plugins или рядом с EXE. При необходимости программа предложит скачать их.");
         var list=new DataGridView{ReadOnly=true,AllowUserToAddRows=false,AllowUserToDeleteRows=false,AllowUserToResizeRows=false,
             RowHeadersVisible=false,AutoSizeColumnsMode=DataGridViewAutoSizeColumnsMode.Fill,Height=145,Width=550,
@@ -63,8 +79,8 @@ internal sealed partial class MainWindow
         pluginList=list;RefreshPluginList();
         library.Controls.Add(list);library.SizeChanged+=(_,_)=>list.Width=Math.Max(270,library.Width-32);
         var pluginActions=CardActions(library);
-        pluginActions.Controls.Add(Make("PVCR 5004 • скачать / проверить",()=>ManagePlugin("PVCR 5004")));
-        pluginActions.Controls.Add(Make("PVCR 6001 • скачать / проверить",()=>ManagePlugin("PVCR 6001")));
+        pluginActions.Controls.Add(Make("Скачать / проверить выбранный архив",ManageSelectedPlugin));
+        pluginActions.Controls.Add(Make("Проверить или извлечь выбранный архив",InspectSelectedPlugin));
         pluginActions.Controls.Add(Make("Папка плагинов",OpenPluginsFolder));
 
 
@@ -72,8 +88,10 @@ internal sealed partial class MainWindow
         var main=Card(device,"Основные проверки","Проверка соединения, памяти, разметки и загрузочной области.");
         var basic=CardActions(main);
         basic.Controls.Add(DeviceButton("Полный отчёт",DiagnoseDevice,primary:true));
-        basic.Controls.Add(DeviceButton("Сведения о памяти",ShowMemoryInfo));
-        basic.Controls.Add(DeviceButton("Проверить всю память",ScanLogicalMemory));
+        basic.Controls.Add(Make("Папка отчётов",OpenReportsFolder));
+        var memoryActions=CardActions(Card(device,"Память NAND","Полная карта чтения и идентификаторы памяти. Отчёты сохраняются автоматически."));
+        memoryActions.Controls.Add(DeviceButton("Проверить всю память",ScanLogicalMemory,primary:true));
+        memoryActions.Controls.Add(DeviceButton("Сведения о памяти",ShowMemoryInfo));
         var compare=Card(device,"Проблемы чтения","Сравнение IMAGE и LBA в одной USB-сессии Windows. Проверяются пересекающиеся чтения до, на и после границы 32 МиБ; только чтение.");
         var tests=CardActions(compare);
         tests.Controls.Add(DeviceButton("Автоисправление ограничения 0xCC (только RAM)",RepairReadLimitAutomatically));

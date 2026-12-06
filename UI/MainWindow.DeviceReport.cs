@@ -10,9 +10,7 @@ internal sealed partial class MainWindow
     async Task DiagnoseDevice()
     {
         string model=SelectedModel();
-        using var save=new SaveFileDialog{Title="Локальный отчёт диагностики",Filter="Текст|*.txt",FileName=Models.DirectoryName(model)+"-diagnostic-"+DateTime.Now.ToString("yyyyMMdd-HHmmss")+".txt"};
-        if(save.ShowDialog(this)!=DialogResult.OK){SetOutcome("Диагностика отменена.");return;}
-        string dest=Path.GetFullPath(save.FileName);
+        string dest=AutomaticReportPath("diagnostic",".txt");
         if(File.Exists(dest)||File.Exists(dest+".partial"))throw new IOException("Выберите новое имя отчёта.");
         // Selecting an output path is enough for the explicit read-only action.
         confirmed.Checked=false;
