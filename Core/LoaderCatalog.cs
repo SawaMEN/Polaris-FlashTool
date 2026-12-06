@@ -14,8 +14,17 @@ internal static class LoaderCatalog
         new LoaderChoice("rk3308_loader_uart0_m0_emmc_port_support_sd_20190717.bin","3b9b65f1a9e5811f006384ed2c5631665dd21739697ac1854634596019c8000b",260430,"RK3308 2019 / eMMC (не подошёл 5003)",true)});
     // Optional forum-supplied RAM candidate; never a permanent loader profile.
     public static LoaderChoice ForumCandidate {get;}=new("rk3308_loader_v2.11.143.bin","91faec95fa7cc4134ac288dfe7bf7400a06c16196a0e047a1eef8263dda67a31",358734,"RK3308 2.11.143 (UART2 со слов автора)",false);
+    public static IReadOnlyList<LoaderChoice> AutomaticOrder(string? model,bool forumAvailable)
+    {
+        if(model=="PVCR 5001"&&forumAvailable)return new[]{ForumCandidate,Choices[0]};
+        // The 2019 eMMC build is excluded for PVCR 5003. The 2.11.143
+        // candidate has no verified compatibility record for other models.
+        return new[]{Choices[0]};
+    }
     public static LoaderChoice Recommended(string? model,bool forumAvailable)=>
-        model=="PVCR 5001"&&forumAvailable?ForumCandidate:Choices[0];
+        AutomaticOrder(model,forumAvailable).FirstOrDefault()??Choices[0];
+    public static LoaderChoice? NextAutomatic(string? model,bool forumAvailable,IReadOnlySet<string> failedFiles)=>
+        AutomaticOrder(model,forumAvailable).FirstOrDefault(x=>!failedFiles.Contains(x.File));
 
     // This exact RAM file and CLI path have been exercised on the reported PVCR 5001.
     // This is read preparation only, not a permanent-loader or full NAND approval.
@@ -57,7 +66,11 @@ internal static class LoaderCatalog
         using var resource=Assembly.GetExecutingAssembly().GetManifestResourceStream("PolarisFlashTool.payload.zip")??throw new IOException("Payload absent.");
         using var zip=new ZipArchive(resource,ZipArchiveMode.Read);
         if(Recommended("PVCR 5001",true)!=ForumCandidate||Recommended("PVCR 5001",false)!=Choices[0]||
-            Recommended("PVCR 5003",true)!=Choices[0]||Recommended(null,true)!=Choices[0])
+            Recommended("PVCR 5003",true)!=Choices[0]||Recommended(null,true)!=Choices[0]||
+            !AutomaticOrder("PVCR 5001",true).SequenceEqual(new[]{ForumCandidate,Choices[0]})||
+            AutomaticOrder("PVCR 5003",true).Contains(Choices[1])||
+            NextAutomatic("PVCR 5001",true,new HashSet<string>{ForumCandidate.File})!=Choices[0]||
+            NextAutomatic("PVCR 5003",true,new HashSet<string>{Choices[0].File})!=null)
             throw new Exception("Unsafe loader recommendation.");
         if(!KnownRamReadPath("PVCR 5001",ForumCandidate,ReadBackend.RockchipCli)||
             KnownRamReadPath("PVCR 5003",ForumCandidate,ReadBackend.RockchipCli)||KnownRamReadPath("PVCR 5001",Choices[0],ReadBackend.RockchipCli)||
