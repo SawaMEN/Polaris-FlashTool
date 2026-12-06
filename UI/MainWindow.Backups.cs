@@ -239,16 +239,43 @@ internal sealed partial class MainWindow
                 operationProgress.Value=(int)(completed*100/all);
                 if(!readStopRequested)status.Text=$"Проход {phase}/2: {completed:N0} / {all:N0} сект.; осталось {all-completed:N0}";
             }
+            // Test alternate addressing only when there is already suspect read evidence,
+            // on a native read-only handle. Never switch method during a capture.
+            Func<uint,uint,Task<byte[]>> captureRead=session.Read;
+            byte selectedMethod=0;
+            if(suspectMemory&&session is IReadMethodTransport methods)
+            {
+                status.Text="Сравнение методов IMAGE / LBA…";
+                var decision=await NativeReadSelection.Probe(initial.Capacity,methods.Read,Check,()=>readStopRequested);
+                selectedMethod=decision.Method;
+                Append(decision.Detail+"\r\n");File.AppendAllText(journal,decision.Detail+"\r\n");
+                if(selectedMethod==1)
+                    captureRead=(lba,sectors)=>methods.Read(lba,sectors,1);
+            }
+            File.AppendAllText(journal,"Capture method: "+(selectedMethod==1?"LBA (experimental)":"IMAGE/default")+"\r\n");
             // Both ordinary and post-repair captures now require a full map.
             NativeCaptureResult result;
             string mapPath=Path.Combine(dir,"logical-read-map.csv");
             using(var stream=new FileStream(mapPath+".partial",FileMode.CreateNew,FileAccess.Write,FileShare.None))
             using(var map=new StreamWriter(stream))
             {
-                result=await NativeCapture.RunAsync(dir,initial.Capacity,session.ChunkSectors,session.Read,Check,()=>readStopRequested,Progress,s=>File.AppendAllText(journal,s+"\r\n"),map);
+                result=await NativeCapture.RunAsync(dir,initial.Capacity,session.ChunkSectors,captureRead,Check,()=>readStopRequested,Progress,s=>File.AppendAllText(journal,s+"\r\n"),map);
                 map.Flush();stream.Flush(true);
             }
             File.Move(mapPath+".partial",mapPath);
+            if(selectedMethod==1)
+            {
+                // Even two matching full alternate reads do not independently
+                // prove NAND address mapping. Keep out of the verified library.
+                string diagnosticImage=Path.Combine(dir,"experimental-lba.img");
+                File.Move(Path.Combine(dir,"full-dump.img"),diagnosticImage);
+                suspectMemory=true;
+                File.AppendAllText(journal,"EXPERIMENTAL ONLY; NO BACKUP MANIFEST; NO WRITE AUTHORITY\r\n");
+                Append("Альтернативный LBA: два полных чтения совпали; SHA256 "+result.Sha256+
+                    "\r\nЭкспериментальный дамп: "+diagnosticImage+"\r\n");
+                SetOutcome("Экспериментальный LBA-дамп сохранён; восстановление не разрешено.");
+                ShowJournal(true);return;
+            }
             BackupRecord.Create(dir,model,initial,session.Backend,result);
             Append($"Два прохода и файл совпадают. SHA256: {result.Sha256}\r\nРазмер: {result.Bytes:N0} байт.\r\nЧтение: {result.ReadSeconds:F1} с; повторная проверка: {result.VerifySeconds:F1} с.\r\nДамп: {dir}\r\n");
         }
