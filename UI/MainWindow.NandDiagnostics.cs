@@ -117,7 +117,8 @@ internal sealed partial class MainWindow
                 uint newlyReadable=ReadComparison.NewlyReadable(boundary,beforeImage,afterImage);
                 bool repeatStable=afterImage.AsSpan().SequenceEqual(afterImageRepeat)&&
                     afterLba.AsSpan().SequenceEqual(afterLbaRepeat);
-                bool methodsAgree=afterImage.AsSpan().SequenceEqual(afterLba);
+                bool methodsAgree=afterImage.AsSpan().SequenceEqual(afterLba)&&
+                    afterCrossImage.AsSpan().SequenceEqual(afterCrossLba);
                 bool overlap=ReadComparison.OverlapMatches(
                     new ReadProbeSample(boundary,afterImage),new ReadProbeSample(crossing,afterCrossImage))&&
                     ReadComparison.OverlapMatches(
