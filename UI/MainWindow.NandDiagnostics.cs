@@ -126,7 +126,7 @@ internal sealed partial class MainWindow
                     await File.WriteAllBytesAsync(Path.Combine(dir,stem+"-B.bin"),b);
                     report.WriteLine($"{range.Lba},{range.Sectors},{state},{DeviceDiagnostic.Digest(a)},{DeviceDiagnostic.Digest(b)},{overlap},{cc},{baselineHash},{baselineEqual},{gainText}");report.Flush();
                     Append($"LBA 0x{range.Lba:X}, {range.Sectors} сект.: {state}; CC={cc}; перекрытие совпадает: {overlap}\r\n");
-                    samples.Add(sample);ReportRead(++done,(uint)tests.Count,"диапазонов");
+                    samples.Add(sample);ReportRead((uint)++done,(uint)tests.Count,"диапазонов");
                     if(!equal)throw new IOException("Повторные чтения различаются. Сравнение остановлено.");
                 }
                 if(!DeviceDiagnostic.Same(identity,await session.Identity()))throw new IOException("USB-цель изменилась.");

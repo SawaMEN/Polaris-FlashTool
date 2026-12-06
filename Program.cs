@@ -187,7 +187,7 @@ internal sealed partial class MainWindow : Form
         b.Click+=async(_,_)=>{
             if(busy)return;busy=true;operationOutcomeSet=false;readStopRequested=false;EnableInputs(false);operationProgress.Style=ProgressBarStyle.Marquee;operationProgress.Visible=true;status.Text=b.Text+"…";
             try{await action();if(!operationOutcomeSet)status.Text="Завершено. Проверьте журнал.";}
-            catch(OperationCanceledException){status.Text="Чтение остановлено";Append("Чтение остановлено оператором. Незавершённые файлы не являются полным дампом.\r\n");}
+            catch(OperationCanceledException){status.Text="Операция остановлена";Append("Операция остановлена оператором. Если запись уже началась, проверьте журнал; не повторяйте её и не перезагружайте устройство до анализа результата.\r\n");}
             catch(Exception e){InvalidateUsb();confirmed.Checked=false;status.Text="Остановлено";Append("ОШИБКА: "+e.Message+"\r\n");ShowJournal(true);MessageBox.Show(this,e.Message,"Операция остановлена",MessageBoxButtons.OK,MessageBoxIcon.Warning);}
             finally{busy=false;stopRead.Enabled=false;stopRead.Visible=false;operationProgress.Visible=false;EnableInputs(true);}
         };return b;
