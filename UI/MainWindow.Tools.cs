@@ -67,6 +67,7 @@ internal sealed partial class MainWindow
         basic.Controls.Add(DeviceButton("Проверить всю память",ScanLogicalMemory));
         var compare=Card(device,"Проблемы чтения","Сравнение IMAGE и LBA в одной USB-сессии Windows. Проверяются пересекающиеся чтения до, на и после границы 32 МиБ; только чтение.");
         var tests=CardActions(compare);
+        tests.Controls.Add(DeviceButton("Автоисправление ограничения 0xCC (только RAM)",RepairReadLimitAutomatically));
         tests.Controls.Add(DeviceButton("Проверить чтение (32 МиБ)",ProbeReadSizes));
         tests.Controls.Add(DeviceButton("Сравнить IMAGE / LBA в одной сессии",ProbeBoundaryMatrix));
         tests.Controls.Add(DeviceButton("Проверить чтение с прежним дампом",ProbeAgainstDump));
@@ -75,7 +76,8 @@ internal sealed partial class MainWindow
         var setup=Card(device,"Подключение и временный Loader","Изменение Loader действует при следующем входе в исходный MaskROM.");
         setup.Controls.Add(connection);setup.Controls.Add(usbStatus);setup.Controls.Add(loaderStatus);
         loaderSelect.Width=300;loaderSelect.Items.AddRange(LoaderCatalog.Choices.Cast<object>().ToArray());loaderSelect.SelectedIndex=0;
-        setup.Controls.Add(TextLabel("Временный Loader",10,true));setup.Controls.Add(loaderSelect);
+        setup.Controls.Add(autoLoaderSelect);
+        setup.Controls.Add(TextLabel("Временный Loader (ручной режим)",10,true));setup.Controls.Add(loaderSelect);
         var usb=CardActions(setup);
         usb.Controls.Add(Make("Отчёт о драйвере",InspectWindowsDriver));
         usb.Controls.Add(Make("Проверить USB plug (только чтение)",DetectUsbMode));
@@ -83,6 +85,7 @@ internal sealed partial class MainWindow
         usb.Controls.Add(ForModel(Make("Автоподключение libusb",AutoConnectLibUsb)));
         usb.Controls.Add(Make("Импорт Loader 2.11.143",ImportForumLoader));
         usb.Controls.Add(ForModel(Make("Сравнить другой Loader или драйвер",CompareLoaderHelp)));
+        usb.Controls.Add(Make("Анализ всех встроенных Loader",AnalyzeAllLoaders));
         usb.Controls.Add(Make("Проверить компоненты программы",CheckRuntime));
         var manual=Card(device,"Ручное чтение","Введите начальный адрес и количество секторов по 512 байт. Поддерживаются десятичные и шестнадцатеричные числа. Для полной копии используйте раздел резервных копий.");
         var rw=CardActions(manual);Field(rw,"Начальный LBA",start);Field(rw,"Секторов",count);Field(rw,"Ёмкость",capacity);capacity.ReadOnly=true;
@@ -116,6 +119,17 @@ internal sealed partial class MainWindow
         var guarded=Card(expert,"Постоянный Loader","Требуется проверенный аппаратный профиль и явное подтверждение.");
         guarded.Controls.Add(confirmed);
         CardActions(guarded).Controls.Add(ForRecovery(DeviceButton("Записать постоянный Loader",InstallPermanentLoader,ReadBackend.RockchipCli,recheck:false)));
+    }
+
+
+    Task AnalyzeAllLoaders()
+    {
+        var analyses=LoaderAnalyzer.AnalyzeAll(assets.Loader,localForumLoader);
+        string report=LoaderAnalyzer.Render(analyses,modelSelect.SelectedItem as string,localForumLoader!=null);
+        Append(report+"\r\n");
+        SetOutcome($"Анализ Loader завершён: {analyses.Count}/3.");
+        ShowJournal(true);
+        return Task.CompletedTask;
     }
 
     Task ShowMemoryInfo()
