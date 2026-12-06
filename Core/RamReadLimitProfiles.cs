@@ -6,6 +6,8 @@ internal sealed record RamReadLimitProfile(
     string Source,string Scope);
 
 internal sealed record RamReadLimitMatch(RamReadLimitProfile Profile,uint CurrentLimit,uint Capacity,bool AlreadyExpanded);
+internal sealed record RamReadLimitProbe(RamReadLimitProfile Profile,byte[] Check1,byte[] Check2,uint CurrentLimit);
+internal sealed record RamReadLimitDetection(RamReadLimitMatch? Match,IReadOnlyList<RamReadLimitProbe> Probes);
 
 internal static class RamReadLimitProfiles
 {
@@ -22,16 +24,38 @@ internal static class RamReadLimitProfiles
         "LibreCapsula Wiki: RK3308 usbplug_v1.3 из OTA 44.90",
         "Внешний профиль Capsule-14. Применяется только при совпадении обеих живых RAM-сигнатур и исходного лимита; название Loader и модель сами по себе ничего не подтверждают.");
 
-    internal static RamReadLimitMatch? Detect(byte[] check1,byte[] check2,uint currentLimit,uint capacity)
+    internal static IReadOnlyList<RamReadLimitProfile> All {get;}=new[]{Rk3308UsbPlugV13};
+
+    internal static async Task<RamReadLimitDetection> Probe(IRamReadLimitAccess ram,uint capacity)
     {
-        if(capacity<=Boundary||check1.Length!=Rk3308UsbPlugV13.Check1.Length||
-            check2.Length!=Rk3308UsbPlugV13.Check2.Length||
-            !check1.AsSpan().SequenceEqual(Rk3308UsbPlugV13.Check1)||
-            !check2.AsSpan().SequenceEqual(Rk3308UsbPlugV13.Check2))
+        var probes=new List<RamReadLimitProbe>();
+        foreach(var profile in All)
+        {
+            byte[] check1=await ram.ReadRam(profile.Check1Address,profile.Check1.Length);
+            byte[] check2=await ram.ReadRam(profile.Check2Address,profile.Check2.Length);
+            uint current=System.Buffers.Binary.BinaryPrimitives.ReadUInt32LittleEndian(
+                await ram.ReadRam(profile.LimitAddress,4));
+            var probe=new RamReadLimitProbe(profile,check1,check2,current);
+            probes.Add(probe);
+            var match=Detect(profile,check1,check2,current,capacity);
+            if(match!=null)return new(match,probes);
+        }
+        return new(null,probes);
+    }
+
+    internal static RamReadLimitMatch? Detect(byte[] check1,byte[] check2,uint currentLimit,uint capacity)=>
+        Detect(Rk3308UsbPlugV13,check1,check2,currentLimit,capacity);
+
+    internal static RamReadLimitMatch? Detect(RamReadLimitProfile profile,byte[] check1,byte[] check2,uint currentLimit,uint capacity)
+    {
+        if(capacity<=profile.OriginalLimit||check1.Length!=profile.Check1.Length||
+            check2.Length!=profile.Check2.Length||
+            !check1.AsSpan().SequenceEqual(profile.Check1)||
+            !check2.AsSpan().SequenceEqual(profile.Check2))
             return null;
-        if(currentLimit==capacity)return new(Rk3308UsbPlugV13,currentLimit,capacity,true);
-        if(currentLimit!=Rk3308UsbPlugV13.OriginalLimit)return null;
-        return new(Rk3308UsbPlugV13,currentLimit,capacity,false);
+        if(currentLimit==capacity)return new(profile,currentLimit,capacity,true);
+        if(currentLimit!=profile.OriginalLimit)return null;
+        return new(profile,currentLimit,capacity,false);
     }
 
     internal static string Summary(RamReadLimitMatch match)=>
@@ -43,7 +67,7 @@ internal static class RamReadLimitProfiles
     internal static void SelfTest()
     {
         var p=Rk3308UsbPlugV13;
-        if(Detect(p.Check1,p.Check2,Boundary,950272)==null||
+        if(All.Count!=1||Detect(p.Check1,p.Check2,Boundary,950272)==null||
             Detect(p.Check1,p.Check2,950272,950272)?.AlreadyExpanded!=true||
             Detect(p.Check1,p.Check2,65535,950272)!=null||
             Detect(p.Check1,p.Check2,Boundary,Boundary)!=null)
