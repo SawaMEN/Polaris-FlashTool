@@ -367,6 +367,7 @@ internal sealed partial class MainWindow
         if(usbMode=="MaskROM"&&!cliUsbPlugCandidate)
         {
             if(!allowLoader)throw new IOException("Устройство вернулось в MaskROM. Подключитесь заново.");
+            LoaderChoice? attemptedAutomaticLoader=autoLoaderSelect.Checked?AutomaticLoaderChoice():null;
             loadedRamChoice=null;loadedRamNode=null;loadedRamUsbPlug=false;
             lastAdvice=RecoveryHints.AfterLoaderFailure;
             Append("MaskROM: для доступа к памяти требуется временный Loader.\r\n");
@@ -402,9 +403,19 @@ internal sealed partial class MainWindow
             }
             if(usbMode!="Loader"&&!cliUsbPlugCandidate)
             {
-                lastAdvice=RecoveryHints.AfterLoaderFailure;
+                if(ramTransferCompleted&&attemptedAutomaticLoader!=null)
+                {
+                    failedAutomaticLoaders.Add(attemptedAutomaticLoader.File);
+                    var next=AutomaticLoaderChoice();
+                    lastAdvice=next==null
+                        ?"Подтверждённые автоматические Loader исчерпаны. Для дальнейшего эксперимента включите ручной режим."
+                        :"Loader "+attemptedAutomaticLoader.Label+" не запустился. После повторного входа в MaskROM автоматически выберется "+next.Label+".";
+                    UpdateLoaderStatus();
+                }
+                else lastAdvice=RecoveryHints.AfterLoaderFailure;
                 nextStep.Text=lastAdvice;
-                Append("Устройство остаётся в исходном MaskROM. Запуск USB plug/Loader не подтверждён. Автоматического повтора нет.\r\n");
+                Append("Устройство осталось в исходном MaskROM. Запуск USB plug/Loader не подтверждён.\r\n"+
+                    (attemptedAutomaticLoader!=null&&ramTransferCompleted?"Кандидат исключён из автоматического выбора до смены модели. Следующая попытка возможна только после полного выхода из MaskROM и нового входа.\r\n":"Передача Loader не подтверждена; кандидат не исключался.\r\n"));
                 ShowJournal(true);
                 return;
             }
