@@ -12,7 +12,7 @@ internal sealed partial class MainWindow
             throw new IOException("Ёмкость устройства не превышает границу 32 МиБ; RAM-патч не требуется.");
         if(usbMode!="Loader"&& !cliUsbPlugCandidate)
             throw new IOException("Нужен работающий Loader/USB plug. В исходном MaskROM чтение RAM недоступно.");
-        if(!Ask("Polaris проверит две сигнатуры работающего usbplug и переменную ограничения в RAM. Если совпадёт профиль RK3308 usbplug_v1.3, можно будет временно изменить только RAM. Профиль опубликован для Capsule-14 и не считается универсальным. NAND, разделы и постоянный Loader не записываются. Продолжить?"))
+        if(!Ask("Polaris проверит две сигнатуры работающего usbplug и переменную ограничения в RAM. Если совпадёт профиль RK3308 usbplug_v1.3, можно будет временно изменить только RAM. Профиль опубликован для Capsule-14 и не считается универсальным. Если сейчас используется Rockchip CLI, программа автоматически переключит драйвер на libusb; Windows может показать UAC. NAND, разделы и постоянный Loader не записываются. Продолжить?"))
         {SetOutcome("Автоматическая проверка отменена.");return;}
         if(activeBackend==ReadBackend.RockchipCli)
         {
