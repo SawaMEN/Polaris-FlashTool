@@ -112,7 +112,7 @@ internal sealed class RockUsbRamProtocol(IRockUsbBulk io)
         if(sample.Length!=12||sample[0]!=0x5a)throw new Exception("READ_SDRAM");
         ram.PatchReadLimit(65536,950272);
         if(ram.ReadLimit()!=950272||fake.WriteCount!=1)throw new Exception("Restricted RAM patch");
-        void Reject(Action action){try{action();}catch(IOException or ArgumentOutOfRangeException){return;}throw new Exception("Invalid SDRAM operation accepted");}
+        void Reject(Action action){try{action();}catch(Exception e) when(e is IOException or ArgumentOutOfRangeException){return;}throw new Exception("Invalid SDRAM operation accepted");}
         Reject(()=>ram.Read(0x02ffffff,4));
         Reject(()=>ram.Read(0x033fffff,2));
         Reject(()=>ram.Read(0x03000000,MaxReadBytes+1));
