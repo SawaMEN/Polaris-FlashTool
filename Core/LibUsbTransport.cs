@@ -151,7 +151,7 @@ internal sealed class LibUsbTransport:INativeRockUsb
         return Transfer(0x40,0x0c,0,index,data);
     }
     internal static bool ReadOnlyPacket(byte[] data)=>data.Length==31&&BinaryPrimitives.ReadUInt32LittleEndian(data)==0x43425355&&data[12]==0x80&&
-        (data[15] is 0x01 or 0x14 or 0x1a or 0x1b or 0xaa||data[15]==0x17&&RockUsbRamProtocol.IsReadSdramPacket(data));
+        ((data[15] is 0x01 or 0x14 or 0x1a or 0x1b or 0xaa)||(data[15]==0x17&&RockUsbRamProtocol.IsReadSdramPacket(data)));
     public void Send(byte[] data)
     {
         if(!claimed||output==0||!ReadOnlyPacket(data))throw new IOException("libusb: разрешены только диагностические команды чтения.");
