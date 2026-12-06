@@ -78,8 +78,13 @@ internal sealed partial class MainWindow
         var plan=await Task.Run(()=>{using var f=File.OpenRead(path);return LoaderCatalog.Validate(f,LoaderCatalog.ForumCandidate);});
         localForumLoader=path;
         if(!loaderSelect.Items.Contains(LoaderCatalog.ForumCandidate))loaderSelect.Items.Add(LoaderCatalog.ForumCandidate);
-        if(autoLoaderSelect.Checked)loaderSelect.SelectedItem=AutomaticLoaderChoice();
-        else loaderSelect.SelectedItem=LoaderCatalog.ForumCandidate;
+        updatingLoaderSelection=true;
+        try
+        {
+            if(autoLoaderSelect.Checked)loaderSelect.SelectedItem=AutomaticLoaderChoice();
+            else loaderSelect.SelectedItem=LoaderCatalog.ForumCandidate;
+        }
+        finally{updatingLoaderSelection=false;}
         UpdateLoaderStatus();
         Append("Локальный кандидат 2.11.143: размер, SHA256, CRC и стадии проверены. Автовыбор использует его только для PVCR 5001; для остальных моделей требуется ручной режим.\r\n"+plan.Summary()+"\r\n");
         SetOutcome(autoLoaderSelect.Checked?"Loader добавлен в автоматический каталог кандидатов.":"Loader 2.11.143 выбран для текущего сеанса.");
