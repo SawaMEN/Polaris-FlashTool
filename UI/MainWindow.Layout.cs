@@ -357,6 +357,14 @@ internal sealed partial class MainWindow
             if(backend!=ReadBackend.RockchipCli)await LoadNative();else await LoadRam(KnownRamReadPath());
             // No automatic retry or transport change. A cancelled loader stays MaskROM.
             await DetectUsbMode();
+            var afterNodes=await Task.Run(WindowsUsbInventory.ScanFast);
+            var afterBackend=ReadTransportSelector.Select(afterNodes);
+            if(afterBackend!=backend)
+            {
+                lastAdvice=$"Windows сменила драйвер после RAM Loader: {backend} → {afterBackend}. Проверьте драйвер в обоих USB-состояниях. Не загружайте Loader повторно без полного обесточивания.";
+                nextStep.Text=lastAdvice;Append(lastAdvice+"\r\n");ShowJournal(true);
+                return;
+            }
             if(usbMode!="Loader"&&!cliUsbPlugCandidate)
             {
                 lastAdvice=RecoveryHints.AfterLoaderFailure;

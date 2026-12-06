@@ -28,7 +28,7 @@ internal sealed partial class MainWindow
         if(found!=null){Append("Плагин проверен: "+found+"\r\n");return true;}
         owner??=this;
         string? local=null;
-        var answer=MessageBox.Show(owner,$"Для этой операции нужен {spec.Name} ({spec.Bytes/1048576.0:F1} МиБ).\r\n\r\nДа — скачать с GitHub.\r\nНет — выбрать ZIP на компьютере.\r\nОтмена — вернуться.\r\n\r\nФайл будет проверен по SHA-256. Повреждённая копия в папке установки может быть заменена.","Нужен плагин",MessageBoxButtons.YesNoCancel,MessageBoxIcon.Question);
+        var answer=MessageBox.Show(owner,$"Для этой операции нужен {spec.Name} ({spec.Bytes/1048576.0:F1} МиБ).\r\n\r\nДа — попробовать скачать с GitHub без авторизации (публичный доступ).\r\nНет — выбрать ZIP на компьютере. Для приватного репозитория скачайте ZIP в браузере под своим аккаунтом.\r\nОтмена — вернуться.\r\n\r\nФайл будет проверен по SHA-256. Повреждённая копия в папке установки может быть заменена.","Нужен плагин",MessageBoxButtons.YesNoCancel,MessageBoxIcon.Question);
         if(answer==DialogResult.Cancel){SetOutcome("Загрузка плагина отменена.");return false;}
         if(answer==DialogResult.No)
         {
@@ -63,6 +63,14 @@ internal sealed partial class MainWindow
         };
         dialog.ShowDialog(owner);
         RefreshPluginList();
+        if(error is System.Net.Http.HttpRequestException httpError&&local==null&&
+            httpError.StatusCode is (System.Net.HttpStatusCode.NotFound or System.Net.HttpStatusCode.Forbidden or System.Net.HttpStatusCode.Unauthorized))
+        {
+            Append("GitHub отказал в анонимной загрузке: "+httpError.Message+". Проверьте доступ к репозиторию в браузере.\r\n");
+            var open=MessageBox.Show(owner,"Приватный релиз требует входа в GitHub. Открыть страницу загрузки в браузере? После скачивания положите ZIP рядом с EXE или выберите его через импорт. Программа не запрашивает пароль или токен.", "Доступ к архиву",MessageBoxButtons.YesNo,MessageBoxIcon.Information);
+            if(open==DialogResult.Yes)Process.Start(new ProcessStartInfo(spec.Url){UseShellExecute=true});
+            SetOutcome("Скачайте ZIP через браузер и повторите проверку.");return false;
+        }
         if(error!=null)throw new IOException("Плагин не установлен: "+error.Message,error);
         if(ok){Append("Плагин сохранён и проверен: "+Path.Combine(dir,spec.Name)+"\r\n");SetOutcome("Плагин подключён.");}
         return ok;
