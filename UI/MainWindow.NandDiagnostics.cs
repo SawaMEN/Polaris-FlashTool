@@ -8,8 +8,8 @@ internal sealed partial class MainWindow
     async Task RepairReadLimitAutomatically()
     {
         var expected=preparedIdentity??throw new IOException("Сначала подключитесь и подтвердите Loader.");
-        if(expected.Capacity<=RamReadLimitProfiles.Boundary)
-            throw new IOException("Ёмкость устройства не превышает границу 32 МиБ; RAM-патч не требуется.");
+        if(!RamReadLimitProfiles.CanProbe(expected.Capacity))
+            throw new IOException("Недостаточная ёмкость для полной контрольной выборки после 32 МиБ; RAM-патч не применяется.");
         if(usbMode!="Loader"&& !cliUsbPlugCandidate)
             throw new IOException("Нужен работающий Loader/USB plug. В исходном MaskROM чтение RAM недоступно.");
         if(!Ask("Polaris проверит две сигнатуры работающего usbplug и переменную ограничения в RAM. Если совпадёт профиль RK3308 usbplug_v1.3, можно будет временно изменить только RAM. Профиль опубликован для Capsule-14 и не считается универсальным. Если сейчас используется Rockchip CLI, программа автоматически переключит драйвер на libusb; Windows может показать UAC. NAND, разделы и постоянный Loader не записываются. Продолжить?"))
@@ -123,9 +123,13 @@ internal sealed partial class MainWindow
             var crossing=new ReadProbe(RamReadLimitProfiles.Boundary-64,128);
             if(match.AlreadyExpanded)
             {
+                ramRepairWriteLock=true;suspectMemory=true;
                 byte[] image=await methods.Read(boundary.Lba,boundary.Sectors,0);
+                byte[] imageRepeat=await methods.Read(boundary.Lba,boundary.Sectors,0);
                 byte[] lba=await methods.Read(boundary.Lba,boundary.Sectors,1);
-                if(!image.AsSpan().SequenceEqual(lba)||ReadComparison.CcSectors(image)>0||
+                byte[] lbaRepeat=await methods.Read(boundary.Lba,boundary.Sectors,1);
+                if(image.Length!=boundary.Sectors*512L||!image.AsSpan().SequenceEqual(imageRepeat)||
+                    !lba.AsSpan().SequenceEqual(lbaRepeat)||!image.AsSpan().SequenceEqual(lba)||ReadComparison.CcSectors(image)>0||
                     !DeviceDiagnostic.Same(identity,await session.Identity()))
                     throw new IOException("RAM limit уже равен ёмкости, но контрольное чтение за границей 32 МиБ не подтверждено.");
                 SetOutcome("RAM limit уже равен ёмкости; IMAGE/LBA подтвердили чтение без CC на границе.");
@@ -165,6 +169,8 @@ internal sealed partial class MainWindow
                 throw new IOException("USB-цель изменилась перед RAM-патчем.");
 
             Append("Исходная проверка: 0xCC на границе подтверждён обоими методами. Изменяю только RAM read-limit.\r\n");
+            // Set the lock before issuing the command, including an uncertain response.
+            ramRepairWriteLock=true;suspectMemory=true;confirmed.Checked=false;
             bool patchApplied=false;
             try
             {
@@ -195,9 +201,11 @@ internal sealed partial class MainWindow
                     new ReadProbeSample(boundary,afterLba),new ReadProbeSample(crossing,afterCrossLba));
                 bool gained=newlyReadable>0&&ReadComparison.CcSectors(afterImage)<boundary.Sectors&&
                     ReadComparison.CcSectors(afterLba)<boundary.Sectors;
-                if(!repeatStable||!methodsAgree||!overlap||!gained)
+                bool prefixPreserved=RamReadLimitProfiles.PreservedPrefix(beforeCrossImage,afterCrossImage,64*512)&&
+                    RamReadLimitProfiles.PreservedPrefix(beforeCrossLba,afterCrossLba,64*512);
+                if(!repeatStable||!methodsAgree||!overlap||!gained||!prefixPreserved)
                 {
-                    Append($"Проверка после патча не пройдена: новых читаемых секторов {newlyReadable}; повторяемость {repeatStable}; IMAGE/LBA {methodsAgree}; перекрытие {overlap}.\r\n");
+                    Append($"Проверка после патча не пройдена: новых читаемых секторов {newlyReadable}; повторяемость {repeatStable}; IMAGE/LBA {methodsAgree}; перекрытие {overlap}; сохранность данных до границы {prefixPreserved}.\r\n");
                     try
                     {
                         await TryRestoreRamLimit(ram,match.Profile.LimitAddress,identity.Capacity,match.CurrentLimit);
@@ -214,11 +222,11 @@ internal sealed partial class MainWindow
                     throw new IOException("USB-цель изменилась после RAM-патча.");
 
                 // A successful temporary patch does not prove the entire NAND.
-                // Keep write/recovery paths locked until a complete logical map is verified.
+                // Keep write/recovery paths locked for this application session.
                 suspectMemory=true;
                 Append($"RAM read-limit изменён: 0x{match.CurrentLimit:X8} → 0x{identity.Capacity:X8}.\r\n"+
                     $"Новых читаемых секторов на контрольной границе: {newlyReadable}/64. IMAGE/LBA совпадают, повторы стабильны, перекрытие согласовано.\r\n"+
-                    "Патч действует только до отключения питания/перезагрузки. NAND не записывалась. Теперь выполните полную «Проверку памяти» и сохраните RAW-дамп.\r\n");
+                    "Данные до границы не изменились. Патч действует только до отключения питания/перезагрузки. NAND не записывалась; запись заблокирована до завершения работы программы. Теперь выполните полную «Проверку памяти» и сохраните RAW-дамп.\r\n");
                 SetOutcome("Ограничение снято временно в RAM. Полная карта чтения ещё обязательна.");
                 ShowJournal(true);
             }

@@ -14,6 +14,24 @@ internal sealed record RamReadLimitDetection(RamReadLimitMatch? Match,IReadOnlyL
 internal static class RamReadLimitProfiles
 {
     internal const uint Boundary=65536;
+    internal const uint ProbeSectors=64;
+    internal static bool CanProbe(uint capacity)=>capacity>=Boundary+ProbeSectors;
+
+    // A positive trigger requires real-looking bytes immediately before the
+    // boundary and a complete CC sample after it, with both reads repeatable.
+    internal static bool IsBoundarySymptom(byte[] before,byte[] beforeRepeat,byte[] after,byte[] afterRepeat)
+    {
+        int bytes=(int)ProbeSectors*512;
+        return before.Length==bytes&&beforeRepeat.Length==bytes&&after.Length==bytes&&afterRepeat.Length==bytes&&
+            before.AsSpan().SequenceEqual(beforeRepeat)&&after.AsSpan().SequenceEqual(afterRepeat)&&
+            before.AsSpan().IndexOfAnyExcept((byte)0xcc)>=0&&
+            before.AsSpan().IndexOfAnyExcept((byte)0)>=0&&before.AsSpan().IndexOfAnyExcept((byte)0xff)>=0&&
+            after.AsSpan().IndexOfAnyExcept((byte)0xcc)<0;
+    }
+
+    internal static bool PreservedPrefix(byte[] before,byte[] after,int bytes)=>
+        bytes>0&&before.Length>=bytes&&after.Length==before.Length&&
+        before.AsSpan(0,bytes).SequenceEqual(after.AsSpan(0,bytes));
     internal static readonly RamReadLimitProfile Rk3308UsbPlugV13=new(
         "rk3308-usbplug-v1.3-ota44.90",
         "RK3308 usbplug_v1.3 / OTA 44.90",
@@ -89,6 +107,18 @@ internal static class RamReadLimitProfiles
 
     internal static void SelfTest()
     {
+        int bytes=(int)ProbeSectors*512;
+        byte[] before=new byte[bytes],after=new byte[bytes];before[0]=1;Array.Fill(after,(byte)0xcc);
+        if(!CanProbe(Boundary+ProbeSectors)||CanProbe(Boundary+ProbeSectors-1)||CanProbe(Boundary)||
+            !IsBoundarySymptom(before,before,after,after)||
+            IsBoundarySymptom(new byte[bytes],new byte[bytes],after,after)||
+            IsBoundarySymptom(after,after,after,after)||IsBoundarySymptom(before,before,after,before)||
+            IsBoundarySymptom(before,before,new byte[1],new byte[1]))
+            throw new Exception("Boundary symptom policy");
+        byte[] changedPrefix=(byte[])before.Clone();changedPrefix[0]^=1;
+        if(!PreservedPrefix(before,before,512)||PreservedPrefix(before,changedPrefix,512)||
+            PreservedPrefix(before,new byte[1],512)||PreservedPrefix(before,before,0))
+            throw new Exception("RAM repair prefix guard");
         var p=Rk3308UsbPlugV13;
         if(!All.Contains(p)||Detect(p.Check1,p.Check2,Boundary,950272)==null||
             Detect(p.Check1,p.Check2,950272,950272)?.AlreadyExpanded!=true||

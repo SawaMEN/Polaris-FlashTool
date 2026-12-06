@@ -25,6 +25,11 @@ internal sealed partial class MainWindow
     bool pollRunning,uiReady;
     string? autoProbedNode;
     bool autoRamAttempted; // reset only after observed physical absence; no unattended loader retries
+    bool boundaryReadLimitDetected;
+    bool autoRepairOffered;
+    // Keep write operations blocked after any attempted volatile patch for
+    // the lifetime of the program. A new short probe cannot prove full NAND.
+    bool ramRepairWriteLock;
     LoaderChoice? AutomaticLoaderChoice()=>LoaderCatalog.NextAutomatic(modelSelect.SelectedItem as string,localForumLoader!=null,rejectedAutomaticLoaders);
     bool KnownRamReadPath()=>localForumLoader!=null&&LoaderCatalog.KnownRamReadPath(
         modelSelect.SelectedItem as string,
@@ -291,7 +296,7 @@ internal sealed partial class MainWindow
                 nodeSnapshot=key;autoProbedNode=null;lastAdvice=null;InvalidateUsb();confirmed.Checked=false;
             }
             usbState=RecoveryHints.Classify(nodes);
-            if(usbState==RecoveryHints.UsbState.Missing)autoRamAttempted=false;
+            if(usbState==RecoveryHints.UsbState.Missing){autoRamAttempted=false;autoRepairOffered=false;}
             activeBackend=usbState==RecoveryHints.UsbState.Ready?ReadTransportSelector.Select(nodes):null;
             if(stagedDriver==null&&usbState==RecoveryHints.UsbState.Missing)
                 stagedDriver=await Task.Run(()=>RockusbPackage.IsStaged(assets.DriverDirectory));
@@ -352,7 +357,17 @@ internal sealed partial class MainWindow
     }
     async Task ConnectStage()
     {
-        try{await PrepareConnection();}
+        try
+        {
+            await PrepareConnection();
+            if(connectionReady&&autoLoaderSelect.Checked&&boundaryReadLimitDetected&&!autoRepairOffered&&!readStopRequested)
+            {
+                autoRepairOffered=true;
+                Append("Автоподготовка: подтверждён характерный сбой чтения на границе 32 МиБ. Проверяем возможность временного исправления без ручного выбора драйвера или адреса.\r\n");
+                await RepairReadLimitAutomatically();
+                return;
+            }
+        }
         finally{autoProbedNode=nodeSnapshot;}
         if(connectionReady){SetOutcome(suspectMemory?"Подключено • требуется диагностика NAND":"Подключено. Выберите инструмент.");return;}
         SetOutcome("Подключение не подтверждено. Проверьте журнал.");
@@ -369,7 +384,7 @@ internal sealed partial class MainWindow
     {
         string model=SelectedModel();
         preparedIdentity=null;connectionReady=false;
-        if(expected==null)suspectMemory=false;
+        if(expected==null){suspectMemory=ramRepairWriteLock;boundaryReadLimitDetected=false;}
         lastAdvice=null;
         // Respect the explicitly selected candidate, including a validated embedded or adjacent Loader.
         // Never automatically retry with another loader or write a permanent one.
@@ -457,7 +472,7 @@ internal sealed partial class MainWindow
             if(expected==null)
             {
             uint sectors=Math.Min(64u,identity.Capacity);
-            status.Text="Пробное чтение начала памяти (1/3)…";
+            status.Text="Пробное чтение начала памяти…";
             byte[] first=await session.Read(0,sectors),second=await session.Read(0,sectors);
             if(first.Length!=sectors*512L||!first.AsSpan().SequenceEqual(second)||!DeviceDiagnostic.Same(identity,await session.Identity()))
                 throw new IOException("Повторное чтение памяти не совпало.");
@@ -467,18 +482,37 @@ internal sealed partial class MainWindow
             // An independent small range beyond the boot area detects a constant/fake mapping.
             if(identity.Capacity>8192+sectors)
             {
-                status.Text="Пробное чтение LBA 8192 (2/3)…";
+                status.Text="Пробное чтение LBA 8192…";
                 byte[] middle=await session.Read(8192,sectors),again=await session.Read(8192,sectors);
                 var middleResult=DeviceDiagnostic.Samples(middle,again);
                 Append("LBA 8192: "+middleResult.Detail+"\r\n");
                 if(middle.Length!=sectors*512L||middleResult.State==DiagnosticState.Failed)throw new IOException("Проба LBA 8192 не подтверждена: "+middleResult.Detail);
                 if(first.AsSpan().SequenceEqual(middle))Append("ВНИМАНИЕ: выборки начала и LBA 8192 совпадают. Возможна однородная память или неверная адресация.\r\n");
             }
+            // Test the exact observed 32 MiB boundary, not just the tail.
+            // Read-only, bounded and safe even during background detection.
+            if(RamReadLimitProfiles.CanProbe(identity.Capacity))
+            {
+                status.Text="Проверка границы 32 МиБ…";
+                uint b=RamReadLimitProfiles.Boundary,s=RamReadLimitProfiles.ProbeSectors;
+                var before=await session.Read(b-s,s);
+                var beforeRepeat=await session.Read(b-s,s);
+                var after=await session.Read(b,s);
+                var afterRepeat=await session.Read(b,s);
+                if(new[]{before,beforeRepeat,after,afterRepeat}.Any(x=>x.Length!=s*512L)||
+                    !before.AsSpan().SequenceEqual(beforeRepeat)||!after.AsSpan().SequenceEqual(afterRepeat)||
+                    !DeviceDiagnostic.Same(identity,await session.Identity()))
+                {suspectMemory=true;throw new IOException("Повторные выборки на границе 32 МиБ не согласованы.");}
+                uint ccBefore=ReadComparison.CcSectors(before),ccAfter=ReadComparison.CcSectors(after);
+                if(ccBefore>0||ccAfter>0)suspectMemory=true;
+                boundaryReadLimitDetected=RamReadLimitProfiles.IsBoundarySymptom(before,beforeRepeat,after,afterRepeat);
+                Append($"32 МиБ: CC до границы {ccBefore}/{s}, после {ccAfter}/{s}; характерный сбой: {boundaryReadLimitDetected}.\r\n");
+            }
             // Detect the known 0xCC padding failure before reading hundreds of MiB.
             const uint tailSectors=RawImageGuard.PaddingThreshold/512;
             if(identity.Capacity>=tailSectors)
             {
-                status.Text="Пробное чтение конца памяти (3/3)…";
+                status.Text="Пробное чтение конца памяти…";
                 uint tailStart=identity.Capacity-tailSectors;
                 var tail=await session.Read(tailStart,tailSectors);
                 var repeated=await session.Read(tailStart,tailSectors);
@@ -636,7 +670,7 @@ internal sealed partial class MainWindow
         };
         modelSelect.SelectedIndexChanged+=(_,_)=>{
             loadedRamChoice=null;loadedRamNode=null;loadedRamUsbPlug=false;ramLoaderTransferConfirmed=false;autoProbedNode=null;lastAdvice=null;
-            rejectedAutomaticLoaders.Clear();rejectedAutomaticInstance=null;
+            rejectedAutomaticLoaders.Clear();rejectedAutomaticInstance=null;autoRepairOffered=false;boundaryReadLimitDetected=false;
             confirmed.Checked=false;capacity.Clear();start.Text="0x0";count.Clear();InvalidateUsb();
             if(autoLoaderSelect.Checked||((loaderSelect.SelectedItem as LoaderChoice)?.RejectedOn5003==true&&(modelSelect.SelectedItem as string)=="PVCR 5003"))
             {
