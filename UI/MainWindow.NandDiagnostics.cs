@@ -51,7 +51,95 @@ internal sealed partial class MainWindow
     }
 
     Task ProbeReadSizes()=>RunReadComparison(null);
-    Task ProbeAlternateLba()=>RunReadComparison(null,alternateLbaRead:true);
+    Task ProbeBoundaryMatrix()=>RunBoundaryMatrix();
+
+    async Task RunBoundaryMatrix()
+    {
+        var expected=preparedIdentity??throw new IOException("Сначала подключитесь.");
+        using var folder=new FolderBrowserDialog{Description="Папка для отчёта и RAW-выборок IMAGE/LBA"};
+        if(folder.ShowDialog(this)!=DialogResult.OK){SetOutcome("Проверка отменена.");return;}
+        string dir=Path.Combine(folder.SelectedPath,"Polaris-boundary-matrix-"+Guid.NewGuid().ToString("N"));
+        string temp=Path.Combine(dir,"transport-temp");Directory.CreateDirectory(dir);
+        string csv=Path.Combine(dir,"boundary-matrix.csv.partial");
+        readStopRequested=false;
+        try
+        {
+            using var session=await OpenReadTransport(temp);
+            var identity=await session.Identity();
+            if(session.Mode!="Loader"||!DeviceDiagnostic.Same(expected,identity)||!DeviceDiagnostic.CanRead(identity))
+                throw new IOException("USB-цель изменилась или логическое чтение не подтверждено.");
+            if(session is not IReadMethodTransport methods)
+                throw new IOException("Выбранный транспорт не поддерживает выбор метода READ_LBA. Выберите WinUSB или libusb через встроенное меню «Драйверы USB».");
+            var ranges=new ReadProbe[]{
+                new(65472,1),new(65472,8),new(65472,64),new(65472,128),
+                new(65535,1),new(65535,2),new(65535,8),new(65535,64),new(65535,128),
+                new(65536,1),new(65536,8),new(65536,64),new(65536,128),
+                new(65537,1),new(65537,8),new(65537,64),new(65600,64)
+            }.Where(r=>(ulong)r.Lba+r.Sectors<=identity.Capacity).ToArray();
+            var prior=new Dictionary<byte,List<ReadProbeSample>>{{0,new()},{1,new()}};
+            bool anyMismatch=false;int done=0;
+            Append("Сравнение IMAGE (0) и LBA (1) в одной эксклюзивной USB-сессии: "+session.Backend+"; только чтение.\r\n");
+            stopRead.Enabled=true;
+            using(var output=new FileStream(csv,FileMode.CreateNew,FileAccess.Write,FileShare.None))
+            using(var report=new StreamWriter(output))
+            {
+                report.WriteLine("# Windows USB; one exclusive session; READ_LBA only; no writes or erases.");
+                report.WriteLine("# "+identity.Summary().Replace("\r\n","\r\n# "));
+                report.WriteLine("# Selected Loader is not proof of resident Loader.");
+                report.WriteLine("method,start_lba,sectors,repeat_equal,same_method_overlap,cross_method_overlap,cc_sectors,classification,sha256,first16,last16");
+                foreach(var range in ranges)
+                {
+                    if(readStopRequested)throw new OperationCanceledException();
+                    // Interleave both methods to reduce sequence/cache bias.
+                    byte[] imageA=await methods.Read(range.Lba,range.Sectors,0);
+                    byte[] lbaA=await methods.Read(range.Lba,range.Sectors,1);
+                    byte[] lbaB=await methods.Read(range.Lba,range.Sectors,1);
+                    byte[] imageB=await methods.Read(range.Lba,range.Sectors,0);
+                    int expectedBytes=checked((int)range.Sectors*512);
+                    if(new[]{imageA,imageB,lbaA,lbaB}.Any(x=>x.Length!=expectedBytes))throw new IOException("Неполный ответ READ_LBA в матрице.");
+                    foreach(var item in new[]{(Method:(byte)0,Bytes:imageA,Repeat:imageB),(Method:(byte)1,Bytes:lbaA,Repeat:lbaB)})
+                    {
+                        byte method=item.Method;var sample=new ReadProbeSample(range,item.Bytes);
+                        bool repeat=item.Bytes.AsSpan().SequenceEqual(item.Repeat);
+                        bool same=prior[method].All(x=>ReadComparison.OverlapMatches(x,sample));
+                        bool cross=prior[(byte)(1-method)].All(x=>ReadComparison.OverlapMatches(x,sample));
+                        cross&=ReadComparison.OverlapMatches(new ReadProbeSample(range,method==0?lbaA:imageA),sample);
+                        uint cc=ReadComparison.CcSectors(item.Bytes);
+                        string classification=cc==range.Sectors?"CC":cc>0?"mixed-CC":
+                            item.Bytes.AsSpan().IndexOfAnyExcept((byte)0)<0?"all-00":
+                            item.Bytes.AsSpan().IndexOfAnyExcept((byte)0xff)<0?"all-FF":"data/mixed";
+                        string hash=DeviceDiagnostic.Digest(item.Bytes);
+                        string first=Convert.ToHexString(item.Bytes.AsSpan(0,Math.Min(16,item.Bytes.Length)));
+                        string last=Convert.ToHexString(item.Bytes.AsSpan(Math.Max(0,item.Bytes.Length-16)));
+                        string name="m"+method+"-lba-"+range.Lba.ToString("X8")+"-"+range.Sectors.ToString("X4")+".bin";
+                        await File.WriteAllBytesAsync(Path.Combine(dir,name),item.Bytes);
+                        if(!repeat)await File.WriteAllBytesAsync(Path.Combine(dir,name.Replace(".bin","-repeat.bin")),item.Repeat);
+                        report.WriteLine($"{method},{range.Lba},{range.Sectors},{repeat},{same},{cross},{cc},{classification},{hash},{first},{last}");
+                        prior[method].Add(sample);
+                        if(!repeat||!same||!cross){anyMismatch=true;suspectMemory=true;}
+                    }
+                    Append("LBA 0x"+range.Lba.ToString("X")+" × "+range.Sectors+
+                        ": IMAGE="+DeviceDiagnostic.Digest(imageA)[..12]+", LBA="+DeviceDiagnostic.Digest(lbaA)[..12]+
+                        ", repeat="+(imageA.AsSpan().SequenceEqual(imageB)&&lbaA.AsSpan().SequenceEqual(lbaB))+
+                        ", cross-overlap="+ReadComparison.OverlapMatches(new ReadProbeSample(range,imageA),new ReadProbeSample(range,lbaA))+"\r\n");
+                    ReportRead((uint)++done,(uint)ranges.Length,"диапазонов");
+                }
+                if(!DeviceDiagnostic.Same(identity,await session.Identity()))throw new IOException("USB-цель изменилась во время матрицы.");
+                report.WriteLine("# Completed: "+done+"/"+ranges.Length+"; inconsistent repeat/overlap: "+anyMismatch);
+                report.WriteLine("# This matrix is diagnostic only and does not authorize writes.");
+                report.Flush();output.Flush(true);
+            }
+            File.Move(csv,Path.Combine(dir,"boundary-matrix.csv"));
+            Append("Матрица завершена: "+done+"/"+ranges.Length+" диапазонов. Отчёт и RAW-файлы: "+dir+"\r\n");
+            SetOutcome(anyMismatch?"Обнаружена зависимость чтения от метода или границ команды. Запись запрещена.":"IMAGE и LBA согласованы на проверенных диапазонах; требуется расширенная проверка.");
+            ShowJournal(true);
+        }
+        catch
+        {
+            suspectMemory=true;readStopRequested=true;Append("Неполная матрица сохранена в: "+dir+"\r\n");throw;
+        }
+        finally{stopRead.Enabled=false;try{Directory.Delete(temp,true);}catch(IOException){}catch(UnauthorizedAccessException){}}
+    }
 
     async Task ProbeAgainstDump()
     {
@@ -60,7 +148,7 @@ internal sealed partial class MainWindow
         await RunReadComparison(select.FileName);
     }
 
-    async Task RunReadComparison(string? baselinePath,bool alternateLbaRead=false)
+    async Task RunReadComparison(string? baselinePath)
     {
         var expected=preparedIdentity??throw new IOException("Сначала подключитесь.");
         using var baseline=baselinePath==null?null:new FileStream(baselinePath,FileMode.Open,FileAccess.Read,FileShare.Read,64*1024,FileOptions.RandomAccess);
@@ -72,10 +160,9 @@ internal sealed partial class MainWindow
         string csv=Path.Combine(dir,"read-test.csv.partial");
         try
         {
-            using var session=await OpenReadTransport(temp,alternateLbaRead:alternateLbaRead);
+            using var session=await OpenReadTransport(temp);
             var identity=await session.Identity();
             if(session.Mode!="Loader"||!DeviceDiagnostic.Same(expected,identity)||!DeviceDiagnostic.CanRead(identity))throw new IOException("USB-цель изменилась.");
-            Append("Метод чтения: "+(alternateLbaRead?"RWMETHOD_LBA (1), экспериментальный":"RWMETHOD_IMAGE (0) / стандартный")+"\r\n");
             var tests=ReadComparison.Plan(identity.Capacity,SelectedModel()=="PVCR 5001");
             var samples=new List<ReadProbeSample>();
             var newSectors=new HashSet<uint>();var ccSectors=new HashSet<uint>();
@@ -85,8 +172,7 @@ internal sealed partial class MainWindow
                 report.WriteLine("# Model (operator-selected): "+SelectedModel());
                 report.WriteLine("# Transport: "+session.Backend+"; selected Loader (NOT proof of resident Loader): "+(loaderSelect.SelectedItem as LoaderChoice)?.File);
                 report.WriteLine("# "+identity.Summary().Replace("\r\n","\r\n# "));
-                report.WriteLine("# Read method: "+(alternateLbaRead?"RWMETHOD_LBA (1)":"standard"));
-                report.WriteLine("# Baseline: "+(baselinePath==null?"not selected":Path.GetFileName(baselinePath))+"; origin is not independently verified.");
+                                report.WriteLine("# Baseline: "+(baselinePath==null?"not selected":Path.GetFileName(baselinePath))+"; origin is not independently verified.");
                 report.WriteLine("start_lba,sectors,state,sha256_a,sha256_b,overlap_matches,cc_sectors,baseline_sha256,baseline_equal,new_non_cc_sectors_after_32MiB");
                 stopRead.Enabled=true;
                 foreach(var range in tests)
@@ -126,7 +212,7 @@ internal sealed partial class MainWindow
                     await File.WriteAllBytesAsync(Path.Combine(dir,stem+"-B.bin"),b);
                     report.WriteLine($"{range.Lba},{range.Sectors},{state},{DeviceDiagnostic.Digest(a)},{DeviceDiagnostic.Digest(b)},{overlap},{cc},{baselineHash},{baselineEqual},{gainText}");report.Flush();
                     Append($"LBA 0x{range.Lba:X}, {range.Sectors} сект.: {state}; CC={cc}; перекрытие совпадает: {overlap}\r\n");
-                    samples.Add(sample);ReportRead((uint)++done,(uint)tests.Count,"диапазонов");
+                    samples.Add(sample);ReportRead(++done,(uint)tests.Count,"диапазонов");
                     if(!equal)throw new IOException("Повторные чтения различаются. Сравнение остановлено.");
                 }
                 if(!DeviceDiagnostic.Same(identity,await session.Identity()))throw new IOException("USB-цель изменилась.");

@@ -1,0 +1,243 @@
+using System.Globalization;
+using System.Security.Cryptography;
+using System.Text.RegularExpressions;
+
+namespace PolarisFlashTool;
+
+internal sealed partial class MainWindow
+{
+    async Task FlashDonor6001To5001()
+    {
+        if(SelectedModel()!="PVCR 5001")
+            throw new IOException("Экспериментальная прошивка разрешена только при выбранной модели PVCR 5001.");
+        if(activeBackend!=ReadBackend.RockchipCli||usbMode!="Loader"||cliUsbPlugCandidate)
+            throw new IOException("Нужен обычный Loader через встроенный Rockchip CLI и драйвер Rockusb. USB plug и libusb для записи не используются.");
+        var selected=SelectedLoader();
+        if(selected.Choice.File!="rk3308_loader_ddr589MHz_uart0_m0_v2.06.136sd.bin")
+            throw new IOException("Для этого эксперимента выберите RAM Loader RK3308 DDR589 2.06.136sd.");
+        if(loadedRamChoice?.File!=selected.Choice.File||loadedRamNode==null)
+            throw new IOException("Текущая сессия не подтверждает передачу Loader 2.06.136 самой Polaris-FlashTool. Полностью обесточьте плату, войдите в исходный MaskROM через SW3, выберите 2.06.136 и подключитесь заново.");
+        var loader=await Task.Run(()=>{using var f=File.OpenRead(selected.Path);return LoaderCatalog.Validate(f,selected.Choice);});
+        readStopRequested=false;
+        Append("RAM Loader для эксперимента:\r\n"+loader.Summary()+"\r\n");
+        if(!await EnsurePlugin("PVCR 6001"))return;
+        string zip=DonorPlugins.Require(assets,"PVCR 6001");
+        string catalogPath=Path.Combine(Models.DirectoryFor(assets.Donors,"PVCR 6001"),"catalog.json");
+        var catalog=DonorArchive.Load(catalogPath,"PVCR 6001");
+        if(catalog.Entries.Length!=8)throw new IOException("Ожидается ровно восемь разделов PVCR 6001.");
+        string root=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments),"PolarisFlashTool",
+            "ExperimentalDonorFlash-"+DateTime.Now.ToString("yyyyMMdd-HHmmss")+"-"+Guid.NewGuid().ToString("N")[..8]);
+        string partsDir=Path.Combine(root,"donor-parts"),temp=Path.Combine(root,"transport-temp");
+        string journal=Path.Combine(root,"operation.txt"),prefixPath=Path.Combine(root,"pvcr5001-prefix-before-write.img");
+        Directory.CreateDirectory(root);Directory.CreateDirectory(temp);
+        void Journal(string line)
+        {
+            using var f=new FileStream(journal,FileMode.Append,FileAccess.Write,FileShare.Read);
+            byte[] data=System.Text.Encoding.UTF8.GetBytes(DateTime.UtcNow.ToString("O")+" "+line+"\r\n");
+            f.Write(data);f.Flush(true);
+        }
+        bool writeStarted=false;
+        stopRead.Enabled=true;
+        try
+        {
+            long expanded=catalog.Entries.Sum(x=>x.Bytes);
+            long required=checked(expanded+64L*1024*1024);
+            if(new DriveInfo(Path.GetPathRoot(root)!).AvailableFreeSpace<required)
+                throw new IOException($"Для извлечения восьми разделов и частичного бэкапа нужно не менее {required/1048576} МиБ свободного места.");
+            await Task.Run(()=>DonorArchive.Verify(zip,catalog,partsDir,s=>Append(s+"\r\n")));
+            Append("Донорский архив и все восемь IMG проверены по SHA-256.\r\n");
+            string help=await Run(new[]{"-h"},quietSuccess:true);
+            if(!help.Contains("wlx",StringComparison.OrdinalIgnoreCase))throw new IOException("Встроенный rkdeveloptool не поддерживает команду wlx.");
+            var nodes=await Task.Run(WindowsUsbInventory.Scan);
+            if(nodes.Count!=1||!nodes[0].Ready||!nodes[0].Service.Equals("Rockusb",StringComparison.OrdinalIgnoreCase))
+                throw new IOException("Перед записью должен быть подключён ровно один RK3308 с драйвером Rockusb.");
+            var node=nodes[0];
+            string nodeKey=NodeKey(nodes);
+            if(!nodeKey.Equals(loadedRamNode,StringComparison.OrdinalIgnoreCase))
+                throw new IOException("USB-узел отличается от того, на котором Polaris передала RAM Loader 2.06.136. Повторите подключение.");
+            using var session=await OpenReadTransport(temp,ReadBackend.RockchipCli);
+            if(session.Backend!=ReadBackend.RockchipCli||session.Mode!="Loader")
+                throw new IOException("Rockchip CLI не подтвердил обычный рабочий Loader.");
+            var identity=await session.Identity();
+            const uint expectedCapacity=950272;
+            const string expectedFlash="98DC902676";
+            const string expectedChip="38303333FFFFFFFFFFFFFFFFFFFFFFFF";
+            if(identity.Capacity!=expectedCapacity||
+                !identity.FlashId.Equals(expectedFlash,StringComparison.OrdinalIgnoreCase)||
+                !identity.ChipInfo.Equals(expectedChip,StringComparison.OrdinalIgnoreCase))
+                throw new IOException("FlashID, ChipInfo или ёмкость не совпадают с ранее исследованным PVCR 5001. Запись запрещена.");
+            if(!DeviceDiagnostic.CanRead(identity))
+                throw new IOException("Loader не подтвердил Direct LBA; нельзя проверить таблицу разделов.");
+            async Task CheckTarget()
+            {
+                ReadTransportSelector.CheckNode(node,await Task.Run(WindowsUsbInventory.ScanFast));
+                if(!DeviceDiagnostic.Same(identity,await session.Identity()))
+                    throw new IOException("FlashID, ёмкость, Loader или USB-цель изменились.");
+            }
+            var gpt=await PartitionLayout.AssessGpt(identity.Capacity,session.Read);
+            if(gpt.State is not (GptState.SingleCopy or GptState.Agreed)||gpt.DiagnosticPartitions==null)
+                throw new IOException("GPT не прошла проверку CRC. wlx не запускается.");
+            var liveParts=gpt.DiagnosticPartitions;
+            var liveLayout=new DiagnosticLayout(gpt.State,(long)identity.Capacity*512,(long)identity.Capacity*512,
+                liveParts.Select(p=>new DiagnosticRange(p,(long)p.Sectors*512)).ToArray());
+            var matched=DonorRecoveryReview.Match(catalog,liveLayout);
+            var expected=new Dictionary<string,(uint Lba,uint Sectors)>(StringComparer.Ordinal)
+            {
+                ["uboot"]=(0x2000,0x1000),["trust"]=(0x3000,0x1000),["misc"]=(0x4000,0x100),
+                ["boot"]=(0x4100,0x4F00),["rootfs"]=(0x9000,0x40000),["recovery"]=(0x49000,0x6000),
+                ["userdata"]=(0x50000,0x5000),["home"]=(0x55000,0x92FDF)
+            };
+            if(liveParts.Count!=expected.Count)throw new IOException("В живой GPT не восемь ожидаемых разделов.");
+            foreach(var pair in expected)
+            {
+                var p=liveParts.SingleOrDefault(x=>x.Name.Equals(pair.Key,StringComparison.Ordinal));
+                if(p==null||p.Start!=pair.Value.Lba||p.Sectors!=pair.Value.Sectors)
+                    throw new IOException("Живая GPT отличается от проверенной карты "+pair.Key+". Запись запрещена.");
+            }
+            string ppt=await Run(Target("ppt"));
+            if(!ppt.Contains("Partition Info(GPT)",StringComparison.OrdinalIgnoreCase))
+                throw new IOException("rkdeveloptool ppt не подтвердил именно GPT. wlx не запускается.");
+            string cleanPpt=Regex.Replace(ppt,@"\x1B\[[0-9;]*m","");
+            var pptRows=Regex.Matches(cleanPpt,@"(?im)^\s*\d+\s+([0-9a-f]{8})\s+([A-Za-z0-9_.-]+)\s*$")
+                .Cast<Match>().ToArray();
+            if(pptRows.Length!=expected.Count)throw new IOException("Количество разделов в rkdeveloptool ppt не равно восьми.");
+            var pptNames=new HashSet<string>(StringComparer.Ordinal);
+            foreach(var row in pptRows)
+            {
+                string name=row.Groups[2].Value;
+                if(!pptNames.Add(name)||!expected.TryGetValue(name,out var range)||
+                    !uint.TryParse(row.Groups[1].Value,NumberStyles.HexNumber,CultureInfo.InvariantCulture,out uint lba)||
+                    lba!=range.Lba)
+                    throw new IOException("Таблица rkdeveloptool ppt не совпадает с проверенной GPT: "+row.Value);
+            }
+            if(pptNames.Count!=expected.Count)throw new IOException("В ppt отсутствуют ожидаемые разделы.");
+            await CheckTarget();
+            Journal("TARGET "+identity.Summary().Replace("\r\n"," | "));
+            Journal("GPT "+gpt.State+"; "+PartitionLayout.Format(liveParts).Replace("\r\n"," | "));
+            Journal("PPT "+ppt.Replace("\r\n"," | "));
+            Journal("DONOR ZIP SHA256 "+DonorPlugins.Get("PVCR 6001").Sha256);
+            Journal("LOADER "+selected.Choice.File+"; resident RAM version was recorded by this application in this USB session.");
+            foreach(var item in matched)
+            {
+                string image=Path.Combine(partsDir,item.Image.File);
+                using var f=File.OpenRead(image);
+                if(RawImageGuard.Check(f)!=item.Image.Sectors||
+                    !Convert.ToHexString(SHA256.HashData(f)).Equals(item.Image.Sha256,StringComparison.OrdinalIgnoreCase))
+                    throw new IOException("Извлечённый IMG изменился: "+item.Image.File);
+                f.Position=0;byte[] magic=new byte[4];int got=f.Read(magic,0,4);
+                if(got==4&&magic.AsSpan().SequenceEqual(new byte[]{0x55,0x42,0x49,0x23}))
+                    throw new IOException("UBI/UBIFS image detected; wlx может выполнить erase_ubi_block. Такой образ запрещён.");
+                if(got==4&&magic.AsSpan().SequenceEqual(new byte[]{0x3A,0xFF,0x26,0xED}))
+                    throw new IOException("Android sparse image detected; этот эксперимент допускает только RAW IMG.");
+            }
+            Append("Цель и разметка подтверждены. GPT: "+gpt.State+"; совпали 8/8 имён, адресов и размеров.\r\n");
+            // Preserve a bounded pre-write snapshot. It is not a full backup and is not rollback material.
+            using(var output=new FileStream(prefixPath,FileMode.CreateNew,FileAccess.Write,FileShare.None,1024*1024,FileOptions.SequentialScan))
+            using(var hash=IncrementalHash.CreateHash(HashAlgorithmName.SHA256))
+            {
+                long ccBytes=0;uint done=0;
+                while(done<65536)
+                {
+                    if(readStopRequested)throw new OperationCanceledException("Остановка запрошена до записи; частичный бэкап сохранён.");
+                    await CheckTarget();
+                    uint n=Math.Min(session.ChunkSectors,65536-done);
+                    byte[] data=await session.Read(done,n);
+                    if(data.Length!=n*512L)throw new IOException("Неполный префиксный бэкап.");
+                    ccBytes+=data.LongCount(x=>x==0xCC);
+                    hash.AppendData(data);await output.WriteAsync(data);done+=n;
+                    ReportRead(done,65536,"секторов (частичный бэкап 32 МиБ)");
+                }
+                output.Flush(true);
+                string prefixHash=Convert.ToHexString(hash.GetHashAndReset());
+                Journal("PREFIX BACKUP "+prefixPath+"; bytes=33554432; SHA256="+prefixHash+"; CC bytes="+ccBytes);
+                Append($"Частичный бэкап сохранён: 32 МиБ; SHA256 {prefixHash}; байтов 0xCC: {ccBytes:N0}. Это не полный бэкап.\r\n");
+            }
+            // Read the same prefix again, chunk-by-chunk, and record stability without treating CC as valid NAND data.
+            bool prefixStable=true;uint verified=0;
+            using(var input=File.OpenRead(prefixPath))
+            {
+                while(verified<65536)
+                {
+                    if(readStopRequested)throw new OperationCanceledException("Остановка запрошена до записи; частичный бэкап сохранён.");
+                    await CheckTarget();
+                    uint n=Math.Min(session.ChunkSectors,65536-verified);
+                    byte[] first=new byte[checked((int)n*512)];await input.ReadExactlyAsync(first);
+                    byte[] second=await session.Read(verified,n);
+                    if(second.Length!=first.Length)throw new IOException("Неполное повторное чтение префикса.");
+                    if(!first.AsSpan().SequenceEqual(second))prefixStable=false;
+                    verified+=n;ReportRead(verified,65536,"секторов (повторная проверка)");
+                }
+            }
+            Journal("PREFIX REPEAT "+(prefixStable?"MATCH":"MISMATCH"));
+            if(!prefixStable&&!Ask("Повторное чтение первых 32 МиБ различается. Это повышает риск. Вы всё равно хотите продолжить экспериментальную запись?"))
+            {SetOutcome("Запись отменена; частичный бэкап сохранён.");return;}
+            string warning=
+                "Будут записаны ВСЕ 8 разделов PVCR 6001 в PVCR 5001 через wlx: uboot, trust, misc, boot, rootfs, recovery, userdata, home.\r\n"+
+                "Полной резервной копии нет: выше 32 МиБ чтение возвращает 0xCC. Частичный файл не позволяет восстановить всю NAND.\r\n"+
+                "В исходном частичном дампе rootfs определялся как EXT, донорский rootfs — SquashFS; DTB boot также отличается. Вы ранее сообщали, что похожая запись через macOS wlx запускала PVCR 5001 с приветствием, но точный SHA256 использованного тогда ZIP не подтверждён.\r\n"+
+                "userdata и home будут заменены. Автоматического erase всей NAND и reboot нет. При обрыве питания устройство может перестать загружаться.";
+            if(!Ask(warning+"\r\n\r\nПродолжить запись?"))
+            {SetOutcome("Запись отменена; частичный бэкап и донорские IMG сохранены.");return;}
+            Journal("OPERATOR CONFIRMED EXPERIMENTAL CROSS-MODEL FLASH OF ALL 8 PARTITIONS");
+            operationProgress.Style=ProgressBarStyle.Continuous;
+            int completed=0;
+            foreach(var item in matched)
+            {
+                if(readStopRequested)throw new OperationCanceledException("Остановка запрошена. Текущий раздел не начат; предыдущие записи остаются выполненными.");
+                await CheckTarget();
+                string name=Path.GetFileNameWithoutExtension(item.Image.File);
+                string image=Path.Combine(partsDir,item.Image.File);
+                Journal("WRITE START "+name+" LBA=0x"+item.Range.Part.Start.ToString("X")+" sectors="+item.Range.Part.Sectors);
+                writeStarted=true;
+                await Run(Target("wlx",name,image));
+                await CheckTarget();
+                Journal("WLX COMMAND SUCCESS "+name);
+                uint lba=item.Range.Part.Start,sectors=item.Range.Part.Sectors;
+                if((ulong)lba+sectors<=65536)
+                {
+                    byte[] actual=await session.Read(lba,sectors);
+                    string digest=Convert.ToHexString(SHA256.HashData(actual));
+                    if(!digest.Equals(item.Image.Sha256,StringComparison.OrdinalIgnoreCase))
+                        throw new IOException("Обратное чтение не совпало после "+name+". Остановлено; не отключайте питание.");
+                    Journal("READBACK VERIFIED "+name+" SHA256="+digest);
+                }
+                else if(name=="rootfs"&&lba<65536)
+                {
+                    uint readable=65536-lba;
+                    byte[] actual=await session.Read(lba,readable);
+                    using var source=File.OpenRead(image);
+                    byte[] expectedPrefix=new byte[actual.Length];await source.ReadExactlyAsync(expectedPrefix);
+                    if(!actual.AsSpan().SequenceEqual(expectedPrefix))
+                        throw new IOException("Доступный префикс rootfs не совпал после записи. Остановлено; не отключайте питание.");
+                    Journal("READBACK PREFIX VERIFIED rootfs "+actual.Length+" bytes; rest unavailable due 0xCC boundary");
+                }
+                else Journal("READBACK NOT AVAILABLE "+name+"; write command only, data above 32 MiB cannot be verified.");
+                completed++;
+                ReportRead((uint)completed,8,"разделов прошито; осталось "+(8-completed));
+                Append($"Прошит {completed}/8: {name}; осталось {8-completed}.\r\n");
+            }
+            await CheckTarget();
+            string after=await Run(Target("ppt"));
+            if(!after.Contains("Partition Info(GPT)",StringComparison.OrdinalIgnoreCase))
+                throw new IOException("После записи rkdeveloptool не подтвердил GPT. Не перезагружайте устройство.");
+            Journal("POST-WRITE PPT OK");
+            Journal("ALL 8 WLX COMMANDS COMPLETED; NO REBOOT");
+            Append("Все 8 команд wlx завершились успешно. Четыре малых раздела и доступный префикс rootfs прошли обратное чтение. Остальные данные не проверены из-за границы 32 МиБ.\r\n");
+            SetOutcome("Запись завершена. Не отключайте питание до сохранения журнала. Перезагрузка не выполнялась.");
+            ShowJournal(true);
+        }
+        catch
+        {
+            Journal(writeStarted?"WRITE INTERRUPTED/UNCERTAIN; DO NOT RETRY OR REBOOT":"PREFLIGHT FAILED; NO WRITE");
+            if(writeStarted)Append("ВНИМАНИЕ: запись могла быть частичной. Не повторяйте прошивку и не перезагружайте устройство до анализа operation.txt: "+journal+"\r\n");
+            throw;
+        }
+        finally
+        {
+            stopRead.Enabled=false;
+            operationProgress.Value=0;
+            operationProgress.Style=ProgressBarStyle.Blocks;
+            Append("Файлы эксперимента и журнал сохранены: "+root+"\r\n");
+        }
+    }
+}

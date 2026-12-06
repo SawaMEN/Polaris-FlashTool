@@ -15,8 +15,8 @@ internal static class OperationLimits
                 throw new IOException("Некорректная длина чтения CLI.");
             bytes=(long)sectors*512;
         }
-        if(cmd=="wl"&&args.Length>i+2)bytes=new FileInfo(args[i+2]).Length;
-        if(cmd is "rl" or "wl")return TimeSpan.FromSeconds(Math.Clamp(120+bytes/131072,120,7200));
+        if((cmd is "wl" or "wlx")&&args.Length>i+2)bytes=new FileInfo(args[i+2]).Length;
+        if(cmd is "rl" or "wl" or "wlx")return TimeSpan.FromSeconds(Math.Clamp(120+bytes/131072,120,7200));
         if(cmd is "db" or "ul")return TimeSpan.FromMinutes(5);
         return TimeSpan.FromSeconds(30);
     }
