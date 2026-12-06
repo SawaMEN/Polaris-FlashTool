@@ -55,7 +55,9 @@ internal sealed partial class MainWindow
                 if(row.ImageCc>0||row.LbaCc>0||!row.MethodsAgree||!row.ImageRepeat||!row.LbaRepeat||!row.OverlapAgree)suspectMemory=true;
                 ReportRead((uint)rows.Count,(uint)planned,"диапазонов");
             });
-            Stage("IMAGE / LBA",rows.Any(r=>r.ImageCc>0||r.LbaCc>0||!r.MethodsAgree)?"warning":"confirmed",rows.Count+"/"+planned+" ranges; 4 reads each");
+            int boundaryFills=rows.Count(r=>r.ImageBoundaryFill||r.LbaBoundaryFill);
+            if(boundaryFills>0)notes.Add($"Whole-command 32 MiB boundary fill: {boundaryFills} ranges. Matches documented xrock/U-Boot symptom; not proof of RAM profile or NAND corruption. Expected below-limit overlap exclusions are diagnostic-only; affected bytes remain unverified.");
+            Stage("IMAGE / LBA",rows.Any(r=>r.ImageCc>0||r.LbaCc>0||!r.MethodsAgree)?"warning":"confirmed",rows.Count+"/"+planned+" ranges; 4 reads each; whole-command boundary fill="+boundaryFills);
             bool readFailed=false;
             async Task<byte[]> ReadGpt(uint lba,uint count)
             {
