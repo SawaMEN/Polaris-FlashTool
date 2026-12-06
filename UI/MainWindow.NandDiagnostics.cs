@@ -146,7 +146,7 @@ internal sealed partial class MainWindow
             {
                 try
                 {
-                    await ram.PatchReadLimit(match.CurrentLimit,identity.Capacity);
+                    await ram.PatchReadLimit(match.Profile.LimitAddress,match.CurrentLimit,identity.Capacity);
                     patchApplied=true;
                 }
                 catch
@@ -176,7 +176,7 @@ internal sealed partial class MainWindow
                     Append($"Проверка после патча не пройдена: новых читаемых секторов {newlyReadable}; повторяемость {repeatStable}; IMAGE/LBA {methodsAgree}; перекрытие {overlap}.\r\n");
                     try
                     {
-                        await TryRestoreRamLimit(ram,identity.Capacity,match.CurrentLimit);
+                        await TryRestoreRamLimit(ram,match.Profile.LimitAddress,identity.Capacity,match.CurrentLimit);
                         patchApplied=false;
                     }
                     catch(Exception restore)
@@ -221,13 +221,13 @@ internal sealed partial class MainWindow
         }
     }
 
-    async Task TryRestoreRamLimit(IRamReadLimitAccess ram,uint capacity,uint original)
+    async Task TryRestoreRamLimit(IRamReadLimitAccess ram,uint address,uint capacity,uint original)
     {
-        byte[] currentBytes=await ram.ReadRam(RockUsbRamProtocol.ReadLimitAddress,4);
+        byte[] currentBytes=await ram.ReadRam(address,4);
         uint current=BinaryPrimitives.ReadUInt32LittleEndian(currentBytes);
         if(current==original)return;
         if(current!=capacity)throw new IOException("Текущее значение RAM read-limit неожиданное: 0x"+current.ToString("X8"));
-        await ram.PatchReadLimit(capacity,original);
+        await ram.PatchReadLimit(address,capacity,original);
         Append("Исходный RAM read-limit восстановлен: 0x"+original.ToString("X8")+"\r\n");
     }
     async Task ScanLogicalMemory()
