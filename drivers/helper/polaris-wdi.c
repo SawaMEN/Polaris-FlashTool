@@ -1,6 +1,7 @@
 /* SPDX-License-Identifier: LGPL-3.0-or-later */
 #include <windows.h>
 #include <shellapi.h>
+#include <shlobj.h> // IsUserAnAdmin; linked with shell32
 #include <stdio.h>
 #include <wchar.h>
 #include <stdlib.h>
