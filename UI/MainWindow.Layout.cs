@@ -461,17 +461,21 @@ internal sealed partial class MainWindow
                 loadedRamNode=nodeSnapshot;
                 loadedRamUsbPlug=usbMode=="MaskROM"&&cliUsbPlugCandidate;
                 Append(loadedRamUsbPlug
-                    ?"RAM Loader подтверждён в этой USB-сессии как USB plug. Доступ к Flash проверен чтением; запись отдельно заблокирована до проверки полного набора флагов.\\r\\n"
-                    :"RAM Loader подтверждён в этой USB-сессии как обычный Loader.\\r\\n");
+                    ?"RAM Loader подтверждён в этой USB-сессии как USB plug. Доступ к Flash проверен чтением; запись отдельно заблокирована до проверки полного набора флагов.\r\n"
+                    :"RAM Loader подтверждён в этой USB-сессии как обычный Loader.\r\n");
             }
             connectionReady=true;preparedIdentity=identity;lastAdvice=null;usbState=RecoveryHints.UsbState.Ready;
             capacity.Text=N(identity.Capacity);
             usbStatus.Text=$"{(cliUsbPlugCandidate?"USB plug (только чтение)":"Loader")} • {(double)identity.Capacity*512/1048576:F0} МиБ";
             if(!cliUsbPlugCandidate)usbMode="Loader";
             if(expected==null)Append(identity.Summary()+"\r\n");
-            nextStep.Text=suspectMemory?"Подключено, но содержимое памяти подозрительно.":cliUsbPlugCandidate?
-                loadedRamUsbPlug&&DeviceDiagnostic.HasFullAddressing(identity)?"USB plug запущен этой программой; экспериментальная запись требует отдельной проверки.":"USB plug отвечает на чтение; запись заблокирована до подтверждения полного набора флагов адресации и целостности памяти.":
-                RecoveryHints.Next(model,usbState,usbMode,true,null);
+            nextStep.Text=suspectMemory
+                ?"Подключено, но содержимое памяти подозрительно."
+                :cliUsbPlugCandidate
+                    ?(loadedRamUsbPlug&&DeviceDiagnostic.HasFullAddressing(identity)
+                        ?"USB plug запущен этой программой; экспериментальная запись требует отдельной проверки."
+                        :"USB plug отвечает на чтение; запись заблокирована до подтверждения полного набора флагов адресации и целостности памяти.")
+                    :RecoveryHints.Next(model,usbState,usbMode,true,null);
             if(expected==null)Append(suspectMemory?"Подключение подтверждено с предупреждением. Рекомендуется карта логического чтения.\r\n":"Короткие выборки совпали. Можно создать резервную копию.\r\n");
             else Append("Идентичность подключённого устройства повторно подтверждена.\r\n");
         }
