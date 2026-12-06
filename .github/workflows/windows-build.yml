@@ -66,6 +66,14 @@ jobs:
         env:
           POLARIS_GCC_DIR: ${{ steps.msys2.outputs.msys2-location }}\ucrt64\bin
         run: ./build.ps1
+      - name: Upload UI snapshots and test reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: polaris-ui-test-reports
+          path: .cache/test-reports/
+          if-no-files-found: warn
+          retention-days: 14
       - name: Record executable checksum and build metadata
         shell: pwsh
         run: ./scripts/publish-preview.ps1 -ValidateOnly

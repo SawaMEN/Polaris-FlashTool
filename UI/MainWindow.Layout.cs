@@ -296,7 +296,7 @@ internal sealed partial class MainWindow
                 navigation[i].FlatAppearance.MouseOverBackColor=active?Accent:Color.FromArgb(39,57,79);
             }
             if(index==4)RefreshPluginList();
-            if(index==2&&!busy)_=RefreshBackupInventoryQuietly();
+            if(index==2&&!busy&&!uiTestMode)_=RefreshBackupInventoryQuietly();
         }
         finally{pageHost.ResumeLayout();}
     }
@@ -927,7 +927,7 @@ internal sealed partial class MainWindow
         };
         foreach(var t in new[]{start,capacity})t.TextChanged+=(_,_)=>confirmed.Checked=false;
         FormClosing+=(_,e)=>{if(busy){e.Cancel=true;MessageBox.Show("Дождитесь завершения операции. Не отключайте USB.");}};
-        Shown+=async(_,_)=>{usbTimer.Start();await PollUsb();};
+        Shown+=async(_,_)=>{if(uiTestMode)return;usbTimer.Start();await PollUsb();};
         usbTimer.Tick+=async(_,_)=>await PollUsb();
         FormClosed+=(_,_)=>{usbTimer.Stop();usbTimer.Dispose();};
         DiscoverForumLoader();UpdateLoaderStatus();
@@ -940,10 +940,10 @@ internal sealed partial class MainWindow
         if(pages.Count!=8||navigation.Count!=8||modelSelect.Items.Count!=Models.Supported.Count||loaderSelect.Items.Count!=(localForumLoader==null?LoaderCatalog.Choices.Count:LoaderCatalog.Choices.Count+1)||
             !autoLoaderSelect.Checked||loaderSelect.Enabled||pageIndex!=0||workspace==null||!workspace.Panel2Collapsed)throw new Exception("Unexpected runtime UI.");
     }
-    internal static void UiSelfTest()
+    internal static void UiSelfTest(string? screenshots=null)
     {
         string absent=Path.Combine(Path.GetTempPath(),"Polaris-ui-"+Guid.NewGuid().ToString("N"));
-        using var window=new MainWindow(new EmbeddedTools(absent,absent,absent,absent,absent));
+        using var window=new MainWindow(new EmbeddedTools(absent,absent,absent,absent,absent),uiTestMode:true);
         window.VerifyConstructedUi();
         var node=new WindowsUsbDevice("test","RK3308","WinUSB","test","1","test.inf",8,null);
         if(ChooseDriver(node,null)!="WinUSB"||ChooseDriver(node,"Rockusb")!="Rockusb"||
@@ -952,14 +952,52 @@ internal sealed partial class MainWindow
             throw new Exception("Automatic connection defaults");
         if(window.modelSelect.SelectedIndex!=-1||window.loaderSelect.SelectedIndex!=0||window.recoveryButtons.Any(b=>b.Enabled)||window.deviceButtons.Keys.Any(b=>b.Enabled)||window.connectAction!.Enabled||window.comLogAction!.Enabled)
             throw new Exception("Unsafe defaults.");
+        // Render a real WinForms window without starting the USB timer or
+        // touching the operator's backup library. All identities below are synthetic.
+        window.Show();Application.DoEvents();
+        void Snapshot(string name)
+        {
+            if(string.IsNullOrWhiteSpace(screenshots))return;
+            Directory.CreateDirectory(screenshots);
+            window.PerformLayout();Application.DoEvents();
+            using var bitmap=new Bitmap(window.Width,window.Height);
+            window.DrawToBitmap(bitmap,new Rectangle(Point.Empty,bitmap.Size));
+            bitmap.Save(Path.Combine(screenshots,name+".png"),System.Drawing.Imaging.ImageFormat.Png);
+        }
+        if(!window.driverSelect.Visible||!window.loaderSelect.Visible||!window.automaticConnection.Visible||
+            !window.actualDriver.Visible||!window.actualLoader.Visible||window.connectedTasks!.Visible)
+            throw new Exception("Overview disconnected layout");
+        Snapshot("00-overview-disconnected");
+        window.automaticConnection.Checked=false;
+        window.driverSelect.SelectedIndex=2;
+        if(window.RequestedDriver!=StagedUsbDriver.Services[1])throw new Exception("Manual driver selection");
+        window.autoLoaderSelect.Checked=false;
+        if(!window.loaderSelect.Enabled)throw new Exception("Manual loader selection");
+        window.autoLoaderSelect.Checked=true;window.driverSelect.SelectedIndex=0;
+        window.automaticConnection.Checked=true;
         window.ShowPage(4);window.ShowJournal(true);
         if(window.pageIndex!=4||window.workspace!.Panel2Collapsed)throw new Exception("Navigation/journal.");
         window.ShowJournal(false);
         for(int i=0;i<SectionNames.Length;i++)
         {
             window.ShowPage(i);
-            if(window.pageIndex!=i||window.navigation[i].BackColor!=Accent||window.pages[i].Tag is not string)
+            Application.DoEvents();
+            if(window.pageIndex!=i||window.navigation[i].BackColor!=Accent||window.pages[i].Tag is not string||
+                !window.pages[i].Visible||window.pages.Where((page,index)=>index!=i).Any(page=>page.Visible))
                 throw new Exception("Sidebar navigation.");
+            foreach(var selector in window.taskSelectors.Where(x=>x.Visible))
+            {
+                if(selector.Parent==null||selector.Items.Count<3)throw new Exception("Category selector");
+                int selected=selector.SelectedIndex;
+                for(int choice=0;choice<selector.Items.Count;choice++)
+                {
+                    selector.SelectedIndex=choice;
+                    if(selector.Parent.Controls.OfType<Button>().Count(x=>x.Visible)!=1)
+                        throw new Exception("Category action visibility");
+                }
+                selector.SelectedIndex=selected;
+            }
+            if(i>0)Snapshot($"{i:00}-section");
         }
         window.ShowPage(0);
         window.modelSelect.SelectedIndex=0;window.location="test";window.liveCapacity=10;window.confirmed.Checked=true;
@@ -972,7 +1010,21 @@ internal sealed partial class MainWindow
         window.activeBackend=ReadBackend.RockchipCli;window.usbMode="MaskROM";window.cliUsbPlugCandidate=true;window.RefreshActionState();
         if(!window.comLogAction!.Enabled||window.deviceButtons.Keys.Any(b=>b.Enabled))throw new Exception("USB log must be available before memory verification, without enabling memory tools.");
         window.activeBackend=ReadBackend.WinUsb;window.usbMode="Loader";window.cliUsbPlugCandidate=false;
-        window.connectionReady=true;window.RefreshActionState();
+        window.connectionReady=true;
+        window.preparedIdentity=new RecoveryIdentity("synthetic",950272,"98DC902676","38303333FFFFFFFFFFFFFFFFFFFFFFFF",
+            new LoaderCapabilities(Convert.FromHexString("330E000000000000")));
+        window.activeDriverService="WinUSB";
+        window.displayedRamChoice=LoaderCatalog.Choices[0];window.nodeSnapshot="synthetic";window.displayedRamNode=window.nodeSnapshot;
+        window.RefreshActionState();Application.DoEvents();
+        if(!window.connectedTasks!.Visible||!window.actualDriver.Text.Contains("WinUSB")||
+            !window.actualLoader.Text.Contains(LoaderCatalog.Choices[0].Label))
+            throw new Exception("Connected overview status");
+        Snapshot("08-overview-connected");
+        window.Size=window.MinimumSize;Application.DoEvents();
+        if(window.driverSelect.Width>window.driverSelect.Parent!.ClientSize.Width||
+            window.loaderSelect.Width>window.loaderSelect.Parent!.ClientSize.Width)
+            throw new Exception("Connection selectors exceed minimum-width card");
+        Snapshot("09-overview-minimum");
         if(window.deviceButtons.Where(x=>!x.Value.HasValue&&!window.recoveryButtons.Contains(x.Key)).Any(x=>!x.Key.Enabled)||
            window.deviceButtons.Where(x=>x.Value==ReadBackend.RockchipCli).Any(x=>x.Key.Enabled)||window.recoveryButtons.Any(b=>b.Enabled))
             throw new Exception("Device/transport/recovery gating.");
@@ -982,6 +1034,8 @@ internal sealed partial class MainWindow
             throw new Exception("Busy operation input guard.");
         window.EnableInputs(true);
         window.InvalidateUsb();
-        if(window.deviceButtons.Keys.Any(b=>b.Enabled)||window.recoveryButtons.Any(b=>b.Enabled))throw new Exception("Disconnect guard.");
+        if(window.deviceButtons.Keys.Any(b=>b.Enabled)||window.recoveryButtons.Any(b=>b.Enabled)||window.connectedTasks!.Visible)
+            throw new Exception("Disconnect guard.");
+        window.Close();
     }
 }

@@ -54,7 +54,7 @@ internal static class Program
         }
         if(args.Length>=1&&args[0]=="--ui-self-test")
         {
-            try { ApplicationConfiguration.Initialize(); MainWindow.UiSelfTest(); Environment.ExitCode=0; }
+            try { ApplicationConfiguration.Initialize(); MainWindow.UiSelfTest(Environment.GetEnvironmentVariable("POLARIS_UI_SCREENSHOTS")); Environment.ExitCode=0; }
             catch(Exception e){if(args.Length==2)File.WriteAllText(args[1],e.ToString());Environment.ExitCode=1;}
             return;
         }
@@ -107,9 +107,10 @@ internal sealed partial class MainWindow : Form
     volatile bool readStopRequested;
     readonly Button stopRead=new(){Text="Остановить чтение",AutoSize=true,Enabled=false};
     const uint Sector=512;
-    public MainWindow(EmbeddedTools embedded)
+    readonly bool uiTestMode;
+    public MainWindow(EmbeddedTools embedded,bool uiTestMode=false)
     {
-        assets=embedded;
+        assets=embedded;this.uiTestMode=uiTestMode;
         SuspendLayout();
         try{BuildInterface();}
         finally{ResumeLayout(true);}

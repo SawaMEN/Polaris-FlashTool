@@ -31,6 +31,7 @@ if ($env:POLARIS_REQUIRE_FULL_ASSETS -eq '1') {
   }
   $env:POLARIS_TEST_PLUGIN_DIR = $pluginTest
 }
+$env:POLARIS_UI_SCREENSHOTS = Join-Path $reports 'ui-screenshots'
 foreach ($mode in @('--self-test','--ui-self-test',$assetMode,$runtimeMode)) {
   $report = Join-Path $reports ($mode.TrimStart('-') + '-error.txt')
   if (Test-Path -LiteralPath $report) { Remove-Item -LiteralPath $report }
