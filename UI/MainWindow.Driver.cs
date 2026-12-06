@@ -131,7 +131,7 @@ internal sealed partial class MainWindow
     {
         string model=SelectedModel();
         var choice=autoLoaderSelect.Checked
-            ?LoaderCatalog.Recommended(model,localForumLoader!=null)
+            ?AutomaticLoaderChoice()??throw new IOException("Все подтверждённые автоматические Loader уже проверены и отклонены. Включите ручной режим для экспериментального кандидата.")
             :loaderSelect.SelectedItem as LoaderChoice??throw new IOException("Выберите RAM Loader.");
         if(choice.RejectedOn5003&&model=="PVCR 5003")
             throw new IOException("Этот Loader уже не подошёл PVCR 5003. Выберите другой.");
