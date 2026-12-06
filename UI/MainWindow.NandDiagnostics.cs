@@ -24,6 +24,7 @@ internal sealed partial class MainWindow
             activeBackend=ReadTransportSelector.Select(nodes);
             if(activeBackend!=ReadBackend.LibUsb)throw new IOException("Windows не подтвердила libusb после смены драйвера.");
             nodeSnapshot=NodeKey(nodes);usbState=RecoveryHints.Classify(nodes);
+            if(loadedRamChoice!=null)loadedRamNode=nodeSnapshot;
             usbMode="Loader";cliUsbPlugCandidate=wasPlugCandidate;
             Append("libusb подтверждён. Продолжаю автоматическую проверку RAM без повторной загрузки Loader.\r\n");
         }
