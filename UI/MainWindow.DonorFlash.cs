@@ -6,24 +6,35 @@ namespace PolarisFlashTool;
 
 internal sealed partial class MainWindow
 {
-    async Task FlashDonor6001To5001()
+    bool donorPilotAttempted;
+    Task FlashDonor6001To5001()=>FlashDonor6001To5001Core(false);
+    Task PilotDonor6001Misc()=>FlashDonor6001To5001Core(true);
+    async Task FlashDonor6001To5001Core(bool pilot)
     {
+        if(donorPilotAttempted)
+            throw new IOException("Пробная запись уже была запущена в этом процессе. Сначала изучите operation.txt; автоматического повтора нет.");
+        if(ramRepairWriteLock)
+            throw new IOException("В этом процессе проверялась изменённая RAM. Для эксперимента нужен новый сеанс после полного обесточивания и запуска программы.");
         if(SelectedModel()!="PVCR 5001")
             throw new IOException("Экспериментальная прошивка разрешена только при выбранной модели PVCR 5001.");
         bool normalLoader=usbMode=="Loader"&&!cliUsbPlugCandidate;
         bool verifiedUsbPlug=loadedRamUsbPlug&&usbMode=="MaskROM"&&cliUsbPlugCandidate;
         if(activeBackend!=ReadBackend.RockchipCli||(!normalLoader&&!verifiedUsbPlug))
             throw new IOException("Нужен обычный Loader либо USB plug, загруженный этой программой в текущей сессии через Rockusb.");
-        var selected=SelectedLoader();
-        if(selected.Choice.File!="rk3308_loader_ddr589MHz_uart0_m0_v2.06.136sd.bin")
-            throw new IOException("Для этого эксперимента выберите RAM Loader RK3308 DDR589 2.06.136sd.");
-        if(loadedRamChoice?.File!=selected.Choice.File||loadedRamNode==null)
-            throw new IOException("Текущая сессия не подтверждает передачу Loader 2.06.136 самой Polaris-FlashTool. Полностью обесточьте плату, войдите в исходный MaskROM через SW3, выберите 2.06.136 и подключитесь заново.");
+        var resident=loadedRamChoice??throw new IOException("Нужен RAM Loader, загруженный этой программой в текущем сеансе. Полностью обесточьте плату и войдите в исходный MaskROM через SW3.");
+        if(loadedRamNode==null||(!pilot&&resident!=LoaderCatalog.Choices[0])||
+            (pilot&&resident!=LoaderCatalog.Choices[0]&&resident!=LoaderCatalog.ForumCandidate))
+            throw new IOException("Для эксперимента не подтверждён поддерживаемый RAM Loader в текущем USB-сеансе.");
+        var selected=(Choice:resident,Path:resident==LoaderCatalog.ForumCandidate
+            ?localForumLoader??throw new IOException("Файл текущего Loader 2.11.143 недоступен.")
+            :Path.Combine(assets.Loader,resident.File));
         var currentIdentity=preparedIdentity??throw new IOException("Сначала повторно подтвердите подключение и Flash identity.");
         var writeBlockers=new List<string>();
         if(suspectMemory)writeBlockers.Add("обнаружен участок памяти, заполненный 0xCC; полный резервный дамп не подтверждён");
         if(!DeviceDiagnostic.HasFullAddressing(currentIdentity))writeBlockers.Add(DeviceDiagnostic.AddressingNotice(currentIdentity));
-        if(writeBlockers.Count>0)throw new IOException("Запись заблокирована: "+string.Join("; ",writeBlockers)+".");
+        if(!pilot&&writeBlockers.Count>0)throw new IOException("Запись заблокирована: "+string.Join("; ",writeBlockers)+".");
+        if(pilot&&!CliBootState.CanPilotDonorMisc(true,ReadBackend.RockchipCli,usbMode,cliUsbPlugCandidate,ramRepairWriteLock,resident,currentIdentity))
+            throw new IOException("Пробная запись misc разрешена только для исследованных сочетаний PVCR 5001, Loader и Capability.");
         var loader=await Task.Run(()=>{using var f=File.OpenRead(selected.Path);return LoaderCatalog.Validate(f,selected.Choice);});
         readStopRequested=false;
         Append("RAM Loader для эксперимента:\r\n"+loader.Summary()+"\r\n");
@@ -61,7 +72,7 @@ internal sealed partial class MainWindow
             var node=nodes[0];
             string nodeKey=NodeKey(nodes);
             if(!nodeKey.Equals(loadedRamNode,StringComparison.OrdinalIgnoreCase))
-                throw new IOException("USB-узел отличается от того, на котором Polaris передала RAM Loader 2.06.136. Повторите подключение.");
+                throw new IOException("USB-узел отличается от того, на котором Polaris передала RAM Loader. Повторите подключение.");
             using var session=await OpenReadTransport(temp,ReadBackend.RockchipCli);
             if(session.Backend!=ReadBackend.RockchipCli||session.Mode!="Loader")
                 throw new IOException("Rockchip CLI не подтвердил обычный рабочий Loader.");
@@ -76,7 +87,11 @@ internal sealed partial class MainWindow
             if(!DeviceDiagnostic.CanRead(identity))
                 throw new IOException("Loader не подтвердил Direct LBA; нельзя проверить таблицу разделов.");
             bool fullAddressing=DeviceDiagnostic.HasFullAddressing(identity);
-            if(!CliBootState.CanExperimentalWlx(loadedRamUsbPlug,session.Backend,usbMode,cliUsbPlugCandidate,fullAddressing,suspectMemory))
+            if(!DeviceDiagnostic.Same(currentIdentity,identity))
+                throw new IOException("Flash identity изменилась после подключения.");
+            if(pilot&&!CliBootState.CanPilotDonorMisc(true,session.Backend,usbMode,cliUsbPlugCandidate,ramRepairWriteLock,resident,identity))
+                throw new IOException("Повторная проверка профиля пробной записи не пройдена.");
+            if(!pilot&&!CliBootState.CanExperimentalWlx(loadedRamUsbPlug,session.Backend,usbMode,cliUsbPlugCandidate,fullAddressing,suspectMemory))
                 throw new IOException(!fullAddressing
                     ?DeviceDiagnostic.AddressingNotice(identity)+" Экспериментальная запись wlx заблокирована."
                     :"Экспериментальная запись wlx не разрешена для текущего USB-сеанса.");
@@ -149,6 +164,66 @@ internal sealed partial class MainWindow
                     throw new IOException("Неподдерживаемый контейнер, sparse или UBI образ: "+item.Image.File);
             }
             Append("Цель и разметка подтверждены. GPT: "+gpt.State+"; совпали 8/8 имён, адресов и размеров.\r\n");
+            if(pilot)
+            {
+                var item=matched.Single(x=>x.Range.Part.Name=="misc");
+                uint lba=item.Range.Part.Start,sectors=item.Range.Part.Sectors;
+                if(!CliBootState.IsPilotRange(item.Range.Part.Name,lba,sectors))
+                    throw new IOException("Пробная запись разрешена только для misc 0x4000/0x100.");
+                const uint guard=64;
+                async Task<byte[]> Stable(uint address,uint count)
+                {
+                    await CheckTarget();
+                    byte[] a=await session.Read(address,count),b=await session.Read(address,count);
+                    if(a.Length!=count*512L||!a.AsSpan().SequenceEqual(b)||ReadComparison.CcSectors(a)>0)
+                        throw new IOException("Не подтверждён исходный диапазон LBA 0x"+address.ToString("X")+".");
+                    return a;
+                }
+                byte[] original=await Stable(lba,sectors);
+                byte[] left=await Stable(lba-guard,guard),right=await Stable(lba+sectors,guard);
+                string originalPath=Path.Combine(root,"pvcr5001-misc-original.img");
+                using(var output=new FileStream(originalPath,FileMode.CreateNew,FileAccess.Write,FileShare.None))
+                {await output.WriteAsync(original);output.Flush(true);}
+                string image=Path.Combine(partsDir,item.Image.File);
+                byte[] donor=await File.ReadAllBytesAsync(image);
+                if(donor.Length!=original.Length||
+                    !DeviceDiagnostic.Digest(donor).Equals(item.Image.Sha256,StringComparison.OrdinalIgnoreCase))
+                    throw new IOException("Донорский misc изменился.");
+                Journal("PILOT ORIGINAL "+DeviceDiagnostic.Digest(original)+"; LEFT "+DeviceDiagnostic.Digest(left)+"; RIGHT "+DeviceDiagnostic.Digest(right));
+                Journal("PILOT DONOR "+DeviceDiagnostic.Digest(donor));
+                if(original.AsSpan().SequenceEqual(donor))
+                {
+                    Journal("PILOT SKIPPED IDENTICAL; NO WRITE");
+                    SetOutcome("misc уже совпадает с донором. Запись не выполнялась; возможность записи не доказана.");
+                    ShowJournal(true);return;
+                }
+                if(!Ask("Пробная запись PVCR 6001 → PVCR 5001: только misc (128 КиБ, LBA 0x4000). Исходный misc сохранён в "+originalPath+
+                    ". Полного бэкапа нет, флаги адресации не подтверждены. Даже такая запись может изменить режим загрузки или повредить данные. После команды будут выполнены два чтения misc и контроль соседних диапазонов. Остальные семь разделов, erase и reboot не запускаются. Начать эксперимент?"))
+                {Journal("PILOT CANCELLED; NO WRITE");SetOutcome("Запись отменена.");return;}
+                if(readStopRequested)throw new OperationCanceledException();
+                await CheckTarget();
+                byte[] latest=await session.Read(lba,sectors);
+                byte[] latestLeft=await session.Read(lba-guard,guard),latestRight=await session.Read(lba+sectors,guard);
+                if(!original.AsSpan().SequenceEqual(latest)||
+                    !left.AsSpan().SequenceEqual(latestLeft)||!right.AsSpan().SequenceEqual(latestRight))
+                    throw new IOException("Исходные данные изменились перед записью.");
+                await CheckTarget();
+                Journal("PILOT WRITE START misc 0x4000/0x100");
+                donorPilotAttempted=true;writeStarted=true;
+                await Run(Target("wlx","misc",image));
+                await CheckTarget();
+                byte[] actual=await Stable(lba,sectors);
+                byte[] leftAfter=await Stable(lba-guard,guard),rightAfter=await Stable(lba+sectors,guard);
+                if(!donor.AsSpan().SequenceEqual(actual)||!left.AsSpan().SequenceEqual(leftAfter)||
+                    !right.AsSpan().SequenceEqual(rightAfter))
+                    throw new IOException("Пробная запись не подтверждена: misc или соседние диапазоны отличаются. Не повторяйте и не перезагружайте.");
+                await CheckTarget();
+                Journal("PILOT VERIFIED misc SHA256="+DeviceDiagnostic.Digest(actual)+"; adjacent ranges unchanged; NO REBOOT");
+                ReportRead(1,8,"разделов; 7 не записаны");
+                SetOutcome("misc записан и подтверждён двумя чтениями. 1/8; полная запись не выполнялась.");
+                Append("Пробная запись подтверждена. Соседние выборки совпали. Это не доказывает возможность записи выше 32 МиБ. Не перезагружайте до анализа журнала.\r\n");
+                ShowJournal(true);return;
+            }
             // Preserve a bounded pre-write snapshot. It is not a full backup and is not rollback material.
             using(var output=new FileStream(prefixPath,FileMode.CreateNew,FileAccess.Write,FileShare.None,1024*1024,FileOptions.SequentialScan))
             using(var hash=IncrementalHash.CreateHash(HashAlgorithmName.SHA256))

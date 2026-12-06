@@ -19,6 +19,17 @@ internal static class CliBootState
         bool fullAddressing,bool suspectMemory)=>
         !suspectMemory&&fullAddressing&&backend==ReadBackend.RockchipCli&&
         (CanWrite(mode,candidate)||sameSessionRamLoader&&mode=="MaskROM"&&candidate);
+    // One explicit, bounded donor trial only. This is not a generic write
+    // permission and must never be used for any other partition or full flash.
+    internal static bool CanPilotDonorMisc(bool sameSessionRamLoader,ReadBackend backend,string? mode,bool candidate,
+        bool ramRepairWriteLock,LoaderChoice choice,RecoveryIdentity identity)=>
+        sameSessionRamLoader&&!ramRepairWriteLock&&backend==ReadBackend.RockchipCli&&CanRead(mode,candidate)&&
+        identity.Capacity==950272&&identity.FlashId.Equals("98DC902676",StringComparison.OrdinalIgnoreCase)&&
+        identity.ChipInfo.Equals("38303333FFFFFFFFFFFFFFFFFFFFFFFF",StringComparison.OrdinalIgnoreCase)&&
+        DeviceDiagnostic.CanRead(identity)&&
+        ((choice==LoaderCatalog.Choices[0]&&Convert.ToHexString(identity.Capabilities.Raw)=="2302000000000000")||
+         (choice==LoaderCatalog.ForumCandidate&&Convert.ToHexString(identity.Capabilities.Raw)=="330E000000000000"));
+    internal static bool IsPilotRange(string name,uint lba,uint sectors)=>name=="misc"&&lba==0x4000&&sectors==0x100;
     internal static string DownloadResult(string output)
     {
         if(Regex.IsMatch(output,@"(?im)\bskip(?:ped)?\b"))return "skip";
@@ -45,6 +56,16 @@ internal static class CliBootState
             CanExperimentalWlx(true,ReadBackend.RockchipCli,"MaskROM",true,false,false)||
             CanExperimentalWlx(true,ReadBackend.RockchipCli,"MaskROM",true,true,true))
             throw new Exception("Experimental wlx write policy");
+        var id=new RecoveryIdentity("212",950272,"98DC902676","38303333FFFFFFFFFFFFFFFFFFFFFFFF",
+            new LoaderCapabilities(Convert.FromHexString("330E000000000000")));
+        if(!CanPilotDonorMisc(true,ReadBackend.RockchipCli,"MaskROM",true,false,LoaderCatalog.ForumCandidate,id)||
+            CanPilotDonorMisc(false,ReadBackend.RockchipCli,"MaskROM",true,false,LoaderCatalog.ForumCandidate,id)||
+            CanPilotDonorMisc(true,ReadBackend.LibUsb,"Loader",false,false,LoaderCatalog.ForumCandidate,id)||
+            CanPilotDonorMisc(true,ReadBackend.RockchipCli,"MaskROM",false,false,LoaderCatalog.ForumCandidate,id)||
+            CanPilotDonorMisc(true,ReadBackend.RockchipCli,"Loader",false,true,LoaderCatalog.ForumCandidate,id)||
+            CanPilotDonorMisc(true,ReadBackend.RockchipCli,"Loader",false,false,LoaderCatalog.Choices[0],id)||
+            !IsPilotRange("misc",0x4000,0x100)||IsPilotRange("boot",0x4000,0x100)||IsPilotRange("misc",0x4000,0x101))
+            throw new Exception("Bounded donor pilot policy");
         if(DownloadResult("Download boot...skip\r\n")!="skip"||DownloadResult("Download boot...\r\nDownload boot ok.\r\n")!="ok")
             throw new Exception("RAM download result");
         bool rejected=false;try{DownloadResult("ExitCode: 0");}catch(IOException){rejected=true;}
