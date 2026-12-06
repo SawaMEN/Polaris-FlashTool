@@ -38,11 +38,18 @@ internal sealed class RockUsbProtocol(IRockUsbBulk io)
         }
         catch{failed=true;throw;}
     }
-    static void CheckStatus(byte[] status,uint tag)
+    static void CheckStatus(byte[] status,uint tag,bool allowFlashInfoLengthMarker=false)
     {
         if(status.Length!=13||BinaryPrimitives.ReadUInt32LittleEndian(status)!=CswSignature||
-            BinaryPrimitives.ReadUInt32LittleEndian(status.AsSpan(4))!=tag||status[12]!=0||
-            BinaryPrimitives.ReadUInt32LittleEndian(status.AsSpan(8))!=0)throw new IOException($"RockUSB CSW invalid: expected tag=0x{tag:X8}, actual={Convert.ToHexString(status)}; bytes={status.Length}.");
+            BinaryPrimitives.ReadUInt32LittleEndian(status.AsSpan(4))!=tag||status[12]!=0)
+            throw new IOException($"RockUSB CSW invalid: expected tag=0x{tag:X8}, actual={Convert.ToHexString(status)}; bytes={status.Length}.");
+        uint residue=BinaryPrimitives.ReadUInt32LittleEndian(status.AsSpan(8));
+        // RK3308 usbplug 2.11.143 reports 00 00 00 0B after returning
+        // all 11 bytes of READ_FLASH_INFO. rkdeveloptool does not require
+        // zero residue for this query. Accept only the observed marker,
+        // never a partial transfer, other opcode, or write status.
+        if(residue!=0&&!(allowFlashInfoLengthMarker&&residue==0x0B000000))
+            throw new IOException($"RockUSB CSW residue invalid: 0x{residue:X8}; actual={Convert.ToHexString(status)}.");
     }
     static byte[] Packet(byte opcode,uint tag,int size,uint address,ushort count)
     {
@@ -66,7 +73,7 @@ internal sealed class RockUsbProtocol(IRockUsbBulk io)
             if(data.Length<(minimum==0?size:minimum)||data.Length>maximum)throw new IOException("Unexpected RockUSB response size.");
             if(data.Length==13&&BinaryPrimitives.ReadUInt32LittleEndian(data)==CswSignature)throw new IOException("RockUSB returned status instead of data.");
             byte[] status=io.Receive(13);
-            try{CheckStatus(status,tag);}
+            try{CheckStatus(status,tag,allowFlashInfoLengthMarker:opcode==0x1a&&size==11&&data.Length==11);}
             catch(IOException e){throw new IOException($"Read opcode 0x{opcode:X2}; data bytes={data.Length}: "+e.Message,e);}
             return data;
         }
@@ -88,6 +95,20 @@ internal sealed class RockUsbProtocol(IRockUsbBulk io)
         var good=new Fake();var usb=new RockUsbProtocol(good);
         if(usb.ChipInfo().Length!=16||usb.FlashInfo().Length!=11||usb.ReadLba(1,2).Length!=1024)throw new Exception("Read");
         void Reject(Action a){try{a();}catch(IOException){return;}throw new Exception("Invalid response accepted");}
+        // Exact CSW from the RK3308 field log, with matching tag.
+        CheckStatus(Convert.FromHexString("55534253A500EE1A0000000B00"),0x1AEE00A5,true);
+        CheckStatus(Convert.FromHexString("555342531540E9040000000B00"),0x04E94015,true);
+        Reject(()=>CheckStatus(Convert.FromHexString("55534253A500EE1A0000000B00"),0x1AEE00A5));
+        Reject(()=>CheckStatus(Convert.FromHexString("55534253A500EE1A0000000B01"),0x1AEE00A5,true));
+        Reject(()=>CheckStatus(Convert.FromHexString("55534253A400EE1A0000000B00"),0x1AEE00A5,true));
+        Reject(()=>CheckStatus(Convert.FromHexString("55534253A500EE1A0000000A00"),0x1AEE00A5,true));
+        var legacy=new Fake{Mode="flash-info-marker"};
+        if(new RockUsbProtocol(legacy).FlashInfo().Length!=11||legacy.Sends!=1)throw new Exception("RK3308 FlashInfo marker");
+        Reject(()=>new RockUsbProtocol(new Fake{Mode="flash-info-marker"}).ChipInfo());
+        Reject(()=>new RockUsbProtocol(new Fake{Mode="flash-info-marker"}).ReadLba(1,1));
+        Reject(()=>new RockUsbProtocol(new Fake{Mode="flash-info-marker"}).WriteLba(1,payload));
+        Reject(()=>new RockUsbProtocol(new Fake{Mode="marker-short"}).FlashInfo());
+        Reject(()=>new RockUsbProtocol(new Fake{Mode="marker-long"}).FlashInfo());
         foreach(string mode in new[]{"tag","status","residue","short"})
         {
             var bad=new Fake{Mode=mode};var test=new RockUsbProtocol(bad);
@@ -110,9 +131,9 @@ internal sealed class RockUsbProtocol(IRockUsbBulk io)
         }
         public byte[] Receive(int maximum)
         {
-            if(phase++==0)return new byte[Mode=="short"?1:checked((int)BinaryPrimitives.ReadUInt32LittleEndian(command.AsSpan(8)))];
+            if(phase++==0)return new byte[Mode=="short"?1:Mode=="marker-short"?10:Mode=="marker-long"?12:checked((int)BinaryPrimitives.ReadUInt32LittleEndian(command.AsSpan(8)))];
             byte[] s=new byte[13];BinaryPrimitives.WriteUInt32LittleEndian(s,CswSignature);
-            command.AsSpan(4,4).CopyTo(s.AsSpan(4));if(Mode=="tag")s[4]^=1;if(Mode=="status")s[12]=1;if(Mode=="residue")s[8]=1;return s;
+            command.AsSpan(4,4).CopyTo(s.AsSpan(4));if(Mode=="tag")s[4]^=1;if(Mode=="status")s[12]=1;if(Mode=="residue")s[8]=1;if(Mode is "flash-info-marker" or "marker-short" or "marker-long")s[11]=11;return s;
         }
     }
 }
