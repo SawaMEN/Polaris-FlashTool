@@ -87,7 +87,7 @@ internal sealed partial class MainWindow
                 }
                 else
                 {
-                    Append($"Проверка неизвестного Loader: CC={ccAtBoundary}; повторяемость={repeatStable}; IMAGE/LBA={methodsAgree}.\r\n");
+                    Append($"Проверка неизвестного Loader: CC-секторы IMAGE={imageCc}/{probeRange.Sectors}, LBA={lbaCc}/{probeRange.Sectors}; все CC={ccAtBoundary}; повторяемость={repeatStable}; IMAGE/LBA={methodsAgree}.\r\n");
                     SetOutcome("Поддерживаемый RAM-профиль не подтверждён; изменений нет.");
                 }
                 Append("Неизвестный Loader автоматически не патчится. Для него нужен отдельный проверенный runtime-профиль.\r\n");
