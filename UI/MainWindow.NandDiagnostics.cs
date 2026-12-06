@@ -64,14 +64,17 @@ internal sealed partial class MainWindow
                 ShowJournal(true);return;
             }
             Append("Найден точный runtime-профиль:\r\n"+RamReadLimitProfiles.Summary(match)+"\r\n");
-            if(match.AlreadyExpanded)
-            {
-                SetOutcome("Ограничение чтения уже соответствует ёмкости.");
-                ShowJournal(true);return;
-            }
-
             var boundary=new ReadProbe(RamReadLimitProfiles.Boundary,64);
             var crossing=new ReadProbe(RamReadLimitProfiles.Boundary-64,128);
+            if(match.AlreadyExpanded)
+            {
+                byte[] image=await methods.Read(boundary.Lba,boundary.Sectors,0);
+                byte[] lba=await methods.Read(boundary.Lba,boundary.Sectors,1);
+                if(!image.AsSpan().SequenceEqual(lba)||ReadComparison.CcSectors(image)==boundary.Sectors)
+                    throw new IOException("RAM limit уже равен ёмкости, но контрольное чтение за границей 32 МиБ не подтверждено.");
+                SetOutcome("RAM limit уже равен ёмкости; IMAGE/LBA подтвердили чтение на границе.");
+                ShowJournal(true);return;
+            }
             byte[] beforeImage=await methods.Read(boundary.Lba,boundary.Sectors,0);
             byte[] beforeLba=await methods.Read(boundary.Lba,boundary.Sectors,1);
             byte[] beforeCrossImage=await methods.Read(crossing.Lba,crossing.Sectors,0);
