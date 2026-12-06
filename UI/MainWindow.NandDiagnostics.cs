@@ -64,9 +64,10 @@ internal sealed partial class MainWindow
                 byte[] lbaB=await methods.Read(probeRange.Lba,probeRange.Sectors,1);
                 bool repeatStable=imageA.AsSpan().SequenceEqual(imageB)&&lbaA.AsSpan().SequenceEqual(lbaB);
                 bool methodsAgree=imageA.AsSpan().SequenceEqual(lbaA);
-                bool ccAtBoundary=ReadComparison.CcSectors(imageA)==probeRange.Sectors&&
-                    ReadComparison.CcSectors(lbaA)==probeRange.Sectors;
-                if(ccAtBoundary||!repeatStable||!methodsAgree)suspectMemory=true;
+                uint imageCc=ReadComparison.CcSectors(imageA),lbaCc=ReadComparison.CcSectors(lbaA);
+                bool ccAtBoundary=imageCc==probeRange.Sectors&&lbaCc==probeRange.Sectors;
+                bool anyCcAtBoundary=imageCc>0||lbaCc>0;
+                if(anyCcAtBoundary||!repeatStable||!methodsAgree)suspectMemory=true;
                 if(!DeviceDiagnostic.Same(identity,await session.Identity()))
                     throw new IOException("USB-цель изменилась во время проверки неизвестного Loader.");
                 if(ccAtBoundary&&repeatStable&&methodsAgree)
@@ -99,7 +100,7 @@ internal sealed partial class MainWindow
             {
                 byte[] image=await methods.Read(boundary.Lba,boundary.Sectors,0);
                 byte[] lba=await methods.Read(boundary.Lba,boundary.Sectors,1);
-                if(!image.AsSpan().SequenceEqual(lba)||ReadComparison.CcSectors(image)==boundary.Sectors)
+                if(!image.AsSpan().SequenceEqual(lba)||ReadComparison.CcSectors(image)>0)
                     throw new IOException("RAM limit уже равен ёмкости, но контрольное чтение за границей 32 МиБ не подтверждено.");
                 SetOutcome("RAM limit уже равен ёмкости; IMAGE/LBA подтвердили чтение на границе.");
                 ShowJournal(true);return;
