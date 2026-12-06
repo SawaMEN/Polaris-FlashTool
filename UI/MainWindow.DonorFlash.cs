@@ -234,6 +234,7 @@ internal sealed partial class MainWindow
         }
         finally
         {
+            if(writeStarted)InvalidateUsb();
             stopRead.Enabled=false;
             operationProgress.Value=0;
             operationProgress.Style=ProgressBarStyle.Blocks;

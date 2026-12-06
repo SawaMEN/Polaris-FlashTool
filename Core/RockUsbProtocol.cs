@@ -21,7 +21,8 @@ internal sealed class RockUsbProtocol(IRockUsbBulk io)
     public byte[] Capability()=>Query(0xaa,8,8);
     public byte[] ReadLba(uint start,ushort count,byte method=0)
     {
-        if(count==0||count>128||(ulong)start+count>(1UL<<32)||method>1)throw new ArgumentOutOfRangeException(nameof(count));
+        if(count==0||count>128||(ulong)start+count>(1UL<<32))throw new ArgumentOutOfRangeException(nameof(count));
+        if(method>1)throw new ArgumentOutOfRangeException(nameof(method));
         return Query(0x14,count*512,count*512,start,count,readMethod:method);
     }
     public void WriteLba(uint start,byte[] data)
@@ -102,7 +103,8 @@ internal sealed class RockUsbProtocol(IRockUsbBulk io)
         var alternate=new Fake();var altUsb=new RockUsbProtocol(alternate);
         altUsb.ChipInfo();if(alternate.LastSubcode!=0)throw new Exception("Identity subcode changed");
         altUsb.ReadLba(65536,1,1);if(alternate.LastSubcode!=1)throw new Exception("LBA subcode missing");
-        Reject(()=>altUsb.ReadLba(1,1,2));if(alternate.Sends!=2)throw new Exception("Invalid LBA subcode transmitted");
+        try{altUsb.ReadLba(1,1,2);throw new Exception("Invalid LBA subcode accepted");}catch(ArgumentOutOfRangeException){}
+        if(alternate.Sends!=2)throw new Exception("Invalid LBA subcode transmitted");
         // Exact field captures, both loader versions.
         CheckStatus(Convert.FromHexString("55534253A500EE1A0000000B00"),0x1AEE00A5,11);
         CheckStatus(Convert.FromHexString("555342531540E9040000000B00"),0x04E94015,11);
