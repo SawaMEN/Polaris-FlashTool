@@ -77,6 +77,7 @@ internal sealed partial class MainWindow
         setup.Controls.Add(TextLabel("Временный Loader",10,true));setup.Controls.Add(loaderSelect);
         var usb=CardActions(setup);
         usb.Controls.Add(Make("Отчёт о драйвере",InspectWindowsDriver));
+        usb.Controls.Add(Make("Драйверы USB",ManageUsbDrivers));
         usb.Controls.Add(ForModel(Make("Автоподключение libusb",AutoConnectLibUsb)));
         usb.Controls.Add(Make("Импорт Loader 2.11.143",ImportForumLoader));
         usb.Controls.Add(ForModel(Make("Сравнить другой Loader или драйвер",CompareLoaderHelp)));

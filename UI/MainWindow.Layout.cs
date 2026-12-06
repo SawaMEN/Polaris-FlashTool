@@ -524,6 +524,7 @@ internal sealed partial class MainWindow
         var connectRow=CardActions(connect);
         connectAction=ForModel(Primary("Подключиться",ConnectStage));connectRow.Controls.Add(connectAction);
         connectRow.Controls.Add(ForModel(Make("Автоподключение libusb",AutoConnectLibUsb)));
+        connectRow.Controls.Add(Make("Драйверы USB",ManageUsbDrivers));
         connectRow.Controls.Add(Make("Как подключить",ConnectionHelp));
         comLogAction=Make("Журнал контроллера USB",ExportComLog);connectRow.Controls.Add(comLogAction);
         Hint(connect,"После выбора модели проверка подключения выполняется автоматически. Журнал USB доступен и при проблемах чтения.");

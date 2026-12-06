@@ -42,7 +42,7 @@ internal sealed class RockUsbProtocol(IRockUsbBulk io)
     {
         if(status.Length!=13||BinaryPrimitives.ReadUInt32LittleEndian(status)!=CswSignature||
             BinaryPrimitives.ReadUInt32LittleEndian(status.AsSpan(4))!=tag||status[12]!=0||
-            BinaryPrimitives.ReadUInt32LittleEndian(status.AsSpan(8))!=0)throw new IOException("RockUSB CSW invalid, failed or incomplete.");
+            BinaryPrimitives.ReadUInt32LittleEndian(status.AsSpan(8))!=0)throw new IOException($"RockUSB CSW invalid: expected tag=0x{tag:X8}, actual={Convert.ToHexString(status)}; bytes={status.Length}.");
     }
     static byte[] Packet(byte opcode,uint tag,int size,uint address,ushort count)
     {
@@ -66,7 +66,8 @@ internal sealed class RockUsbProtocol(IRockUsbBulk io)
             if(data.Length<(minimum==0?size:minimum)||data.Length>maximum)throw new IOException("Unexpected RockUSB response size.");
             if(data.Length==13&&BinaryPrimitives.ReadUInt32LittleEndian(data)==CswSignature)throw new IOException("RockUSB returned status instead of data.");
             byte[] status=io.Receive(13);
-            CheckStatus(status,tag);
+            try{CheckStatus(status,tag);}
+            catch(IOException e){throw new IOException($"Read opcode 0x{opcode:X2}; data bytes={data.Length}: "+e.Message,e);}
             return data;
         }
         catch{failed=true;throw;}

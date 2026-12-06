@@ -87,9 +87,11 @@ internal sealed class LibUsbTransport:INativeRockUsb
                 if(IsMaskrom&&device[16]!=0)
                 {
                     byte[] serial=new byte[255];
-                    int n=Check(Api<StringDesc>("get_string_descriptor_ascii")(handle,device[16],serial,serial.Length),"serial descriptor");
-                    if(n<=0||n>serial.Length)throw new IOException("Серийный дескриптор не подтверждён.");
-                    IsUsbPlugCandidate=Encoding.ASCII.GetString(serial,0,n).Equals("rockchip",StringComparison.OrdinalIgnoreCase);
+                    int n=Api<StringDesc>("get_string_descriptor_ascii")(handle,device[16],serial,serial.Length);
+                    // Optional string descriptors may disappear during USB plug enumeration.
+                    // An unavailable string neither proves cold MaskROM nor authorizes writes.
+                    if(n<=0||n>serial.Length)DescriptorSummary+="; serial unavailable ("+n+")";
+                    else IsUsbPlugCandidate=Encoding.ASCII.GetString(serial,0,n).Equals("rockchip",StringComparison.OrdinalIgnoreCase);
                 }
                 if(descriptorOnly)return;
                 if(controlOnly&&(!IsMaskrom||IsUsbPlugCandidate))throw new IOException("Временная загрузка допустима только из исходного MaskROM.");

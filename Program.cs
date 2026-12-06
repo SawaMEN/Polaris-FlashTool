@@ -8,9 +8,9 @@ internal static class Program
 {
     [STAThread] static void Main(string[] args)
     {
-        if(args.Length==2&&args[0]=="--bind-staged-libusb")
+        if(args.Length==3&&args[0]=="--bind-staged-driver")
         {
-            try{Environment.ExitCode=StagedUsbDriver.Install(args[1]);}
+            try{Environment.ExitCode=StagedUsbDriver.Install(args[1],args[2]);}
             catch(System.ComponentModel.Win32Exception e){Environment.ExitCode=e.NativeErrorCode==0?1:e.NativeErrorCode;MessageBox.Show(e.Message+" (Windows "+Environment.ExitCode+")","PolarisFlashTool: драйвер");}
             catch(Exception e){Environment.ExitCode=1;MessageBox.Show(e.Message,"PolarisFlashTool: драйвер");}
             return;

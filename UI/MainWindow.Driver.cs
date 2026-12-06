@@ -171,13 +171,7 @@ internal sealed partial class MainWindow
     {
         if(nodes.Count!=1)throw new IOException("Подключите один RK3308.");
         if(StagedUsbDriver.IsLibUsb(nodes[0]))return nodes;
-        Append("Автоматический выбор libusb-win32 для текущего RK3308. Подтвердите системный запрос Windows.\r\n");
-        InvalidateUsb();confirmed.Checked=false;
-        await StagedUsbDriver.Bind(nodes[0]);
-        var after=await StableUsbNodes();
-        if(!StagedUsbDriver.IsLibUsb(after[0]))throw new IOException("Windows не привязала libusb к устройству. Повтор установки автоматически не выполняется.");
-        Append("Драйвер libusb подтверждён.\r\n");
-        return after;
+        return await ChangeUsbDriver(nodes,"libusb0");
     }
     async Task AutoConnectLibUsb()
     {
