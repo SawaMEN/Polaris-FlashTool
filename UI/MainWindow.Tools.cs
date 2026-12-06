@@ -28,8 +28,7 @@ internal sealed partial class MainWindow
 
         var backup=Page("Резервные копии","");
         var save=Card(backup,"Создать резервную копию","Два независимых чтения, SHA-256, извлечение разделов при согласованной GPT.");
-        var automaticFolder=new CheckBox{Text="Сохранять автоматически в папку резервных копий",AutoSize=true,Checked=true};
-        automaticFolder.CheckedChanged+=(_,_)=>{useDefaultBackupFolder=automaticFolder.Checked;backupDestination.Text=useDefaultBackupFolder?"Папка: Документы / PolarisFlashTool / Backups":"Папка будет выбрана перед чтением.";};
+         automaticFolder.CheckedChanged+=(_,_)=>{useDefaultBackupFolder=automaticFolder.Checked;backupDestination.Text=useDefaultBackupFolder?"Папка: Документы / PolarisFlashTool / Backups":"Папка будет выбрана перед чтением.";};
         save.Controls.Add(automaticFolder);backupDestination.Text="Папка: Документы / PolarisFlashTool / Backups";backupDestination.ForeColor=Muted;save.Controls.Add(backupDestination);
         var backupActions=CardActions(save);
         backupActions.Controls.Add(DeviceButton("Создать копию",RunWizard,primary:true));
@@ -40,7 +39,7 @@ internal sealed partial class MainWindow
         var donorFlash=Card(recovery,"PVCR 6001 → PVCR 5001","Экспериментальная запись восьми разделов. Принудительный режим допускает известный сбой чтения 0xCC и отсутствующие дополнительные флаги. Совместимость и загрузка не гарантированы.");
         donorFlash.Controls.Add(donorAvailability);
         var donorActions=CardActions(donorFlash);
-        forceDonorAction=Destructive("Принудительно прошить 6001 (8 разделов)",ForceDonor6001To5001,ReadBackend.RockchipCli);
+        forceDonorAction=Destructive("Подготовить и прошить 6001 (8 разделов)",PrepareAndForceDonor6001);
         donorActions.Controls.Add(forceDonorAction);
         pilotDonorAction=DeviceButton("Пробная запись misc (128 КиБ)",PilotDonor6001Misc,ReadBackend.RockchipCli,recheck:false);
         donorActions.Controls.Add(pilotDonorAction);

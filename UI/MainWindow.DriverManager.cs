@@ -22,7 +22,9 @@ internal sealed partial class MainWindow
         try{await DriverInstaller.Install(assets,nodes[0],service,s=>Append(s+"\r\n"));}
         catch(System.ComponentModel.Win32Exception e) when(e.NativeErrorCode==1223){throw new OperationCanceledException("Установка отменена.");}
         var after=await StableUsbNodes();
-        if(!StagedUsbDriver.IsActive(after[0],service))throw new IOException("Windows не подтвердила запуск "+service+". Дальнейшие операции остановлены.");
+        if(!after[0].Instance.Equals(nodes[0].Instance,StringComparison.OrdinalIgnoreCase)||
+            !StagedUsbDriver.IsActive(after[0],service))
+            throw new IOException("Windows не подтвердила тот же PnP-узел и запуск "+service+". Дальнейшие операции остановлены.");
         Append("Драйвер подтверждён: "+service+"\r\n");
         nodeSnapshot=NodeKey(after);autoProbedNode=nodeSnapshot;
         usbState=RecoveryHints.Classify(after);

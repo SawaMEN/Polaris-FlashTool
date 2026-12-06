@@ -22,7 +22,9 @@ internal sealed partial class MainWindow
     readonly Label donorAvailability=new(){AutoSize=true};
     Button? prepareAction,forceDonorAction,pilotDonorAction;
     bool useDefaultBackupFolder=true;
-    readonly Panel pageHost=new(){Dock=DockStyle.Fill,BackColor=Canvas};
+    readonly CheckBox automaticFolder=new(){Text="Сохранять автоматически в папку резервных копий",AutoSize=true,Checked=true};
+    LoaderChoice? operationLoaderOverride;
+     readonly Panel pageHost=new(){Dock=DockStyle.Fill,BackColor=Canvas};
     readonly List<FlowLayoutPanel> pages=new();
     readonly List<Button> navigation=new();
     readonly Label connection=new(){AutoSize=true,Text="Проверка подключения…"};
@@ -44,7 +46,7 @@ internal sealed partial class MainWindow
     // Keep write operations blocked after any attempted volatile patch for
     // the lifetime of the program. A new short probe cannot prove full NAND.
     bool ramRepairWriteLock;
-    LoaderChoice? AutomaticLoaderChoice()=>LoaderCatalog.NextAutomatic(modelSelect.SelectedItem as string,localForumLoader!=null,rejectedAutomaticLoaders);
+    LoaderChoice? AutomaticLoaderChoice()=>operationLoaderOverride??LoaderCatalog.NextAutomatic(modelSelect.SelectedItem as string,localForumLoader!=null,rejectedAutomaticLoaders);
     bool KnownRamReadPath()=>localForumLoader!=null&&LoaderCatalog.KnownRamReadPath(
         modelSelect.SelectedItem as string,
         autoLoaderSelect.Checked?AutomaticLoaderChoice():loaderSelect.SelectedItem as LoaderChoice,
@@ -140,9 +142,9 @@ internal sealed partial class MainWindow
         b.Click+=(_,_)=>{if(!busy)ShowPage(index);};
         navigation.Add(b);return b;
     }
-    Button Destructive(string title,Func<Task> action,ReadBackend? backend=null)
+    Button Destructive(string title,Func<Task> action)
     {
-        var b=DeviceButton(title,action,backend,primary:false,recheck:false);
+        var b=ForModel(Make(title,action));
         b.ForeColor=Danger;b.FlatAppearance.BorderColor=Color.FromArgb(222,175,175);
         b.FlatAppearance.MouseOverBackColor=Color.FromArgb(253,237,237);
         b.FlatAppearance.MouseDownBackColor=Color.FromArgb(249,221,221);
@@ -324,14 +326,20 @@ internal sealed partial class MainWindow
         bool donorReady=!busy&&canOperate&&model=="PVCR 5001"&&activeBackend==ReadBackend.RockchipCli&&
             !ramRepairWriteLock&&!donorWriteAttempted&&loadedRamNode==nodeSnapshot&&loadedRamChoice!=null&&
             preparedIdentity!=null&&CliBootState.CanForceDonor6001(true,ReadBackend.RockchipCli,usbMode,cliUsbPlugCandidate,ramRepairWriteLock,loadedRamChoice,preparedIdentity);
-        if(forceDonorAction!=null)forceDonorAction.Enabled=donorReady;
+        bool canPrepareDonor=!busy&&model=="PVCR 5001"&&!ramRepairWriteLock&&!donorWriteAttempted&&
+            usbState is not (RecoveryHints.UsbState.Missing or RecoveryHints.UsbState.Multiple or RecoveryHints.UsbState.Unknown);
+        if(forceDonorAction!=null)
+        {
+            forceDonorAction.Enabled=canPrepareDonor;
+            forceDonorAction.Text=donorReady?"Принудительно прошить 6001 (8 разделов)":"Подготовить и прошить 6001 (8 разделов)";
+        }
         if(pilotDonorAction!=null)pilotDonorAction.Enabled=donorReady&&preparedIdentity!=null&&loadedRamChoice!=null&&
             CliBootState.CanPilotDonorMisc(true,ReadBackend.RockchipCli,usbMode,cliUsbPlugCandidate,ramRepairWriteLock,loadedRamChoice,preparedIdentity);
         donorAvailability.Text=donorReady?"Готово к проверке комплекта 6001 и подтверждению эксперимента.":
             model!="PVCR 5001"?"Эксперимент доступен только для PVCR 5001.":
             ramRepairWriteLock?"Нужен новый сеанс после полного обесточивания и перезапуска программы.":
             donorWriteAttempted?"Запись уже запускалась. Проверьте operation.txt.":
-            "Нужен Rockusb и подтверждённый RAM Loader в текущем сеансе.";
+            "Программа подготовит Rockusb и Loader автоматически. Если в RAM уже неизвестный Loader, потребуется холодный MaskROM.";
         donorAvailability.ForeColor=donorReady?Color.FromArgb(20,117,84):Muted;
         int completed=canOperate?2:driverReady||usbState==RecoveryHints.UsbState.Missing&&stagedDriver==true?1:0;
         stageProgress.Text=$"Подготовка: {completed}/2 • осталось {2-completed}";
@@ -445,6 +453,56 @@ internal sealed partial class MainWindow
             return;
         }
         throw new IOException("Подключите ровно одно устройство RK3308.");
+    }
+    async Task PrepareAndForceDonor6001()
+    {
+        if(SelectedModel()!="PVCR 5001"||ramRepairWriteLock||donorWriteAttempted)
+            throw new IOException("Этот эксперимент требует PVCR 5001 и нового сеанса без RAM-патча или ранее начатой записи.");
+        var nodes=await Task.Run(WindowsUsbInventory.Scan);
+        if(nodes.Count!=1)throw new IOException("Подключите один RK3308.");
+        string instance=nodes[0].Instance;
+        bool driverChanged=false;
+        if(!StagedUsbDriver.IsActive(nodes[0],"Rockusb"))
+        {
+            if(!Ask("Для записи 6001 программа переключит текущий RK3308 на Rockusb. Windows может запросить разрешение. NAND пока не записывается. Продолжить?"))
+            {SetOutcome("Подготовка отменена.");return;}
+            nodes=await ChangeUsbDriver(nodes,"Rockusb");
+            if(nodes.Count!=1||!instance.Equals(nodes[0].Instance,StringComparison.OrdinalIgnoreCase))
+                throw new IOException("После смены драйвера USB-цель не подтверждена.");
+            driverChanged=true;
+            loadedRamChoice=null;loadedRamNode=null;loadedRamUsbPlug=false;
+        }
+        activeBackend=ReadTransportSelector.Select(nodes);
+        usbState=RecoveryHints.Classify(nodes);
+        if(activeBackend!=ReadBackend.RockchipCli||usbState!=RecoveryHints.UsbState.Ready)
+            throw new IOException("Не удалось подготовить Rockusb.");
+        nodeSnapshot=NodeKey(nodes);
+        await DetectUsbMode();
+        if(NodeKey(await Task.Run(WindowsUsbInventory.Scan))!=nodeSnapshot)
+            throw new IOException("USB-устройство изменилось при определении режима.");
+        bool rawMaskrom=usbMode=="MaskROM"&&!cliUsbPlugCandidate;
+        if(!rawMaskrom&&(driverChanged||loadedRamChoice==null||loadedRamNode!=NodeKey(nodes)))
+            throw new IOException("В устройстве уже запущен Loader, происхождение которого не подтверждено. Полностью обесточьте плату, войдите в MaskROM через SW3 и снова нажмите эту кнопку.");
+        try
+        {
+            if(rawMaskrom)
+            {
+                // Prefer the loader used by the earlier cross-model experiment.
+                // Do not change the user's persistent automatic/manual preference.
+                operationLoaderOverride=LoaderCatalog.Choices[0];
+                Append("Автоподготовка донорской прошивки: временный DDR589 2.06.136. RAM-исправление не выполняется.\r\n");
+            }
+            await PrepareConnectionCore(rawMaskrom,null,modeAlreadyDetected:true);
+            if(!connectionReady||preparedIdentity==null)
+                throw new IOException("Подключение для записи не подтверждено. Проверьте журнал.");
+            await UseDevice(ForceDonor6001To5001,recheck:false);
+        }
+        finally
+        {
+            operationLoaderOverride=null;
+            autoProbedNode=nodeSnapshot;
+            UpdateLoaderStatus();
+        }
     }
     async Task ConnectStage()
     {

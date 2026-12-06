@@ -200,7 +200,7 @@ internal sealed partial class MainWindow : Form
     {
         foreach(var b in buttons)b.Enabled=v;
         foreach(var t in new[]{start,count,capacity})t.ReadOnly=!v;
-        confirmed.Enabled=v;modelSelect.Enabled=v;autoLoaderSelect.Enabled=v;loaderSelect.Enabled=v&&!autoLoaderSelect.Checked;
+        confirmed.Enabled=v;modelSelect.Enabled=v;autoLoaderSelect.Enabled=v;automaticFolder.Enabled=v;loaderSelect.Enabled=v&&!autoLoaderSelect.Checked;
         foreach(var b in navigation)b.Enabled=v;
         capacity.ReadOnly=true;
         if(v)RefreshActionState();
