@@ -68,12 +68,15 @@ jobs:
         run: ./build.ps1
       - name: Upload UI snapshots and test reports
         if: always()
+        # Supplemental evidence must not block an already tested executable
+        # when GitHub's artifact quota is exhausted.
+        continue-on-error: true
         uses: actions/upload-artifact@v4
         with:
           name: polaris-ui-test-reports
           path: .cache/test-reports/
           if-no-files-found: warn
-          retention-days: 14
+          retention-days: 3
       - name: Record executable checksum and build metadata
         shell: pwsh
         run: ./scripts/publish-preview.ps1 -ValidateOnly

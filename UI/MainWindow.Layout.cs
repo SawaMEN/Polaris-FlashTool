@@ -78,7 +78,7 @@ internal sealed partial class MainWindow
     {
         string? model=modelSelect.SelectedItem as string;
         var choice=autoLoaderSelect.Checked?AutomaticLoaderChoice():loaderSelect.SelectedItem as LoaderChoice;
-        if(autoLoaderSelect.Checked&&loaderSelect.SelectedItem!=choice)
+        if(autoLoaderSelect.Checked&&(loaderSelect.SelectedItem as LoaderChoice)!=choice)
         {
             updatingLoaderSelection=true;
             try{loaderSelect.SelectedItem=choice;}
@@ -407,6 +407,7 @@ internal sealed partial class MainWindow
                 if(displayedRamNode!=key){displayedRamChoice=null;displayedRamNode=null;}
                 nodeSnapshot=key;autoProbedNode=null;lastAdvice=null;InvalidateUsb();confirmed.Checked=false;
             }
+            autoDiagnosticGate.Observe(nodes.Count);
             usbState=RecoveryHints.Classify(nodes);
             if(usbState==RecoveryHints.UsbState.Missing)
             {
@@ -482,7 +483,7 @@ internal sealed partial class MainWindow
                     {
                         if(load)autoRamAttempted=true;
                         await PrepareConnectionCore(load,null,modeAlreadyDetected:true);
-                        if(connectionReady)SetOutcome(suspectMemory?"Подключено • есть ограничения чтения":"Подключено. Выберите задачу.");
+                        if(connectionReady){SetOutcome(suspectMemory?"Подключено • есть ограничения чтения":"Подключено. Выберите задачу.");await RunAutomaticDiagnostic();}
                     }
                     else if(raw)SetOutcome("Нужен новый вход в MaskROM или выбор Loader.");
                 }
@@ -594,7 +595,7 @@ internal sealed partial class MainWindow
         // Those actions belong to their own explicit diagnostic/flash workflow.
         try{await PrepareConnection();}
         finally{autoProbedNode=nodeSnapshot;}
-        if(connectionReady){SetOutcome(suspectMemory?"Подключено • есть ограничения чтения":"Подключено. Выберите задачу.");return;}
+        if(connectionReady){SetOutcome(suspectMemory?"Подключено • есть ограничения чтения":"Подключено. Выберите задачу.");await RunAutomaticDiagnostic();return;}
         SetOutcome("Подключение не подтверждено. Проверьте журнал.");
     }
     async Task RunWizard()
@@ -875,6 +876,7 @@ internal sealed partial class MainWindow
         connect.Controls.Add(modelDetection);connect.Controls.Add(actualDriver);connect.Controls.Add(actualLoader);
         var settings=Card(home,"Подключение","Автоматический режим сохраняет работающий драйвер и подбирает Loader для выбранной модели. Ручной выбор применяется по кнопке; для смены Loader нужен исходный MaskROM.");
         settings.Controls.Add(automaticConnection);
+        settings.Controls.Add(automaticDiagnostic);
         settings.Controls.Add(TextLabel("Драйвер USB",10,true));
         driverSelect.Items.Add("Автоматически (рекомендуется)");
         driverSelect.Items.AddRange(StagedUsbDriver.Services.Select(DriverLabel).Cast<object>().ToArray());driverSelect.SelectedIndex=0;settings.Controls.Add(driverSelect);
@@ -950,7 +952,7 @@ internal sealed partial class MainWindow
         var node=new WindowsUsbDevice("test","RK3308","WinUSB","test","1","test.inf",8,null);
         if(ChooseDriver(node,null)!="WinUSB"||ChooseDriver(node,"Rockusb")!="Rockusb"||
             ChooseDriver(node with{Service="unknown"},null)!="Rockusb"||window.taskSelectors.Count==0||
-            !window.automaticConnection.Checked||window.driverSelect.SelectedIndex!=0)
+            !window.automaticConnection.Checked||!window.automaticDiagnostic.Checked||window.driverSelect.SelectedIndex!=0)
             throw new Exception("Automatic connection defaults");
         if(window.modelSelect.SelectedIndex!=-1||window.loaderSelect.SelectedIndex!=0||window.recoveryButtons.Any(b=>b.Enabled)||window.deviceButtons.Keys.Any(b=>b.Enabled)||window.connectAction!.Enabled||window.comLogAction!.Enabled)
             throw new Exception("Unsafe defaults.");
@@ -1032,7 +1034,7 @@ internal sealed partial class MainWindow
             throw new Exception("Device/transport/recovery gating.");
         window.EnableInputs(false);
         if(window.buttons.Any(b=>b.Enabled)||window.navigation.Any(b=>b.Enabled)||window.modelSelect.Enabled||window.loaderSelect.Enabled||window.confirmed.Enabled||window.prepareAction!.Enabled||
-            window.driverSelect.Enabled||window.automaticConnection.Enabled||window.taskSelectors.Any(x=>x.Enabled))
+            window.driverSelect.Enabled||window.automaticConnection.Enabled||window.automaticDiagnostic.Enabled||window.taskSelectors.Any(x=>x.Enabled))
             throw new Exception("Busy operation input guard.");
         window.EnableInputs(true);
         window.InvalidateUsb();

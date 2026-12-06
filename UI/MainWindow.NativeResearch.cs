@@ -6,7 +6,8 @@ namespace PolarisFlashTool;
 internal sealed partial class MainWindow
 {
     Button? nativeResearchAction;
-    async Task CollectNativeResearch()
+    async Task CollectNativeResearch(){await CollectNativeResearchCore(false);}
+    async Task<bool> CollectNativeResearchCore(bool automatic)
     {
         string model=modelSelect.SelectedItem as string??"unknown";
         string destination=Path.Combine(ReportsRoot(),"native-research-"+DateTime.Now.ToString("yyyyMMdd-HHmmss")+"-"+Guid.NewGuid().ToString("N")[..8]+".zip");
@@ -21,6 +22,8 @@ internal sealed partial class MainWindow
             Append(status.Text+" — "+name+": "+state+"\r\n");
         }
         notes.Add("Model (operator selection): "+model);
+        notes.Add("Automatic collection: "+automatic);
+        notes.Add(actualLoader.Text);
         notes.Add("Selected Loader is not proof of resident Loader: "+(loaderSelect.SelectedItem as LoaderChoice)?.File);
         notes.Add("Native WinUSB/libusb only; no driver change, loader download, storage switch, RAM/NAND write or reset. No physical OOB/ECC validation; no raw user partitions.");
         string temp=Path.Combine(Path.GetTempPath(),"Polaris-native-research-"+Guid.NewGuid().ToString("N"));
@@ -120,6 +123,7 @@ internal sealed partial class MainWindow
         File.Move(partial,destination);
         Append("Диагностический архив: "+destination+"\r\nПроверьте содержимое перед отправкой.\r\n");
         SetOutcome(failure==null?"Архив собран. Предупреждения смотрите в отчёте.":"Частичный архив сохранён. USB-сбор прерван.");
-        ShowJournal(true);
+        if(!automatic)ShowJournal(true);
+        return failure==null;
     }
 }

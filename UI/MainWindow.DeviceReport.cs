@@ -7,10 +7,11 @@ namespace PolarisFlashTool;
 
 internal sealed partial class MainWindow
 {
-    async Task DiagnoseDevice()
+    async Task DiagnoseDevice(){await DiagnoseDeviceCore(null,false);}
+    async Task<bool> DiagnoseDeviceCore(string? outputPath,bool automatic)
     {
         string model=SelectedModel();
-        string dest=AutomaticReportPath("diagnostic",".txt");
+        string dest=outputPath??AutomaticReportPath("diagnostic",".txt");
         // Preserve observed connection metadata before the diagnostic invalidates
         // or reopens its transport. Never equate the selected file with the active Loader.
         var metadata=new List<string>{
@@ -202,10 +203,11 @@ internal sealed partial class MainWindow
             }
             File.Move(dest+".partial",dest);
             Append("\r\n"+text+"\r\nОтчёт: "+dest+"\r\n");
-            ShowJournal(true);
+            if(!automatic)ShowJournal(true);
             SetOutcome($"Диагностика: {report.Checks.Count}/{DeviceDiagnosticReport.Total}. Ошибок: {report.Checks.Count(x=>x.State==DiagnosticState.Failed)}. Предупреждений: {report.Checks.Count(x=>x.State==DiagnosticState.Warning)}.");
             try{Directory.Delete(temp,true);}catch(OperationCanceledException){throw;}catch(Exception e){Append("Не удалось удалить временные файлы диагностики: "+e.Message+"\r\n");}
             InvalidateUsb();
         }
+        return !readStopRequested&&usbSafe&&report.Checks.All(x=>x.State!=DiagnosticState.Failed);
     }
 }

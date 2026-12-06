@@ -1,0 +1,72 @@
+using System.IO.Compression;
+using System.Text;
+namespace PolarisFlashTool;
+internal sealed partial class MainWindow
+{
+    readonly AutomaticDiagnosticGate autoDiagnosticGate=new();
+    readonly CheckBox automaticDiagnostic=new(){Text="Сохранять диагностику при подключении",AutoSize=true,Checked=true};
+    async Task RunAutomaticDiagnostic()
+    {
+        if(!automaticDiagnostic.Checked||!connectionReady||preparedIdentity==null||readStopRequested||cliQuarantined)return;
+        var expected=preparedIdentity;string? key=nodeSnapshot;
+        var backend=activeBackend;
+        if(key==null||backend==null)return;
+        var nodes=await Task.Run(WindowsUsbInventory.ScanFast);
+        if(NodeKey(nodes)!=key||!autoDiagnosticGate.TryBegin(automaticDiagnostic.Checked,connectionReady,readStopRequested,nodes.Count))return;
+        Append("Автодиагностика: один проход на подключение. Только чтение, без смены драйвера или Loader.\r\n");
+        status.Text="Автоматический сбор диагностики…";
+        bool ok=false;
+        try
+        {
+            if(backend is ReadBackend.WinUsb or ReadBackend.LibUsb)
+                ok=await CollectNativeResearchCore(true);
+            else
+            {
+                // Preserve the existing validated CLI diagnostic path; do not
+                // switch drivers or pretend that RAM/IMAGE-LBA probes ran.
+                string dest=AutomaticReportPath("auto-diagnostic",".zip");
+                string temp=Path.Combine(Path.GetTempPath(),"Polaris-auto-report-"+Guid.NewGuid().ToString("N"));
+                Directory.CreateDirectory(temp);
+                try
+                {
+                    string report=Path.Combine(temp,"report.txt");string? failure=null;
+                    try{ok=await DiagnoseDeviceCore(report,true);}
+                    catch(Exception e){failure=e.Message;ok=false;}
+                    using(var file=new FileStream(dest+".partial",FileMode.CreateNew,FileAccess.Write,FileShare.None))
+                    {
+                        using(var zip=new ZipArchive(file,ZipArchiveMode.Create,true))
+                        {
+                            if(File.Exists(report))zip.CreateEntryFromFile(report,"report.txt");
+                            using var writer=new StreamWriter(zip.CreateEntry("scope.txt").Open(),new UTF8Encoding(false));
+                            writer.WriteLine("Automatic diagnostic: Rockchip CLI; native-only RAM/IMAGE-LBA/IDB probes not run.");
+                            writer.WriteLine("Completed without failed checks: "+ok);
+                            if(failure!=null)writer.WriteLine("Interrupted: "+failure);
+                        }
+                        file.Flush(true);
+                    }
+                    File.Move(dest+".partial",dest);
+                    Append("Автоматический архив: "+dest+"\r\n");
+                }
+                finally{try{Directory.Delete(temp,true);}catch(IOException){}catch(UnauthorizedAccessException){}}
+            }
+            // Revalidate only a successful diagnostic; never replay a failed
+            // optional command or automatically resume a cancelled session.
+            if(ok&&!readStopRequested&&!cliQuarantined&&NodeKey(await Task.Run(WindowsUsbInventory.ScanFast))==key)
+            {
+                await PrepareConnectionCore(false,expected);
+                SetOutcome(suspectMemory?"Диагностика сохранена • есть ограничения чтения":"Подключено • диагностика сохранена");
+            }
+            else
+            {
+                InvalidateUsb();
+                SetOutcome("Автодиагностика завершена с ограничениями. Проверьте архив и подключитесь вручную.");
+            }
+        }
+        catch(Exception e)
+        {
+            InvalidateUsb();Append("Автодиагностика: "+e.Message+"\r\n");
+            SetOutcome("Автодиагностика остановлена. Повторите вручную при необходимости.");
+        }
+        finally{autoProbedNode=nodeSnapshot??key;}
+    }
+}
