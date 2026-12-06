@@ -83,10 +83,19 @@ internal sealed partial class MainWindow
                 throw new IOException("До патча методы IMAGE/LBA или перекрывающиеся диапазоны не согласованы. Изменение RAM запрещено.");
 
             Append("Исходная проверка: 0xCC на границе подтверждён обоими методами. Изменяю только RAM read-limit.\r\n");
-            bool patchAttempted=true;
+            bool patchApplied=false;
             try
             {
-                await ram.PatchReadLimit(match.CurrentLimit,identity.Capacity);
+                try
+                {
+                    await ram.PatchReadLimit(match.CurrentLimit,identity.Capacity);
+                    patchApplied=true;
+                }
+                catch
+                {
+                    Append("Статус RAM-записи не подтверждён. Повторных USB-команд не отправляю; отключение питания сбросит временное изменение RAM, если оно успело примениться.\r\n");
+                    throw;
+                }
                 byte[] afterImage=await methods.Read(boundary.Lba,boundary.Sectors,0);
                 byte[] afterImageRepeat=await methods.Read(boundary.Lba,boundary.Sectors,0);
                 byte[] afterLba=await methods.Read(boundary.Lba,boundary.Sectors,1);
@@ -106,8 +115,17 @@ internal sealed partial class MainWindow
                 if(!repeatStable||!methodsAgree||!overlap||!gained)
                 {
                     Append($"Проверка после патча не пройдена: новых читаемых секторов {newlyReadable}; повторяемость {repeatStable}; IMAGE/LBA {methodsAgree}; перекрытие {overlap}.\r\n");
-                    await TryRestoreRamLimit(ram,identity.Capacity,match.CurrentLimit);
-                    throw new IOException("RAM-патч не прошёл контроль. Исходный лимит восстановлен, если транспорт позволил проверить состояние.");
+                    try
+                    {
+                        await TryRestoreRamLimit(ram,identity.Capacity,match.CurrentLimit);
+                        patchApplied=false;
+                    }
+                    catch(Exception restore)
+                    {
+                        patchApplied=false;
+                        Append("Не удалось восстановить исходный RAM read-limit: "+restore.Message+". Полностью обесточьте плату для сброса временного патча.\r\n");
+                    }
+                    throw new IOException("RAM-патч не прошёл контроль. NAND не изменялась.");
                 }
                 if(!DeviceDiagnostic.Same(identity,await session.Identity()))
                     throw new IOException("USB-цель изменилась после RAM-патча.");
@@ -123,13 +141,8 @@ internal sealed partial class MainWindow
             }
             catch
             {
-                if(patchAttempted)
-                {
-                    // Best effort only. If the USB protocol failed, stop rather than
-                    // issuing more commands; a power cycle always discards this RAM patch.
-                    try{await TryRestoreRamLimit(ram,identity.Capacity,match.CurrentLimit);}
-                    catch(Exception restore){Append("Не удалось подтвердить восстановление RAM read-limit: "+restore.Message+". Полностью обесточьте плату для сброса временного RAM-патча.\r\n");}
-                }
+                if(patchApplied)
+                    Append("Проверка после RAM-патча прервана. Не отправляю дополнительные команды после ошибки транспорта; полностью обесточьте плату, чтобы сбросить временное изменение RAM. NAND не изменялась.\r\n");
                 throw;
             }
         }
