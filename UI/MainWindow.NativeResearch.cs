@@ -5,12 +5,14 @@ using System.Text.Json;
 namespace PolarisFlashTool;
 internal sealed partial class MainWindow
 {
+    Button? nativeResearchAction;
     async Task CollectNativeResearch()
     {
         string model=modelSelect.SelectedItem as string??"unknown";
         string destination=Path.Combine(ReportsRoot(),"native-research-"+DateTime.Now.ToString("yyyyMMdd-HHmmss")+"-"+Guid.NewGuid().ToString("N")[..8]+".zip");
         var notes=new List<string>();var rows=new List<NativeResearchRow>();var stages=new List<object>();
         const int total=5;int done=0,planned=0;string? failure=null;
+        bool memoryProbeStarted=false;
         confirmed.Checked=false;
         void Stage(string name,string state,string detail)
         {
@@ -46,6 +48,7 @@ internal sealed partial class MainWindow
             }
             planned=NativeResearch.Plan(identity.Capacity).Count;
             stopRead.Enabled=true;stopRead.Visible=true;
+            memoryProbeStarted=true;
             await NativeResearch.Scan(identity.Capacity,native.Read,Check,()=>readStopRequested,row=>{
                 rows.Add(row);
                 if(row.ImageCc>0||row.LbaCc>0||!row.MethodsAgree||!row.ImageRepeat||!row.LbaRepeat||!row.OverlapAgree)suspectMemory=true;
@@ -84,7 +87,9 @@ internal sealed partial class MainWindow
         }
         catch(Exception e)
         {
-            failure=e.Message;suspectMemory=true;Append("Сбор прерван: "+failure+"\r\n");
+            failure=e.Message;
+            if(memoryProbeStarted&&e is not OperationCanceledException)suspectMemory=true;
+            Append("Сбор прерван: "+failure+"\r\n");
             if(done<total)Stage("Interrupted",e is OperationCanceledException?"cancelled":"failed",failure);
         }
         finally

@@ -335,6 +335,7 @@ internal sealed partial class MainWindow
             CliBootState.CanRead(usbMode,cliUsbPlugCandidate)?"Активный Loader: уже запущен, версия не определена":
             "Активный Loader: не подтверждён";
         if(connectedTasks!=null)connectedTasks.Visible=canOperate;
+        if(nativeResearchAction!=null)nativeResearchAction.Enabled=!busy&&driverReady&&activeBackend is (ReadBackend.WinUsb or ReadBackend.LibUsb);
         modelDetection.Text=modelSelected?"Модель: "+model:"Модель: выберите по наклейке, если USB не сообщает название.";
         if(modelSelected&&autoDetectedModel==model)modelDetection.Text+=" (по имени USB, проверьте наклейку)";
         deviceSummary.Text=canOperate?(suspectMemory?"Подключено • подозрительные данные NAND":"Подключено • пробное чтение успешно"):
@@ -890,6 +891,7 @@ internal sealed partial class MainWindow
         deviceActions.Controls.Add(Navigate("Резервные копии",2));
         deviceActions.Controls.Add(Navigate("Прошивка",3));
         deviceActions.Controls.Add(Navigate("Диагностика",5));
+        CardActions(operation).Controls.Add(DeviceButton("Аппаратная проверка — сохранить отчёт",DiagnoseDevice,primary:true));
         var local=Card(home,"Файлы на компьютере","Работают независимо от USB.");
         var localActions=CardActions(local);
         localActions.Controls.Add(Make("Открыть образ",AnalyzeFileAuto));localActions.Controls.Add(Navigate("Резервные копии",2));localActions.Controls.Add(Navigate("Все инструменты",7));

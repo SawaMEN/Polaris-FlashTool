@@ -11,6 +11,28 @@ internal sealed partial class MainWindow
     {
         string model=SelectedModel();
         string dest=AutomaticReportPath("diagnostic",".txt");
+        // Preserve observed connection metadata before the diagnostic invalidates
+        // or reopens its transport. Never equate the selected file with the active Loader.
+        var metadata=new List<string>{
+            "Polaris Flash Tool "+typeof(MainWindow).Assembly.GetName().Version,
+            "UTC: "+DateTimeOffset.UtcNow.ToString("O"),
+            "Model (selected): "+model,
+            "Model source: "+(autoDetectedModel==model?"USB product name; verify case label":"operator selection"),
+            "Driver selection: "+(RequestedDriver??"automatic"),
+            "Loader selection: "+(autoLoaderSelect.Checked?"automatic":"manual"),
+            "Selected Loader file: "+((loaderSelect.SelectedItem as LoaderChoice)?.File??"unknown"),
+            actualLoader.Text,
+            "RAM repair lock: "+ramRepairWriteLock,
+            "Previous suspect memory: "+suspectMemory
+        };
+        var expected=preparedIdentity??throw new IOException("Сначала подключитесь.");
+        string? expectedNode=nodeSnapshot;
+        if(expectedNode==null)throw new IOException("USB-узел не подтверждён.");
+        var nodes=await Task.Run(WindowsUsbInventory.Scan);
+        if(NodeKey(nodes)!=expectedNode||nodes.Count!=1)throw new IOException("USB-устройство изменилось.");
+        metadata.Add("Driver: "+nodes[0].Service+"; version: "+nodes[0].Version);
+        metadata.Add("USB mode before test: "+usbMode+"; USB plug: "+cliUsbPlugCandidate);
+        metadata.Add("Read-only diagnostic; no RAM/NAND write or reset. No raw image included.");
         if(File.Exists(dest)||File.Exists(dest+".partial"))throw new IOException("Выберите новое имя отчёта.");
         // Selecting an output path is enough for the explicit read-only action.
         confirmed.Checked=false;
@@ -31,12 +53,14 @@ internal sealed partial class MainWindow
         }
         async Task<byte[]> ReadChecked(uint lba,uint sectors)
         {
+            if(readStopRequested)throw new OperationCanceledException();
             if(identity==null||!usbSafe||session==null)throw new IOException("USB-проверки остановлены.");
             if(!DeviceDiagnostic.Same(identity,await session.Identity()))throw new IOException("USB-цель изменилась до чтения.");
             byte[] bytes=await session.Read(lba,sectors);
             if(bytes.Length!=(long)sectors*512||!DeviceDiagnostic.Same(identity,await session.Identity()))throw new IOException("Размер или USB-цель изменились после чтения.");
             return bytes;
         }
+        stopRead.Enabled=true;
         try
         {
             try
@@ -45,17 +69,20 @@ internal sealed partial class MainWindow
                 Add(DiagnosticState.Confirmed,"Один RK3308 2207:330E; транспорт: "+session.Backend+"; режим: "+session.Mode+". Модель платы не определяется по VID/PID.");
                 usbSafe=session.Mode=="Loader";
             }
-            catch(Exception e){Add(DiagnosticState.Failed,e.Message);}
+            catch(OperationCanceledException){throw;}catch(Exception e){Add(DiagnosticState.Failed,e.Message);}
             if(usbSafe)
             {
                 try
                 {
                     identity=await session!.Identity();
+                    if(!DeviceDiagnostic.Same(expected,identity)||
+                        NodeKey(await Task.Run(WindowsUsbInventory.ScanFast))!=expectedNode)
+                        throw new IOException("USB-цель изменилась после подготовки.");
                     capacity.Text=N(identity.Capacity);
                     usbSafe=DeviceDiagnostic.CanRead(identity);
                     Add(usbSafe?DiagnosticState.Confirmed:DiagnosticState.Failed,identity.Summary()+"\r\n"+DeviceDiagnostic.AddressingNotice(identity)+(usbSafe?"":"\r\nDirect LBA отсутствует."));
                 }
-                catch(Exception e){usbSafe=false;identity=null;Add(DiagnosticState.Failed,e.Message);}
+                catch(OperationCanceledException){throw;}catch(Exception e){usbSafe=false;identity=null;Add(DiagnosticState.Failed,e.Message);}
             }
             else Add(DiagnosticState.Skipped,"Для FlashInfo необходим рабочий Loader; автоматически не загружается.");
             if(usbSafe&&identity!=null)
@@ -68,7 +95,10 @@ internal sealed partial class MainWindow
                     byte[] firstBytes = await ReadChecked(0, sample);
                     var first = DeviceDiagnostic.Samples(firstBytes, await ReadChecked(0, sample));
                     if (first.State == DiagnosticState.Failed)
+                    {
+                        suspectMemory=true;
                         throw new IOException($"Начало LBA 0: {first.Detail} Анализ разметки остановлен.");
+                    }
 
                     byte[] tailA=await ReadChecked(tail,sample),tailB=await ReadChecked(tail,sample);
                     var last = DeviceDiagnostic.Samples(tailA,tailB);
@@ -76,18 +106,19 @@ internal sealed partial class MainWindow
                     if(tailCc)suspectMemory=true;
                     string details = $"Начало LBA 0: {first.Detail}\r\nКонец LBA {tail}: {last.Detail}";
                     if (last.State == DiagnosticState.Failed&&!tailCc)
-                        throw new IOException(details + "\r\nАнализ разметки остановлен.");
+                    {suspectMemory=true;throw new IOException(details + "\r\nАнализ разметки остановлен.");}
                     if(tailCc)details+="\r\nКонец заполнен CC; продолжаем диагностический анализ начала, запись запрещена.";
 
                     prefix = await ReadChecked(0, n);
                     if (!prefix.AsSpan(0, firstBytes.Length).SequenceEqual(firstBytes))
-                        throw new IOException(details + "\r\nНачало большой выборки отличается от коротких чтений. Анализ разметки остановлен.");
+                    {suspectMemory=true;throw new IOException(details + "\r\nНачало большой выборки отличается от коротких чтений. Анализ разметки остановлен.");}
 
-                    var state = tailCc || first.State == DiagnosticState.Warning || last.State == DiagnosticState.Warning
+                    if(ReadComparison.CcSectors(prefix)>0)suspectMemory=true;
+                    var state = suspectMemory || first.State == DiagnosticState.Warning || last.State == DiagnosticState.Warning
                         ? DiagnosticState.Warning : DiagnosticState.Confirmed;
                     Add(state, $"{details}\r\nИсследуемый префикс: {prefix.Length} байт; SHA256 {DeviceDiagnostic.Digest(prefix)}.");
                 }
-                catch(Exception e){usbSafe=false;prefix=null;Add(DiagnosticState.Failed,e.Message);}
+                catch(OperationCanceledException){throw;}catch(Exception e){usbSafe=false;prefix=null;Add(DiagnosticState.Failed,e.Message);}
             }
             else Add(DiagnosticState.Skipped,"Доступ к Flash не подтверждён.");
             if(usbSafe&&identity!=null&&prefix!=null)
@@ -113,7 +144,7 @@ internal sealed partial class MainWindow
                     }
                     Add(gpt.State==GptState.Agreed?DiagnosticState.Confirmed:DiagnosticState.Warning,detail);
                 }
-                catch(Exception e){usbSafe=false;Add(DiagnosticState.Failed,e.Message);}
+                catch(OperationCanceledException){throw;}catch(Exception e){usbSafe=false;Add(DiagnosticState.Failed,e.Message);}
             }
             else Add(DiagnosticState.Skipped,"Чтение не подтверждено.");
             if(prefix!=null&&identity!=null)
@@ -128,7 +159,7 @@ internal sealed partial class MainWindow
                     foreach(var c in candidates)detail+=$"\r\nLBA 0x{c.Lba:X}; SHA256 {c.Sha256}";
                     Add(unique==1?DiagnosticState.Confirmed:unique==0?DiagnosticState.Information:DiagnosticState.Warning,detail+(unique==0?"\r\nPARM не найден в исследованной области; это не ошибка чтения.":"\r\nАбсолютная база LBA не определена."));
                 }
-                catch(Exception e){Add(DiagnosticState.Failed,e.Message);}
+                catch(OperationCanceledException){throw;}catch(Exception e){Add(DiagnosticState.Failed,e.Message);}
                 try
                 {
                     byte[] boot=prefix.AsSpan(0,Math.Min(prefix.Length,4*1024*1024)).ToArray();
@@ -136,7 +167,7 @@ internal sealed partial class MainWindow
                     int valid=result.Count(x=>x.HeaderValid&&x.SectorCrcValid&&x.PayloadState=="CRC32 совпадает");
                     Add(valid>0?DiagnosticState.Confirmed:DiagnosticState.Warning,await Task.Run(()=>BootArea.Inspect(boot)));
                 }
-                catch(Exception e){Add(DiagnosticState.Failed,e.Message);}
+                catch(OperationCanceledException){throw;}catch(Exception e){Add(DiagnosticState.Failed,e.Message);}
             }
             else
             {
@@ -155,13 +186,15 @@ internal sealed partial class MainWindow
                     else{plan.Check(identity);Add(DiagnosticState.Confirmed,"Проверены структура, SHA256 и совпадение заявленного аппаратного профиля. Маркировка платы и работоспособность не проверены.");}
                 }
             }
-            catch(Exception e){Add(DiagnosticState.Failed,e.Message);}
+            catch(OperationCanceledException){throw;}catch(Exception e){Add(DiagnosticState.Failed,e.Message);}
         }
         finally
         {
-            session?.Dispose();
+            session?.Dispose();stopRead.Enabled=false;
             report.SkipUntil(DeviceDiagnosticReport.Total,"Диагностика завершена досрочно.");
-            string text=report.Render();
+            metadata.Add("Cancelled: "+readStopRequested);
+            metadata.Add("Suspect memory after test: "+suspectMemory);
+            string text=string.Join("\r\n",metadata)+"\r\n\r\n"+report.Render();
             lastAdvice=RecoveryHints.Diagnostic(report.Checks);
             using(var file=new FileStream(dest+".partial",FileMode.CreateNew,FileAccess.Write,FileShare.None))
             {
@@ -171,7 +204,7 @@ internal sealed partial class MainWindow
             Append("\r\n"+text+"\r\nОтчёт: "+dest+"\r\n");
             ShowJournal(true);
             SetOutcome($"Диагностика: {report.Checks.Count}/{DeviceDiagnosticReport.Total}. Ошибок: {report.Checks.Count(x=>x.State==DiagnosticState.Failed)}. Предупреждений: {report.Checks.Count(x=>x.State==DiagnosticState.Warning)}.");
-            try{Directory.Delete(temp,true);}catch(Exception e){Append("Не удалось удалить временные файлы диагностики: "+e.Message+"\r\n");}
+            try{Directory.Delete(temp,true);}catch(OperationCanceledException){throw;}catch(Exception e){Append("Не удалось удалить временные файлы диагностики: "+e.Message+"\r\n");}
             InvalidateUsb();
         }
     }

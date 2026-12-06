@@ -88,7 +88,8 @@ internal sealed partial class MainWindow
         var main=Card(device,"Основные проверки","Проверка соединения, памяти, разметки и загрузочной области.");
         var basic=CardActions(main);
         basic.Controls.Add(DeviceButton("Полный отчёт",DiagnoseDevice,primary:true));
-        basic.Controls.Add(Make("Собрать архив (нативный RockUSB)",CollectNativeResearch));
+        nativeResearchAction=Make("Собрать архив (нативный RockUSB)",CollectNativeResearch);
+        basic.Controls.Add(nativeResearchAction);
         basic.Controls.Add(Make("Папка отчётов",OpenReportsFolder));
         var memoryActions=CardActions(Card(device,"Память NAND","Полная карта чтения и идентификаторы памяти. Отчёты сохраняются автоматически."));
         memoryActions.Controls.Add(DeviceButton("Проверить всю память",ScanLogicalMemory,primary:true));
