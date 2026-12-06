@@ -31,6 +31,8 @@ internal sealed partial class MainWindow
         var recovery=Page("Восстановление","");
         var review=Card(recovery,"1. Проверка совместимости","Сопоставить устройство с проверенными данными. Только чтение.");
         CardActions(review).Controls.Add(DeviceButton("Проверить совместимость",CheckCompatibility,primary:true));
+        var donor=Card(recovery,"Кандидат PVCR 6001 → 5001","Сообщается об успешном восстановлении через rkdeveloptool. Сравнить проверенный ZIP с исходным RAW, определить адреса и отличия. Только анализ, без записи.");
+        CardActions(donor).Controls.Add(ForModel(Make("Проверить комплект 6001 для 5001",Review6001For5001)));
         var restore=Card(recovery,"2. Восстановление","Доступно только при наличии проверенного пакета. Перед записью создаётся двойная резервная копия.");
         CardActions(restore).Controls.Add(ForRecovery(DeviceButton("Восстановить устройство",()=>RecoverCore(true),primary:true,recheck:false)));
         CardActions(restore).Controls.Add(ForRecovery(DeviceButton("Восстановить отдельный раздел",()=>RecoverCore(true,true),recheck:false)));
