@@ -66,7 +66,7 @@ internal sealed partial class MainWindow
                 bool methodsAgree=imageA.AsSpan().SequenceEqual(lbaA);
                 bool ccAtBoundary=ReadComparison.CcSectors(imageA)==probeRange.Sectors&&
                     ReadComparison.CcSectors(lbaA)==probeRange.Sectors;
-                if(ccAtBoundary)suspectMemory=true;
+                if(ccAtBoundary||!repeatStable||!methodsAgree)suspectMemory=true;
                 if(!DeviceDiagnostic.Same(identity,await session.Identity()))
                     throw new IOException("USB-цель изменилась во время проверки неизвестного Loader.");
                 if(ccAtBoundary&&repeatStable&&methodsAgree)
