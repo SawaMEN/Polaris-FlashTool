@@ -6,13 +6,14 @@ namespace PolarisFlashTool;
 
 internal sealed partial class MainWindow
 {
-    bool donorPilotAttempted;
-    Task FlashDonor6001To5001()=>FlashDonor6001To5001Core(false);
-    Task PilotDonor6001Misc()=>FlashDonor6001To5001Core(true);
-    async Task FlashDonor6001To5001Core(bool pilot)
+    bool donorWriteAttempted;
+    Task FlashDonor6001To5001()=>FlashDonor6001To5001Core(false,false);
+    Task PilotDonor6001Misc()=>FlashDonor6001To5001Core(true,false);
+    Task ForceDonor6001To5001()=>FlashDonor6001To5001Core(false,true);
+    async Task FlashDonor6001To5001Core(bool pilot,bool force)
     {
-        if(donorPilotAttempted)
-            throw new IOException("Пробная запись уже была запущена в этом процессе. Сначала изучите operation.txt; автоматического повтора нет.");
+        if(donorWriteAttempted)
+            throw new IOException("Донорская запись уже была запущена в этом процессе. Сначала изучите operation.txt; автоматического повтора нет.");
         if(ramRepairWriteLock)
             throw new IOException("В этом процессе проверялась изменённая RAM. Для эксперимента нужен новый сеанс после полного обесточивания и запуска программы.");
         if(SelectedModel()!="PVCR 5001")
@@ -22,8 +23,8 @@ internal sealed partial class MainWindow
         if(activeBackend!=ReadBackend.RockchipCli||(!normalLoader&&!verifiedUsbPlug))
             throw new IOException("Нужен обычный Loader либо USB plug, загруженный этой программой в текущей сессии через Rockusb.");
         var resident=loadedRamChoice??throw new IOException("Нужен RAM Loader, загруженный этой программой в текущем сеансе. Полностью обесточьте плату и войдите в исходный MaskROM через SW3.");
-        if(loadedRamNode==null||(!pilot&&resident!=LoaderCatalog.Choices[0])||
-            (pilot&&resident!=LoaderCatalog.Choices[0]&&resident!=LoaderCatalog.ForumCandidate))
+        if(loadedRamNode==null||(!pilot&&!force&&resident!=LoaderCatalog.Choices[0])||
+            ((pilot||force)&&resident!=LoaderCatalog.Choices[0]&&resident!=LoaderCatalog.ForumCandidate))
             throw new IOException("Для эксперимента не подтверждён поддерживаемый RAM Loader в текущем USB-сеансе.");
         var selected=(Choice:resident,Path:resident==LoaderCatalog.ForumCandidate
             ?localForumLoader??throw new IOException("Файл текущего Loader 2.11.143 недоступен.")
@@ -32,7 +33,11 @@ internal sealed partial class MainWindow
         var writeBlockers=new List<string>();
         if(suspectMemory)writeBlockers.Add("обнаружен участок памяти, заполненный 0xCC; полный резервный дамп не подтверждён");
         if(!DeviceDiagnostic.HasFullAddressing(currentIdentity))writeBlockers.Add(DeviceDiagnostic.AddressingNotice(currentIdentity));
-        if(!pilot&&writeBlockers.Count>0)throw new IOException("Запись заблокирована: "+string.Join("; ",writeBlockers)+".");
+        if(!pilot&&!force&&writeBlockers.Count>0)throw new IOException("Запись заблокирована: "+string.Join("; ",writeBlockers)+".");
+        if(force&&!CliBootState.CanForceDonor6001(true,ReadBackend.RockchipCli,usbMode,cliUsbPlugCandidate,ramRepairWriteLock,resident,currentIdentity))
+            throw new IOException("Принудительная запись: цель, временный Loader или транспорт не подтверждены.");
+        if(force)
+            Append("ПРИНУДИТЕЛЬНАЯ ПРОШИВКА: "+(writeBlockers.Count==0?"риск несовместимости принят оператором отдельно":string.Join("; ",writeBlockers))+". Эти ограничения чтения не блокируют отдельный эксперимент wlx.\r\n");
         if(pilot&&!CliBootState.CanPilotDonorMisc(true,ReadBackend.RockchipCli,usbMode,cliUsbPlugCandidate,ramRepairWriteLock,resident,currentIdentity))
             throw new IOException("Пробная запись misc разрешена только для исследованных сочетаний PVCR 5001, Loader и Capability.");
         var loader=await Task.Run(()=>{using var f=File.OpenRead(selected.Path);return LoaderCatalog.Validate(f,selected.Choice);});
@@ -91,7 +96,9 @@ internal sealed partial class MainWindow
                 throw new IOException("Flash identity изменилась после подключения.");
             if(pilot&&!CliBootState.CanPilotDonorMisc(true,session.Backend,usbMode,cliUsbPlugCandidate,ramRepairWriteLock,resident,identity))
                 throw new IOException("Повторная проверка профиля пробной записи не пройдена.");
-            if(!pilot&&!CliBootState.CanExperimentalWlx(loadedRamUsbPlug,session.Backend,usbMode,cliUsbPlugCandidate,fullAddressing,suspectMemory))
+            if(force&&!CliBootState.CanForceDonor6001(true,session.Backend,usbMode,cliUsbPlugCandidate,ramRepairWriteLock,resident,identity))
+                throw new IOException("Повторная проверка профиля принудительной записи не пройдена.");
+            if(!pilot&&!force&&!CliBootState.CanExperimentalWlx(loadedRamUsbPlug,session.Backend,usbMode,cliUsbPlugCandidate,fullAddressing,suspectMemory))
                 throw new IOException(!fullAddressing
                     ?DeviceDiagnostic.AddressingNotice(identity)+" Экспериментальная запись wlx заблокирована."
                     :"Экспериментальная запись wlx не разрешена для текущего USB-сеанса.");
@@ -142,6 +149,8 @@ internal sealed partial class MainWindow
             Journal("TARGET "+identity.Summary().Replace("\r\n"," | "));
             Journal("GPT "+gpt.State+"; "+PartitionLayout.Format(liveParts).Replace("\r\n"," | "));
             Journal("PPT "+ppt.Replace("\r\n"," | "));
+            Journal("MODE "+(force?"FORCED CROSS-MODEL ALL 8":pilot?"BOUNDED MISC PILOT":"STRICT DONOR ALL 8"));
+            if(force)Journal("FORCED OVERRIDES "+string.Join("; ",writeBlockers));
             Journal("DONOR ZIP SHA256 "+DonorPlugins.Get("PVCR 6001").Sha256);
             Journal("LOADER "+selected.Choice.File+"; resident RAM version was recorded by this application in this USB session.");
             foreach(var item in matched)
@@ -209,7 +218,7 @@ internal sealed partial class MainWindow
                     throw new IOException("Исходные данные изменились перед записью.");
                 await CheckTarget();
                 Journal("PILOT WRITE START misc 0x4000/0x100");
-                donorPilotAttempted=true;writeStarted=true;
+                donorWriteAttempted=true;writeStarted=true;
                 await Run(Target("wlx","misc",image));
                 await CheckTarget();
                 byte[] actual=await Stable(lba,sectors);
@@ -262,36 +271,81 @@ internal sealed partial class MainWindow
                 }
             }
             Journal("PREFIX REPEAT "+(prefixStable?"MATCH":"MISMATCH"));
-            if(!prefixStable&&!Ask("Повторное чтение первых 32 МиБ различается. Это повышает риск. Вы всё равно хотите продолжить экспериментальную запись?"))
-            {SetOutcome("Запись отменена; частичный бэкап сохранён.");return;}
+            if(!prefixStable)
+            {
+                if(force)throw new IOException("Нестабильное чтение до 32 МиБ: транспорт или адресация не подтверждены. Принудительный режим не игнорирует эту ошибку.");
+                if(!Ask("Повторное чтение первых 32 МиБ различается. Это повышает риск. Вы всё равно хотите продолжить экспериментальную запись?"))
+                {SetOutcome("Запись отменена; частичный бэкап сохранён.");return;}
+            }
             string warning=
                 "Будут записаны ВСЕ 8 разделов PVCR 6001 в PVCR 5001 через wlx: uboot, trust, misc, boot, rootfs, recovery, userdata, home.\r\n"+
                 "Полной резервной копии нет: в предыдущих тестах выше 32 МиБ чтение возвращало 0xCC. Частичный файл не позволяет восстановить всю NAND.\r\n"+
                 "В исходном частичном дампе rootfs определялся как EXT, донорский rootfs — SquashFS; DTB boot также отличается. Вы ранее сообщали, что похожая запись через macOS wlx запускала PVCR 5001 с приветствием, но точный SHA256 использованного тогда ZIP не подтверждён.\r\n"+
                 "userdata и home будут заменены. Автоматического erase всей NAND и reboot нет. При обрыве питания устройство может перестать загружаться.";
+            if(force)warning="ПРИНУДИТЕЛЬНЫЙ РЕЖИМ: отсутствующие флаги адресации и известный 0xCC за 32 МиБ не блокируют восемь команд wlx. Это может безвозвратно повредить NAND, включая индивидуальные данные. Обратное чтение за границей может оказаться недоступным. Успех CLI не равен доказанной записи.\r\n\r\n"+warning;
             if(!Ask(warning+"\r\n\r\nПродолжить запись?"))
             {SetOutcome("Запись отменена; частичный бэкап и донорские IMG сохранены.");return;}
-            Journal("OPERATOR CONFIRMED EXPERIMENTAL CROSS-MODEL FLASH OF ALL 8 PARTITIONS");
+            Journal("OPERATOR CONFIRMED "+(force?"FORCED ":"")+"EXPERIMENTAL CROSS-MODEL FLASH OF ALL 8 PARTITIONS");
             operationProgress.Style=ProgressBarStyle.Continuous;
-            int completed=0;
+            int completed=0,fullyVerified=0,partiallyVerified=0,unverified=0;
             foreach(var item in matched)
             {
                 if(readStopRequested)throw new OperationCanceledException("Остановка запрошена. Текущий раздел не начат; предыдущие записи остаются выполненными.");
                 await CheckTarget();
                 string name=Path.GetFileNameWithoutExtension(item.Image.File);
                 string image=Path.Combine(partsDir,item.Image.File);
+                // Hold a read-only file handle across the CLI command; it prevents
+                // local replacement or modification of the verified input on Windows.
+                using var sourceLock=new FileStream(image,FileMode.Open,FileAccess.Read,FileShare.Read);
+                if(sourceLock.Length!=item.Image.Bytes||!Convert.ToHexString(await SHA256.HashDataAsync(sourceLock)).Equals(item.Image.Sha256,StringComparison.OrdinalIgnoreCase))
+                    throw new IOException("IMG изменился перед записью: "+name);
+                sourceLock.Position=0;
+                await CheckTarget();
+                if(readStopRequested)throw new OperationCanceledException();
                 Journal("WRITE START "+name+" LBA=0x"+item.Range.Part.Start.ToString("X")+" sectors="+item.Range.Part.Sectors);
-                writeStarted=true;
-                await Run(Target("wlx",name,image));
+                donorWriteAttempted=true;writeStarted=true;
+                string writeOutput=await Run(Target("wlx",name,image));
+                Journal("WLX OUTPUT "+writeOutput.Replace("\r"," ").Replace("\n"," | "));
                 await CheckTarget();
                 Journal("WLX COMMAND SUCCESS "+name);
+                completed++;
                 uint lba=item.Range.Part.Start,sectors=item.Range.Part.Sectors;
-                if((ulong)lba+sectors<=65536)
+                if(force)
+                {
+                    uint checkedSectors=0,unavailableSectors=0;
+                    while(checkedSectors+unavailableSectors<sectors)
+                    {
+                        if(readStopRequested)throw new OperationCanceledException();
+                        uint offset=checkedSectors+unavailableSectors,address=lba+offset;
+                        uint n=Math.Min(session.ChunkSectors,sectors-offset);
+                        if(address<RamReadLimitProfiles.Boundary)n=Math.Min(n,RamReadLimitProfiles.Boundary-address);
+                        byte[] expectedBytes=new byte[checked((int)n*512)];
+                        await sourceLock.ReadExactlyAsync(expectedBytes);
+                        byte[] actual=await session.Read(address,n);
+                        if(actual.Length!=expectedBytes.Length)
+                            throw new IOException("Неполное обратное чтение "+name+".");
+                        if(actual.AsSpan().SequenceEqual(expectedBytes))checkedSectors+=n;
+                        else if(CliBootState.KnownUnavailableReadback(address,actual,expectedBytes))
+                        {
+                            unavailableSectors+=n;
+                            Journal("READBACK UNAVAILABLE CC "+name+" LBA="+address+" sectors="+n);
+                        }
+                        else
+                            throw new IOException("Обратное чтение отличается от донорского IMG вне подтверждённого случая 0xCC: "+name+" LBA="+address+". Остановлено.");
+                    }
+                    if(checkedSectors==sectors)fullyVerified++;
+                    else if(checkedSectors>0)partiallyVerified++;
+                    else unverified++;
+                    Journal($"READBACK {name}; verified={checkedSectors}; unavailable_cc={unavailableSectors}; total={sectors}");
+                    Append($"{name}: команда wlx завершилась; обратное чтение {checkedSectors:N0}/{sectors:N0} секторов, недоступно (CC) {unavailableSectors:N0}.\r\n");
+                }
+                else if((ulong)lba+sectors<=65536)
                 {
                     byte[] actual=await session.Read(lba,sectors);
                     string digest=Convert.ToHexString(SHA256.HashData(actual));
                     if(!digest.Equals(item.Image.Sha256,StringComparison.OrdinalIgnoreCase))
                         throw new IOException("Обратное чтение не совпало после "+name+". Остановлено; не отключайте питание.");
+                    fullyVerified++;
                     Journal("READBACK VERIFIED "+name+" SHA256="+digest);
                 }
                 else if(name=="rootfs"&&lba<65536)
@@ -302,21 +356,25 @@ internal sealed partial class MainWindow
                     byte[] expectedPrefix=new byte[actual.Length];await source.ReadExactlyAsync(expectedPrefix);
                     if(!actual.AsSpan().SequenceEqual(expectedPrefix))
                         throw new IOException("Доступный префикс rootfs не совпал после записи. Остановлено; не отключайте питание.");
+                    partiallyVerified++;
                     Journal("READBACK PREFIX VERIFIED rootfs "+actual.Length+" bytes; rest unavailable due 0xCC boundary");
                 }
-                else Journal("READBACK NOT AVAILABLE "+name+"; write command only, data above 32 MiB cannot be verified.");
-                completed++;
-                ReportRead((uint)completed,8,"разделов прошито; осталось "+(8-completed));
-                Append($"Прошит {completed}/8: {name}; осталось {8-completed}.\r\n");
+                else
+                {
+                    unverified++;
+                    Journal("READBACK NOT AVAILABLE "+name+"; write command only, data above 32 MiB cannot be verified.");
+                }
+                ReportRead((uint)completed,8,"команд записи завершено; осталось "+(8-completed));
+                Append($"Команд wlx завершено {completed}/8: {name}; осталось {8-completed}.\r\n");
             }
             await CheckTarget();
             string after=await Run(Target("ppt"));
             if(!after.Contains("Partition Info(GPT)",StringComparison.OrdinalIgnoreCase))
                 throw new IOException("После записи rkdeveloptool не подтвердил GPT. Не перезагружайте устройство.");
             Journal("POST-WRITE PPT OK");
-            Journal("ALL 8 WLX COMMANDS COMPLETED; NO REBOOT");
-            Append("Все 8 команд wlx завершились успешно. Четыре малых раздела и доступный префикс rootfs прошли обратное чтение. Остальные данные не проверены из-за границы 32 МиБ.\r\n");
-            SetOutcome("Запись завершена. Не отключайте питание до сохранения журнала. Перезагрузка не выполнялась.");
+            Journal($"ALL 8 WLX COMMANDS COMPLETED; VERIFIED={fullyVerified}; PARTIAL={partiallyVerified}; UNVERIFIED={unverified}; NO REBOOT");
+            Append($"Все 8 команд wlx завершились без ошибки CLI. Полностью подтверждено чтением: {fullyVerified}/8; частично: {partiallyVerified}; без подтверждения: {unverified}.\r\n");
+            SetOutcome(fullyVerified==8?"Все 8 разделов подтверждены обратным чтением. Перезагрузка не выполнялась.":"Все 8 команд записи завершены; часть данных не подтверждена. Перезагрузка не выполнялась.");
             ShowJournal(true);
         }
         catch

@@ -30,6 +30,19 @@ internal static class CliBootState
         ((choice==LoaderCatalog.Choices[0]&&Convert.ToHexString(identity.Capabilities.Raw)=="2302000000000000")||
          (choice==LoaderCatalog.ForumCandidate&&Convert.ToHexString(identity.Capabilities.Raw)=="330E000000000000"));
     internal static bool IsPilotRange(string name,uint lba,uint sectors)=>name=="misc"&&lba==0x4000&&sectors==0x100;
+    // Explicit, destructive cross-model experiment. Missing optional read
+    // capability flags and CC beyond 32 MiB are not write-command proof.
+    // This exception is not shared with generic or permanent-loader writes.
+    internal static bool CanForceDonor6001(bool sameSessionRamLoader,ReadBackend backend,string? mode,bool candidate,
+        bool ramRepairWriteLock,LoaderChoice choice,RecoveryIdentity identity)=>
+        sameSessionRamLoader&&!ramRepairWriteLock&&backend==ReadBackend.RockchipCli&&CanRead(mode,candidate)&&
+        (choice==LoaderCatalog.Choices[0]||choice==LoaderCatalog.ForumCandidate)&&
+        identity.Capacity==950272&&identity.FlashId.Equals("98DC902676",StringComparison.OrdinalIgnoreCase)&&
+        identity.ChipInfo.Equals("38303333FFFFFFFFFFFFFFFFFFFFFFFF",StringComparison.OrdinalIgnoreCase)&&
+        DeviceDiagnostic.CanRead(identity);
+    internal static bool KnownUnavailableReadback(uint lba,byte[] actual,byte[] expected)=>
+        lba>=RamReadLimitProfiles.Boundary&&actual.Length>0&&actual.Length==expected.Length&&
+        actual.AsSpan().IndexOfAnyExcept((byte)0xcc)<0&&!actual.AsSpan().SequenceEqual(expected);
     internal static string DownloadResult(string output)
     {
         if(Regex.IsMatch(output,@"(?im)\bskip(?:ped)?\b"))return "skip";
@@ -66,6 +79,22 @@ internal static class CliBootState
             CanPilotDonorMisc(true,ReadBackend.RockchipCli,"Loader",false,false,LoaderCatalog.Choices[0],id)||
             !IsPilotRange("misc",0x4000,0x100)||IsPilotRange("boot",0x4000,0x100)||IsPilotRange("misc",0x4000,0x101))
             throw new Exception("Bounded donor pilot policy");
+        if(!CanForceDonor6001(true,ReadBackend.RockchipCli,"MaskROM",true,false,LoaderCatalog.ForumCandidate,id)||
+            !CanForceDonor6001(true,ReadBackend.RockchipCli,"Loader",false,false,LoaderCatalog.Choices[0],id)||
+            CanForceDonor6001(false,ReadBackend.RockchipCli,"Loader",false,false,LoaderCatalog.Choices[0],id)||
+            CanForceDonor6001(true,ReadBackend.RockchipCli,"MaskROM",false,false,LoaderCatalog.Choices[0],id)||
+            CanForceDonor6001(true,ReadBackend.LibUsb,"Loader",false,false,LoaderCatalog.Choices[0],id)||
+            CanForceDonor6001(true,ReadBackend.RockchipCli,"Loader",false,true,LoaderCatalog.Choices[0],id)||
+            CanForceDonor6001(true,ReadBackend.RockchipCli,"Loader",false,false,LoaderCatalog.Choices[1],id)||
+            CanForceDonor6001(true,ReadBackend.RockchipCli,"Loader",false,false,LoaderCatalog.Choices[0],id with { Capacity=1 })||
+            CanForceDonor6001(true,ReadBackend.RockchipCli,"Loader",false,false,LoaderCatalog.Choices[0],id with { FlashId="0000000000" })||
+            CanForceDonor6001(true,ReadBackend.RockchipCli,"Loader",false,false,LoaderCatalog.Choices[0],id with { Capabilities=new LoaderCapabilities(new byte[8]) }))
+            throw new Exception("Explicit forced donor policy");
+        byte[] cc=new byte[512],different=new byte[512];Array.Fill(cc,(byte)0xcc);
+        if(!KnownUnavailableReadback(65536,cc,different)||KnownUnavailableReadback(65535,cc,different)||
+            KnownUnavailableReadback(65536,cc,cc)||KnownUnavailableReadback(65536,cc,new byte[1])||
+            KnownUnavailableReadback(65536,different,cc))
+            throw new Exception("Forced donor readback policy");
         if(DownloadResult("Download boot...skip\r\n")!="skip"||DownloadResult("Download boot...\r\nDownload boot ok.\r\n")!="ok")
             throw new Exception("RAM download result");
         bool rejected=false;try{DownloadResult("ExitCode: 0");}catch(IOException){rejected=true;}
