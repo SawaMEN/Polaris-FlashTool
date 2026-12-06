@@ -2,7 +2,7 @@ using System.Security.Cryptography;
 using System.Text;
 namespace PolarisFlashTool;
 
-internal enum FileAction { None, SplitGpt, UnpackRockchip, ExpandSparse }
+internal enum FileAction { None, SplitGpt, UnpackRockchip, ExpandSparse, ExportDiagnostic }
 internal enum InputKind { Rockchip, Sparse, Parm, ParameterText, AndroidBoot, SquashFs, Ext, Zip, Gzip, Raw, Unknown }
 internal sealed record FileAnalysisResult(string Format,FileAction Action,string Report);
 internal static class FileAnalysis
@@ -82,7 +82,8 @@ internal static class FileAnalysis
                 if(sectors>=68)
                 {
                     var gpt=await PartitionLayout.AssessGpt(sectors,Read);text.AppendLine(gpt.Detail);
-                    if(gpt.State==GptState.Agreed&&trailing<RawImageGuard.PaddingThreshold)action=FileAction.SplitGpt;
+                    if(gpt.State==GptState.Agreed&&trailing<RawImageGuard.PaddingThreshold&&!path.EndsWith(".partial",StringComparison.OrdinalIgnoreCase))action=FileAction.SplitGpt;
+                    else if(gpt.State is GptState.Agreed or GptState.SingleCopy){action=FileAction.ExportDiagnostic;text.AppendLine(DiagnosticDump.Summary(await DiagnosticDump.Inspect(stream)));}
                 }
                 stream.Position=0;
                 if(stream.Length>=2048)

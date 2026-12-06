@@ -1,5 +1,7 @@
 namespace PolarisFlashTool;
 
+internal sealed class SuspectPaddingException():IOException("Подозрительный хвост 0xCC (не менее 1 МиБ). Образ не подтверждён; запись запрещена.");
+
 internal static class RawImageGuard
 {
     // Reject known wrappers, not arbitrary partition signatures (e.g. ANDROID!, LOADER).
@@ -51,7 +53,7 @@ internal static class RawImageGuard
                 source.ReadExactly(buffer);
                 if(buffer.AsSpan().IndexOfAnyExcept((byte)0xcc)>=0)return;
             }
-            throw new IOException("Подозрительный хвост 0xCC (не менее 1 МиБ). Образ не подтверждён; запись запрещена.");
+            throw new SuspectPaddingException();
         }
         finally{source.Position=original;}
     }

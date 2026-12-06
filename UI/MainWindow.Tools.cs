@@ -85,7 +85,7 @@ internal sealed partial class MainWindow
         var files=Page("Анализ файлов","Все операции на этой странице выполняются на компьютере, без записи в устройство.");
         var auto=Card(files,"Открыть файл","Выберите IMG, BIN, RAW, Sparse или Parameter. Программа определит формат, покажет отчёт и предложит доступное действие: извлечение разделов, распаковку или преобразование.");
         CardActions(auto).Controls.Add(Primary("Открыть и проверить файл",AnalyzeFileAuto));
-        Group(files,"Сравнение с каталогами",("Сравнить полный дамп",()=>CompareCapture(true)),("Сравнить извлечённые разделы",()=>CompareCapture(false)));
+        Group(files,"Сравнение с каталогами",("Сравнить два RAW-дампа",CompareRawDiagnostics),("Сравнить полный дамп с каталогами",()=>CompareCapture(true)),("Сравнить извлечённые разделы",()=>CompareCapture(false)));
 
         var expert=Page("Для специалистов","Низкоуровневые операции. Не все форматы поддерживаются каждым Loader. Подтверждение записи остаётся обязательным.");
         Group(expert,"Разметка Parameter и GPT",("Проверить текст Parameter",InspectOfflineParameter),("Найти Parameter в дампе",FindParameterInDump),("Извлечь разделы по Parameter",SplitParameterDump),("Создать файлы ремонта GPT",ExportGptRepair));
@@ -161,7 +161,7 @@ internal sealed partial class MainWindow
 
     async Task AnalyzeFileAuto()
     {
-        using var select=new OpenFileDialog{Title="Выберите файл для анализа",Filter="Образы и Parameter|*.img;*.bin;*.raw;*.sparse;*.txt;*.parameter|Все файлы|*.*"};
+        using var select=new OpenFileDialog{Title="Выберите файл для анализа",Filter="Образы и Parameter|*.img;*.bin;*.raw;*.partial;*.sparse;*.txt;*.parameter|Все файлы|*.*"};
         if(select.ShowDialog(this)!=DialogResult.OK){SetOutcome("Анализ отменён.");return;}
         string path=select.FileName;
         status.Text="Определение формата и проверка SHA-256…";
@@ -179,7 +179,7 @@ internal sealed partial class MainWindow
         var actions=Flow();bool execute=false;
         if(result.Action!=FileAction.None)
         {
-            string label=result.Action switch{FileAction.SplitGpt=>"Извлечь разделы",FileAction.UnpackRockchip=>"Распаковать контейнер",FileAction.ExpandSparse=>"Создать RAW",_=>throw new InvalidOperationException()};
+            string label=result.Action switch{FileAction.SplitGpt=>"Извлечь разделы",FileAction.UnpackRockchip=>"Распаковать контейнер",FileAction.ExpandSparse=>"Создать RAW",FileAction.ExportDiagnostic=>"Сохранить доступные части (диагностика)",_=>throw new InvalidOperationException()};
             var next=StyledButton(label,true);
             next.Click+=(_,_)=>{execute=true;dialog.Close();};
             actions.Controls.Add(next);
@@ -205,6 +205,7 @@ internal sealed partial class MainWindow
         switch(result.Action)
         {
             case FileAction.SplitGpt:await SplitExistingDump(path);break;
+            case FileAction.ExportDiagnostic:await ExportDiagnosticParts(path);break;
             case FileAction.UnpackRockchip:await ExtractRockchip(path);break;
             case FileAction.ExpandSparse:await ConvertSparse(path);break;
         }
@@ -230,5 +231,32 @@ internal sealed partial class MainWindow
         });
         Append("Parameter: проверка объявленных границ, не абсолютных адресов.\r\n"+report+"\r\n");
         SetOutcome("Parameter проверен.");ShowJournal(true);
+    }
+
+    async Task ExportDiagnosticParts(string path)
+    {
+        using var folder=new FolderBrowserDialog{Description="Папка для диагностических данных (не для записи)"};
+        if(folder.ShowDialog(this)!=DialogResult.OK){SetOutcome("Извлечение отменено.");return;}
+        string dir=Path.Combine(folder.SelectedPath,"diagnostic-"+Guid.NewGuid().ToString("N"));
+        Append(await Task.Run(()=>DiagnosticDump.Export(path,dir,s=>Append(s+"\r\n")))+"\r\n");
+        SetOutcome("Диагностические части сохранены. Не для прошивки.");
+    }
+    async Task CompareRawDiagnostics()
+    {
+        using var select=new OpenFileDialog{Title="Первый RAW",Filter="RAW|*.img;*.bin;*.raw;*.partial|Все файлы|*.*"};
+        if(select.ShowDialog(this)!=DialogResult.OK)return;
+        string left=select.FileName;select.Title="Второй RAW";
+        if(select.ShowDialog(this)!=DialogResult.OK)return;
+        string right=select.FileName;
+        if(Path.GetFullPath(left).Equals(Path.GetFullPath(right),StringComparison.OrdinalIgnoreCase))throw new IOException("Выберите разные файлы.");
+        string report=await Task.Run(()=>DiagnosticDump.Compare(left,right,s=>Append(s+"\r\n")));
+        Append(report+"\r\n");ShowJournal(true);
+        using var save=new SaveFileDialog{Title="Сохранить отчёт сравнения",Filter="Текст|*.txt",FileName="dump-comparison.txt"};
+        if(save.ShowDialog(this)==DialogResult.OK)
+        {
+            using var output=new FileStream(save.FileName,FileMode.CreateNew,FileAccess.Write,FileShare.None);
+            using var writer=new StreamWriter(output);writer.Write(report);
+        }
+        SetOutcome("Сравнение завершено.");
     }
 }

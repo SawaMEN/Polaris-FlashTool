@@ -107,7 +107,8 @@ internal static class NativeCapture
             verifySeconds=timer.Elapsed.TotalSeconds;
             journal("PASS 2 SHA256 "+secondHash+"\r\nDISK SHA256 "+diskHash);
             // Two identical reads may still return a transport fill pattern.
-            using(var check=File.OpenRead(partial))RawImageGuard.RejectPadding(check);
+            try{using var check=File.OpenRead(partial);RawImageGuard.RejectPadding(check);}
+            catch(SuspectPaddingException){journal($"BOTH PASSES COMPLETE; DATA SUSPECT; read {readSeconds:F1}s; verify {verifySeconds:F1}s; SHA256 {firstHash}");throw;}
             File.Move(partial,final);
         }
         catch

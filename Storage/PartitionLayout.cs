@@ -11,7 +11,7 @@ internal sealed record LayoutPartition(string Name,uint Start,uint Sectors,strin
     public ulong End => (ulong)Start+Sectors;
 }
 internal enum GptState { Agreed, SingleCopy, Conflict, NotFound }
-internal sealed record GptAssessment(GptState State,string Detail);
+internal sealed record GptAssessment(GptState State,string Detail,IReadOnlyList<LayoutPartition>? DiagnosticPartitions=null);
 internal static class PartitionLayout
 {
     const int Sector=512;
@@ -130,7 +130,8 @@ internal static class PartitionLayout
         }
         else b.AppendLine("Нет подтверждённой GPT. Возможна другая разметка (Rockchip Parameter / MTD), пустая память или повреждение. Не создавать GPT автоматически.");
         b.AppendLine("Диагностика только читает. Не подтверждает совместимость прошивки, целостность файловых систем или загрузчика.");
-        return new(state,b.ToString());
+        // Diagnostic callers may inspect one CRC-valid table, never use this to authorize writes.
+        return new(state,b.ToString(),(primary.Data??backup.Data)?.Partitions);
     }
     // Export only if both GPT copies agree. No conversion of mtdparts offsets.
     public static async Task<IReadOnlyList<LayoutPartition>> ReadConfirmedGpt(uint capacity,Func<uint,uint,Task<byte[]>> read)
@@ -237,6 +238,7 @@ internal static class PartitionLayout
         if(ReadConfirmedGpt(cap,Read).GetAwaiter().GetResult().Single().Start!=40)throw new Exception("GPT export layout");
         primary[16]^=1;
         if(!Inspect().Contains("Одна корректная копия"))throw new Exception("GPT fallback");
+        if(AssessGpt(cap,Read).GetAwaiter().GetResult().DiagnosticPartitions?.Single().Start!=40)throw new Exception("Diagnostic GPT fallback");
         var repair=BuildGptRepair(cap,Read).GetAwaiter().GetResult();
         if(repair.Count!=2||repair[0].Lba!=2||repair[1].Lba!=1)throw new Exception("GPT repair ranges");
         primary=repair[1].Data;
@@ -249,6 +251,7 @@ internal static class PartitionLayout
         primary=HeaderBytes(1,199,2,table);
         W64(other,40,50);backup=HeaderBytes(199,1,167,other);
         if(!Inspect().Contains("КОНФЛИКТ"))throw new Exception("GPT disagreement");
+        if(AssessGpt(cap,Read).GetAwaiter().GetResult().DiagnosticPartitions!=null)throw new Exception("Conflicting diagnostic GPT");
         other[1]^=1;table[1]^=1;
         if(!Inspect().Contains("Нет подтверждённой GPT"))throw new Exception("GPT CRC rejection");
         var list=ParseParameter("CMDLINE: console=ttyS0 mtdparts=rk29xxnand:0x10@0x20(boot),-@0x30(userdata:grow)\n",128);

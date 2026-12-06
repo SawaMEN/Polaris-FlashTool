@@ -93,6 +93,15 @@ internal sealed partial class MainWindow
             BackupRecord.Create(dir,model,initial,session.Backend,result);
             Append($"Два прохода и файл совпадают. SHA256: {result.Sha256}\r\nРазмер: {result.Bytes:N0} байт.\r\nЧтение: {result.ReadSeconds:F1} с; повторная проверка: {result.VerifySeconds:F1} с.\r\nДамп: {dir}\r\n");
         }
+        catch(SuspectPaddingException)
+        {
+            // Two complete matching reads, but rejected content: keep the original partial file.
+            suspectMemory=true;stopRead.Enabled=false;
+            Append("Два прохода совпали, но обнаружен заполнитель CC. Сохраняем доступные части для диагностики.\r\n");
+            try{Append(await Task.Run(()=>DiagnosticDump.Export(Path.Combine(dir,"full-dump.img.partial"),Path.Combine(dir,"diagnostic-parts"),s=>Append(s+"\r\n")))+"\r\n");}
+            catch(Exception e) when(e is IOException or UnauthorizedAccessException){Append("Диагностическое извлечение недоступно: "+e.Message+"\r\n");}
+            SetOutcome("Чтение завершено, дамп непригоден для записи. Сохранён .partial.");ShowJournal(true);return;
+        }
         finally
         {
             stopRead.Enabled=false;InvalidateUsb();
