@@ -26,7 +26,7 @@ internal sealed class RockUsbRamProtocol(IRockUsbBulk io)
         io.Send(Packet(0x17,tag,address,checked((ushort)length),true));
         byte[] data=io.Receive(length);
         if(data.Length!=length)throw new IOException($"RockUSB READ_SDRAM returned {data.Length}/{length} bytes.");
-        CheckStatus(io.Receive(13),tag);
+        CheckStatus(io.Receive(13),tag,length);
         return data;
     }
 
@@ -95,12 +95,15 @@ internal sealed class RockUsbRamProtocol(IRockUsbBulk io)
 
     static uint NewTag()=>BinaryPrimitives.ReadUInt32LittleEndian(RandomNumberGenerator.GetBytes(4));
 
-    static void CheckStatus(byte[] status,uint tag)
+    static void CheckStatus(byte[] status,uint tag,int completeReadBytes=0)
     {
         if(status.Length!=13||BinaryPrimitives.ReadUInt32LittleEndian(status)!=CswSignature||
-            BinaryPrimitives.ReadUInt32LittleEndian(status.AsSpan(4))!=tag||status[12]!=0||
-            BinaryPrimitives.ReadUInt32LittleEndian(status.AsSpan(8))!=0)
+            BinaryPrimitives.ReadUInt32LittleEndian(status.AsSpan(4))!=tag||status[12]!=0)
             throw new IOException("RockUSB SDRAM command returned an invalid status packet.");
+        uint residue=BinaryPrimitives.ReadUInt32LittleEndian(status.AsSpan(8));
+        if(residue!=0&&!(completeReadBytes>0&&
+            BinaryPrimitives.ReadUInt32BigEndian(status.AsSpan(8))==(uint)completeReadBytes))
+            throw new IOException("RockUSB SDRAM command returned an invalid residue.");
     }
 
     internal static void SelfTest()
