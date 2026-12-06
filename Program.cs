@@ -82,6 +82,7 @@ internal sealed partial class MainWindow : Form
     readonly ComboBox loaderSelect=new(){DropDownStyle=ComboBoxStyle.DropDownList,Width=340};
     readonly CheckBox autoLoaderSelect=new(){Text="Автоматически подбирать Loader по модели",AutoSize=true,Checked=true};
     readonly HashSet<string> rejectedAutomaticLoaders=new(StringComparer.OrdinalIgnoreCase);
+    bool updatingLoaderSelection;
     readonly ComboBox modelSelect=new(){DropDownStyle=ComboBoxStyle.DropDownList,Width=170};
     string SelectedModel()=>modelSelect.SelectedItem as string??throw new IOException("Сначала выберите модель Polaris.");
     readonly TextBox start = new() { Text="0x0", Width=110 };
