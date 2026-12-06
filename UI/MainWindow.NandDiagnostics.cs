@@ -32,9 +32,9 @@ internal sealed partial class MainWindow
         readStopRequested=false;stopRead.Enabled=true;
 
         string temp=Path.Combine(Path.GetTempPath(),"Polaris-ram-limit-"+Guid.NewGuid().ToString("N"));
-        Directory.CreateDirectory(temp);
         try
         {
+            Directory.CreateDirectory(temp);
             using var session=await OpenReadTransport(temp,activeBackend,false,true);
             var identity=await session.Identity();
             if(!DeviceDiagnostic.Same(expected,identity)||!DeviceDiagnostic.CanRead(identity))
