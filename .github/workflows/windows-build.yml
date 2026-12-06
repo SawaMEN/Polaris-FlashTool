@@ -9,7 +9,26 @@ on:
         type: boolean
         default: false
 jobs:
+  filesystem-reader:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.source_ref }}
+          lfs: false
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '8.0.x'
+      - name: Test production readers on Linux-generated EXT images
+        shell: bash
+        run: |
+          command -v mke2fs
+          command -v debugfs
+          bash tests/FilesystemReader/fixtures.sh
   build:
+    needs: filesystem-reader
     runs-on: windows-latest
     timeout-minutes: 35
     steps:

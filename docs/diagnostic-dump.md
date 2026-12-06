@@ -11,3 +11,7 @@ Combines the old boundary and size probes into one deterministic plan, with two 
 ## 0.42.2 filesystem browsing
 
 The existing read-only EXT reader now supports a bounded subset of EXT3/4: 32/64-byte group descriptors, extent leaves and indexed trees, sparse files and unwritten extents. Unsupported features, dirty/recovery-required superblocks, malformed ranges and truncated images are rejected. No metadata checksum verification, journal replay, encryption, inline data or repair. The local image analyzer opens the same file browser as donor images, without plugins or another source picker. No filesystem operations write to NAND. Added synthetic regression tests for extent trees, holes, unwritten extents and malformed ranges. Real EXT4 fixture validation and hardware test remain required.
+
+## 0.42.3 compatibility and real filesystem tests
+
+The 0.42.2 Windows full-runtime test failed because an existing non-journaled donor EXT2 was not marked clean. Preserve its bounded read-only access with an explicit unclean label, while still rejecting filesystems reporting errors, unsupported features or requiring journal recovery. Extract donor handling into its own source file so the same production reader can compile in a small cross-platform test project. The Linux prerequisite job constructs genuine EXT2/3/4 images with mke2fs, compares regular file bytes including sparse data and checks unsupported, dirty/recovery and truncated images. Synthetic tests and existing Windows donor tests remain required. Test fixtures are temporary and not embedded in the EXE.

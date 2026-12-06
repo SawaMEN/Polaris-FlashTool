@@ -91,12 +91,17 @@ internal sealed class ExtReader:FirmwareFileSystem
         // Conservative supported subset: no recovery, meta_bg, bigalloc, inline
         // data, encryption, compression, external journal, or casefold.
         Need((compat&~0x3cu)==0&&(incompat&~0x2c2u)==0&&(ro&~0x47bu)==0,"Неподдерживаемые возможности EXT или требуется восстановление журнала.");
-        Need((H(h,58)&1)!=0&&(H(h,58)&2)==0,"EXT не помечена чистой. Восстановление журнала не выполняется.");
+        ushort state=H(h,58);
+        bool clean=(state&1)!=0&&(state&2)==0;
+        bool journal=(compat&4)!=0;
+        // Keep the historical read-only EXT2 path for non-journaled images
+        // not marked clean; never replay a journal or bypass recovery features.
+        Need(clean||(!journal&&!extents&&!wide&&(state&~1)==0),"EXT не помечена чистой или содержит ошибки. Восстановление журнала не выполняется.");
         bs=1024<<(int)shift;blocks=U(h,4)|(wide?(ulong)U(h,336)<<32:0UL);
         inodes=U(h,0);first=U(h,20);perGroup=U(h,32);perInode=U(h,40);
         inodeSize=rev==0?128:H(h,88);
         descriptorSize=wide?H(h,254):32;
-        format=extents||wide?"EXT4 (read-only subset)":(compat&4)!=0?"EXT3 (read-only)":"EXT2";
+        format=extents||wide?"EXT4 (read-only subset)":journal?"EXT3 (read-only)":clean?"EXT2":"EXT2 (не помечена чистой; только чтение)";
         Need(first==(bs==1024?1u:0u)&&blocks>first&&inodes>=2&&perGroup>0&&perInode>0&&inodeSize>=128&&inodeSize<=bs&&bs%inodeSize==0&&
             descriptorSize>=32&&descriptorSize<=bs&&bs%descriptorSize==0&&(!wide||descriptorSize>=64)&&blocks<=(ulong)Limit/(uint)bs,"Некорректная геометрия EXT или образ обрезан.");
         Limit=checked((long)(blocks*(uint)bs));
@@ -242,6 +247,13 @@ internal sealed class ExtReader:FirmwareFileSystem
         bool dirtyRejected=false;
         try{using var reader=new ExtReader(new MemoryStream(image));}catch(InvalidDataException){dirtyRejected=true;}
         if(!dirtyRejected)throw new Exception("Journal recovery accepted");
+        W(sb+96,2);W(sb+92,0);W(sb+100,0);S(sb+58,0);
+        using(var reader=new ExtReader(new MemoryStream(image)))
+            if(!reader.Format.Contains("не помечена чистой"))throw new Exception("Legacy EXT2 state");
+        W(sb+92,4);
+        bool dirtyJournal=false;
+        try{using var reader=new ExtReader(new MemoryStream(image));}catch(InvalidDataException){dirtyJournal=true;}
+        if(!dirtyJournal)throw new Exception("Unclean journaled filesystem accepted");
     }
     protected override byte[] Content(FirmwareFile file)=>Data(file.Id,file.Size);
     protected override IEnumerable<(string Name,ulong Id)> Children(ulong id)
@@ -373,67 +385,3 @@ internal sealed class SquashReader:FirmwareFileSystem
     }
 }
 
-internal static class FirmwareImage
-{
-    // Stage only the chosen image, never an archive member name as a disk path.
-    public static FirmwareFileSystem OpenDonor(EmbeddedTools assets,string model,string part,string path)
-    {
-        if(part is not ("rootfs" or "home" or "userdata"))throw new IOException("Неизвестный раздел.");
-        string key=Models.DirectoryName(model),dir=Models.DirectoryFor(assets.Donors,model),name=part+".img";
-        var catalog=DonorArchive.Load(Path.Combine(dir,"catalog.json"),model);
-        var item=catalog.Entries.Single(e=>e.File==name);
-        if(new DriveInfo(Path.GetPathRoot(Path.GetFullPath(path))!).AvailableFreeSpace<item.Bytes+1048576)throw new IOException("Недостаточно места для временного IMG.");
-        bool created=false;
-        try
-        {
-            using(var zip=ZipFile.OpenRead(DonorPlugins.Require(assets,model)))
-            {
-                var members=zip.Entries.Where(e=>e.FullName==name).ToArray();
-                if(members.Length!=1||members[0].Length!=item.Bytes)throw new IOException("Образ не соответствует каталогу.");
-                using var source=members[0].Open();using var output=new FileStream(path,FileMode.CreateNew,FileAccess.Write,FileShare.None);
-                created=true;
-                using var hash=IncrementalHash.CreateHash(HashAlgorithmName.SHA256);byte[] buf=new byte[65536];long left=item.Bytes;
-                while(left>0){int n=source.Read(buf,0,(int)Math.Min(left,buf.Length));if(n<=0)throw new IOException("Неполный IMG.");output.Write(buf,0,n);hash.AppendData(buf,0,n);left-=n;}
-                if(source.ReadByte()!=-1||!Convert.ToHexString(hash.GetHashAndReset()).Equals(item.Sha256,StringComparison.OrdinalIgnoreCase))throw new IOException("SHA-256 IMG не совпадает.");
-                output.Flush(true);
-            }
-            return FirmwareFileSystem.Open(path);
-        }
-        catch
-        {
-            if(created)
-            {
-                try{File.Delete(path);}
-                catch(Exception e) when(e is IOException or UnauthorizedAccessException){}
-            }
-            throw;
-        }
-    }
-    public static string Digest(byte[] data)=>Convert.ToHexString(SHA256.HashData(data)).ToLowerInvariant();
-    public static void FullTest(EmbeddedTools assets)
-    {
-        string dir=Path.Combine(Path.GetTempPath(),"Polaris-fs-test-"+Guid.NewGuid().ToString("N"));Directory.CreateDirectory(dir);
-        try
-        {
-            foreach(string model in new[]{"PVCR 5004","PVCR 6001"})
-            foreach(string part in new[]{"rootfs","home","userdata"})
-            {
-                string path=Path.Combine(dir,"image.img");
-                using(var fs=OpenDonor(assets,model,part,path))
-                {
-                    var files=fs.List();if(files.Count<2)throw new Exception("Empty filesystem");
-                    string? target=part=="rootfs"?"/etc/fstab":part=="home"?"/robot/program/bin/start.sh":null;
-                    if(target!=null)
-                    {
-                        string hash=Digest(fs.Read(files.Single(e=>e.Path==target)));
-                        string expected=part=="rootfs"?"fe69d54213a3d9f876bddf71b68ffc1170657c8c8d75961110d197777ba87685":
-                            model=="PVCR 5004"?"8d1b6ce62911410587cf36f387b8c6c699d8c243f714764437efc064107ff7ed":"679b7c403e686c7b14598fadf4500eae6faa62ebe44652002b6025aba01c629c";
-                        if(hash!=expected)throw new Exception("Donor filesystem SHA mismatch "+model+" "+part);
-                    }
-                }
-                File.Delete(path);
-            }
-        }
-        finally{Directory.Delete(dir,true);}
-    }
-}
