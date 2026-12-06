@@ -25,8 +25,29 @@ internal sealed partial class MainWindow
             var backend=ReadTransportSelector.Select(devices);
             var descriptor=await Task.Run(()=>{using var transport=LibUsbTransport.OpenFor(backend,LibUsbPath,descriptorOnly:true);return (transport.IsMaskrom,transport.IsUsbPlugCandidate);});
             usbMode=descriptor.IsMaskrom?"MaskROM":"Loader";cliUsbPlugCandidate=descriptor.IsUsbPlugCandidate;
+            if(backend==ReadBackend.LibUsb&&descriptor.IsMaskrom&&!cliUsbPlugCandidate)
+            {
+                // A raw MaskROM descriptor is not conclusive on this hardware.
+                // Try read-only identity before considering any RAM download.
+                try
+                {
+                    var found=await Task.Run(()=>{
+                        using var transport=LibUsbTransport.OpenReadProbe(LibUsbPath);
+                        Append(transport.DescriptorSummary+"\r\n");
+                        var id=NativeFlashIdentity.Read(new RockUsbProtocol(transport));
+                        ReadTransportSelector.CheckNode(devices[0],WindowsUsbInventory.ScanFast());
+                        return id;
+                    });
+                    cliUsbPlugCandidate=true;
+                    Append("USB plug подтверждён ответом RockUSB через libusb, повторная загрузка не нужна.\r\n"+found.Summary()+"\r\n");
+                }
+                catch(Exception e) when(e is IOException or InvalidDataException or System.ComponentModel.Win32Exception)
+                {
+                    Append("Проба USB plug не подтвердила доступ: "+e.Message+". Исходный MaskROM не доказан.\r\n");
+                }
+            }
             usbStatus.Text="USB: "+backend+" / "+usbMode+(cliUsbPlugCandidate?" (USB plug, требуется проверка чтения)":"");
-            Append("Режим по USB descriptor: "+usbMode+(cliUsbPlugCandidate?"; SerialNo=rockchip, кандидат только для чтения":"")+". LocationID CLI и доступ к Flash не подтверждены.\r\n");
+            Append("Режим по USB descriptor: "+usbMode+(cliUsbPlugCandidate?"; USB plug, кандидат только для чтения":"")+". LocationID CLI и доступ к Flash не подтверждены.\r\n");
         }
         else await Identify();
     }
@@ -131,6 +152,45 @@ internal sealed partial class MainWindow
             Append(result=="skip"?"CLI пропустил передачу Loader (skip). Проверяем текущее состояние, повторной передачи нет.\r\n":"CLI подтвердил передачу Loader; доступ к Flash ещё не подтверждён.\r\n");
         }
     }
+    async Task<IReadOnlyList<WindowsUsbDevice>> StableUsbNodes()
+    {
+        string? previous=null;int stable=0;
+        for(int i=0;i<24;i++)
+        {
+            var nodes=await Task.Run(WindowsUsbInventory.ScanFast);
+            if(nodes.Count>1)throw new IOException("Несколько RK3308, автоматическое подключение остановлено.");
+            string key=NodeKey(nodes);
+            stable=nodes.Count==1&&nodes[0].Ready?(key==previous?stable+1:1):0;
+            previous=key;
+            if(stable>=3)return nodes;
+            await Task.Delay(500);
+        }
+        throw new IOException("USB не стабилизировался после смены драйвера или Loader.");
+    }
+    async Task<IReadOnlyList<WindowsUsbDevice>> EnsureLibUsbDriver(IReadOnlyList<WindowsUsbDevice> nodes)
+    {
+        if(nodes.Count!=1)throw new IOException("Подключите один RK3308.");
+        if(StagedUsbDriver.IsLibUsb(nodes[0]))return nodes;
+        Append("Автоматический выбор libusb-win32 для текущего RK3308. Подтвердите системный запрос Windows.\r\n");
+        InvalidateUsb();confirmed.Checked=false;
+        await StagedUsbDriver.Bind(nodes[0]);
+        var after=await StableUsbNodes();
+        if(!StagedUsbDriver.IsLibUsb(after[0]))throw new IOException("Windows не привязала libusb к устройству. Повтор установки автоматически не выполняется.");
+        Append("Драйвер libusb подтверждён.\r\n");
+        return after;
+    }
+    async Task AutoConnectLibUsb()
+    {
+        if(SelectedModel()!="PVCR 5001")throw new IOException("Этот экспериментальный сценарий предназначен для PVCR 5001.");
+        if(!Ask("Автоматически подготовить подключение через libusb? Программа при необходимости сменит драйвер только у текущего RK3308, используя уже установленный пакет Windows. Возможен запрос UAC. Запись NAND не выполняется."))return;
+        loaderSelect.SelectedItem=LoaderCatalog.Choices[0];
+        try
+        {
+            await PrepareConnectionCore(true,null,preferLibUsb:true);
+            SetOutcome(connectionReady?"libusb подключён. Выполните проверку чтения.":"Подключение не подтверждено. Проверьте журнал.");
+        }
+        finally{autoProbedNode=nodeSnapshot;}
+    }
     string LibUsbPath=>Path.Combine(assets.OwnedRoot??throw new IOException("Нет пути встроенных компонентов."),"libusb","libusb-1.0.dll");
     async Task LoadNative()
     {
@@ -139,7 +199,7 @@ internal sealed partial class MainWindow
         Append(plan.Summary()+"\r\n");
         var nodes=await Task.Run(WindowsUsbInventory.ScanFast);
         var backend=ReadTransportSelector.Select(nodes);
-        if(!Ask("Экспериментальная передача RAM Loader через "+backend+": "+selected.Choice.Label+". Подключите только один RK3308 в MaskROM. Совместимость DDR/NAND не подтверждена. Продолжить?"))return;
+        if(!Ask("Передать временный Loader через "+backend+": "+selected.Choice.Label+"? Продолжайте только если плата была полностью обесточена и заново введена в исходный MaskROM через SW3. Не подтверждайте при сомнительном состоянии USB plug. Записи NAND нет."))throw new OperationCanceledException();
         confirmed.Checked=false;InvalidateUsb();capacity.Clear();
         await Task.Run(()=>{
             ReadTransportSelector.CheckNode(nodes[0],WindowsUsbInventory.ScanFast());

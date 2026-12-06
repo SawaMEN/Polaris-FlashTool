@@ -78,6 +78,19 @@ internal sealed class WinUsbReadTransport: IWriteTransport
         backend=ReadTransportSelector.Select(new[]{node});
         if(backend==ReadBackend.RockchipCli||allowWrite&&backend==ReadBackend.LibUsb)throw new IOException("libusb допускает только диагностику и чтение.");
         ReadTransportSelector.CheckNode(node,WindowsUsbInventory.ScanFast());
+        if(backend==ReadBackend.LibUsb)
+        {
+            // Descriptor markers can be stale after a driver rebind.
+            // This path physically cannot submit a write or RAM download.
+            transport=LibUsbTransport.OpenReadProbe(libusbPath);
+            try
+            {
+                ReadTransportSelector.CheckNode(node,WindowsUsbInventory.ScanFast());
+                Mode="Loader";usb=new RockUsbProtocol(transport);
+            }
+            catch{transport.Dispose();throw;}
+            return;
+        }
         // Descriptor-only probe is needed in MaskROM where bulk endpoints may
         // not exist. Open one bulk session only if Loader is confirmed.
         bool maskrom,plug;

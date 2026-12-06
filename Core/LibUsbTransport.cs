@@ -18,6 +18,8 @@ internal sealed class LibUsbTransport:INativeRockUsb
     readonly IntPtr library;
     IntPtr context,handle;
     bool initialized,claimed,disposed;
+    readonly bool readProbe;
+    internal string DescriptorSummary {get;private set;}="";
     byte input,output;
     public bool IsMaskrom {get;private set;}
     public bool IsUsbPlugCandidate {get;private set;}
@@ -45,9 +47,11 @@ internal sealed class LibUsbTransport:INativeRockUsb
             ReadBackend.LibUsb=>new LibUsbTransport(path,controlOnly,descriptorOnly),
             _=>throw new IOException("Нужен нативный USB-драйвер.")
         };
-    LibUsbTransport(string path,bool controlOnly,bool descriptorOnly)
+    internal static LibUsbTransport OpenReadProbe(string path)=>new(path,false,false,true);
+    LibUsbTransport(string path,bool controlOnly,bool descriptorOnly,bool readProbe=false)
     {
         if(!Path.IsPathFullyQualified(path)||!File.Exists(path))throw new IOException("Встроенная библиотека libusb отсутствует.");
+        this.readProbe=readProbe;
         library=NativeLibrary.Load(path);
         try
         {
@@ -69,6 +73,16 @@ internal sealed class LibUsbTransport:INativeRockUsb
                 }
                 if(device==null)throw new IOException("libusb не обнаружил RK3308 2207:330E. Проверьте драйвер libusb-win32 в режиме устройства (не фильтр).");
                 Check(Api<Open>("open")(target,out handle),"open");
+                byte[] cached=device;
+                if(readProbe)
+                {
+                    byte[] fresh=new byte[18];
+                    int n=Api<Control>("control_transfer")(handle,0x80,6,0x0100,0,fresh,18,Timeout);
+                    if(n!=18||fresh[0]!=18||fresh[1]!=1||fresh[8]!=7||fresh[9]!=0x22||fresh[10]!=0x0e||fresh[11]!=0x33)
+                        throw new IOException($"Живой USB descriptor не подтверждён: {n}.");
+                    device=fresh;
+                }
+                DescriptorSummary=$"USB descriptor cached={Convert.ToHexString(cached)}; current={Convert.ToHexString(device)}; iSerial={device[16]}";
                 IsMaskrom=(device[2]&1)==0;
                 if(IsMaskrom&&device[16]!=0)
                 {
@@ -82,7 +96,7 @@ internal sealed class LibUsbTransport:INativeRockUsb
                 // RK3308 uses interface 0; never set a configuration or reset the device.
                 Check(Api<Claim>("claim_interface")(handle,0),"claim interface 0");claimed=true;
                 if(controlOnly)return;
-                if(IsMaskrom&&!IsUsbPlugCandidate)throw new IOException("USB plug не подтверждён.");
+                if(IsMaskrom&&!IsUsbPlugCandidate&&!readProbe)throw new IOException("USB plug не подтверждён.");
                 byte[] header=new byte[9];
                 if(Transfer(0x80,6,0x0200,0,header)!=header.Length)throw new IOException("Неполный USB configuration descriptor.");
                 int length=BinaryPrimitives.ReadUInt16LittleEndian(header.AsSpan(2));
@@ -130,7 +144,7 @@ internal sealed class LibUsbTransport:INativeRockUsb
         Check(Api<Control>("control_transfer")(handle,type,request,value,index,data,checked((ushort)data.Length),Timeout),$"control wIndex=0x{index:X}, bytes={data.Length}");
     public int SendBoot(ushort index,byte[] data)
     {
-        if(!claimed||!IsMaskrom||IsUsbPlugCandidate||index is not (0x471 or 0x472)||data.Length<1||data.Length>4096)throw new IOException("Недопустимый MaskROM request.");
+        if(readProbe||!claimed||!IsMaskrom||IsUsbPlugCandidate||index is not (0x471 or 0x472)||data.Length<1||data.Length>4096)throw new IOException("Недопустимый MaskROM request.");
         return Transfer(0x40,0x0c,0,index,data);
     }
     internal static bool ReadOnlyPacket(byte[] data)=>data.Length==31&&BinaryPrimitives.ReadUInt32LittleEndian(data)==0x43425355&&data[12]==0x80&&data[15] is 0x01 or 0x14 or 0x1a or 0x1b or 0xaa;

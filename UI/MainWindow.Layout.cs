@@ -332,7 +332,7 @@ internal sealed partial class MainWindow
         await CaptureUnified(identity);
     }
     Task PrepareConnection()=>PrepareConnectionCore(true,null);
-    async Task PrepareConnectionCore(bool allowLoader,RecoveryIdentity? expected,bool modeAlreadyDetected=false)
+    async Task PrepareConnectionCore(bool allowLoader,RecoveryIdentity? expected,bool modeAlreadyDetected=false,bool preferLibUsb=false)
     {
         string model=SelectedModel();
         preparedIdentity=null;connectionReady=false;
@@ -341,6 +341,7 @@ internal sealed partial class MainWindow
         // Respect the explicitly selected candidate, including a validated embedded or adjacent Loader.
         // Never automatically retry with another loader or write a permanent one.
         var nodes=await Task.Run(WindowsUsbInventory.Scan);
+        if(preferLibUsb)nodes=await EnsureLibUsbDriver(nodes);
         usbState=RecoveryHints.Classify(nodes);
         if(usbState!=RecoveryHints.UsbState.Ready)throw new IOException("Сначала подготовьте драйвер на главной странице.");
         var backend=ReadTransportSelector.Select(nodes);
@@ -355,9 +356,12 @@ internal sealed partial class MainWindow
             Append("MaskROM: для доступа к памяти требуется временный Loader.\r\n");
             autoRamAttempted=true;
             if(backend!=ReadBackend.RockchipCli)await LoadNative();else await LoadRam(KnownRamReadPath());
-            // No automatic retry or transport change. A cancelled loader stays MaskROM.
+            // Wait for USB re-enumeration, then bind the requested driver at most once.
+            // No automatic retry of a RAM download and no persistent write.
+            var afterNodes=await StableUsbNodes();
+            if(preferLibUsb)afterNodes=await EnsureLibUsbDriver(afterNodes);
             await DetectUsbMode();
-            var afterNodes=await Task.Run(WindowsUsbInventory.ScanFast);
+            afterNodes=await Task.Run(WindowsUsbInventory.ScanFast);
             var afterBackend=ReadTransportSelector.Select(afterNodes);
             if(afterBackend!=backend)
             {
@@ -519,6 +523,7 @@ internal sealed partial class MainWindow
         nextStep.ForeColor=Muted;connect.Controls.Add(nextStep);
         var connectRow=CardActions(connect);
         connectAction=ForModel(Primary("Подключиться",ConnectStage));connectRow.Controls.Add(connectAction);
+        connectRow.Controls.Add(ForModel(Make("Автоподключение libusb",AutoConnectLibUsb)));
         connectRow.Controls.Add(Make("Как подключить",ConnectionHelp));
         comLogAction=Make("Журнал контроллера USB",ExportComLog);connectRow.Controls.Add(comLogAction);
         Hint(connect,"После выбора модели проверка подключения выполняется автоматически. Журнал USB доступен и при проблемах чтения.");
