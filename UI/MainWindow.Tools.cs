@@ -63,10 +63,10 @@ internal sealed partial class MainWindow
         basic.Controls.Add(DeviceButton("Полный отчёт",DiagnoseDevice,primary:true));
         basic.Controls.Add(DeviceButton("Сведения о памяти",ShowMemoryInfo));
         basic.Controls.Add(DeviceButton("Проверить всю память",ScanLogicalMemory));
-        var compare=Card(device,"Проблемы чтения","Сравнение повторных выборок, границы 32 МиБ и размеров команд.");
+        var compare=Card(device,"Проблемы чтения","Единый тест границы 32 МиБ, размеров команд и повторяемости. Можно сравнить с прежним RAW без нового полного дампа.");
         var tests=CardActions(compare);
-        tests.Controls.Add(DeviceButton("Проверить границу 32 МиБ",ProbeMemoryBoundary));
-        tests.Controls.Add(DeviceButton("Сравнить размеры чтения",ProbeReadSizes));
+        tests.Controls.Add(DeviceButton("Проверить чтение (32 МиБ)",ProbeReadSizes));
+        tests.Controls.Add(DeviceButton("Проверить чтение с прежним дампом",ProbeAgainstDump));
         tests.Controls.Add(DeviceButton("Проверить разметку устройства",InspectDeviceGpt));
         tests.Controls.Add(DeviceButton("Сохранить начало памяти",InspectBootUsb));
         var setup=Card(device,"Подключение и временный Loader","Изменение Loader действует при следующем входе в исходный MaskROM.");

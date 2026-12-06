@@ -521,7 +521,7 @@ internal sealed partial class MainWindow
         deviceActions.Controls.Add(DeviceButton("Резервная копия",RunWizard));
         deviceActions.Controls.Add(DeviceButton("Совместимость",CheckCompatibility));
         deviceActions.Controls.Add(DeviceButton("Проверка памяти",ScanLogicalMemory));
-        deviceActions.Controls.Add(DeviceButton("Сравнить чтение",ProbeReadSizes));
+        deviceActions.Controls.Add(DeviceButton("Проверить чтение",ProbeReadSizes));
         deviceActions.Controls.Add(ForRecovery(DeviceButton("Восстановление",()=>RecoverCore(true),recheck:false)));
         Hint(operation,"Работа с сохранёнными файлами доступна независимо от подключения — «Файлы и инструменты».");
 
