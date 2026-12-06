@@ -29,6 +29,7 @@ internal sealed partial class MainWindow
         {
             var loaders=await Task.Run(()=>LoaderAnalyzer.AnalyzeAll(assets.Loader,localForumLoader));
             foreach(var l in loaders)notes.Add("Loader: "+l.Choice.File+"; SHA256="+l.Sha256+"; "+l.Metadata+"; "+string.Join("; ",l.Components)+"; raw known signatures="+l.RawRuntimeSignaturesFound+"; "+(l.Error==null?"validated":"validation failed"));
+            notes.Add(LoaderComponentInspector.Compare(loaders));
             Stage("Loader catalog",loaders.Count==3&&loaders.All(l=>l.Error==null)?"confirmed":"partial",loaders.Count+"/3");
             var nodes=await Task.Run(WindowsUsbInventory.Scan);
             foreach(var n in nodes)notes.Add("USB 2207:330E; service="+n.Service+"; version="+n.Version+"; ready="+n.Ready+"; problem="+n.Problem);

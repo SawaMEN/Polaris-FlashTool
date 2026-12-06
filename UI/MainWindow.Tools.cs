@@ -135,14 +135,19 @@ internal sealed partial class MainWindow
     }
 
 
-    Task AnalyzeAllLoaders()
+    async Task AnalyzeAllLoaders()
     {
-        var analyses=LoaderAnalyzer.AnalyzeAll(assets.Loader,localForumLoader);
+        var analyses=await Task.Run(()=>LoaderAnalyzer.AnalyzeAll(assets.Loader,localForumLoader));
         string report=LoaderAnalyzer.Render(analyses,modelSelect.SelectedItem as string,localForumLoader!=null);
-        Append(report+"\r\n");
-        SetOutcome($"Анализ Loader завершён: {analyses.Count}/3.");
+        string path=Path.Combine(ReportsRoot(),"loader-evidence-"+DateTime.Now.ToString("yyyyMMdd-HHmmss")+"-"+Guid.NewGuid().ToString("N")[..8]+".txt");
+        using(var file=new FileStream(path+".partial",FileMode.CreateNew,FileAccess.Write,FileShare.None))
+        {
+            byte[] bytes=System.Text.Encoding.UTF8.GetBytes(report);file.Write(bytes);file.Flush(true);
+        }
+        File.Move(path+".partial",path);
+        Append(report+"\r\nОтчёт: "+path+"\r\n");
+        SetOutcome($"Анализ Loader завершён: {analyses.Count}/3. Отчёт сохранён.");
         ShowJournal(true);
-        return Task.CompletedTask;
     }
 
     Task ShowMemoryInfo()

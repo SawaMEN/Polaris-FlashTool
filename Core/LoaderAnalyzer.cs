@@ -4,7 +4,7 @@ namespace PolarisFlashTool;
 
 internal sealed record LoaderAnalysis(
     LoaderChoice Choice,string Path,string Sha256,string Metadata,
-    IReadOnlyList<string> Components,bool RawRuntimeSignaturesFound,string Compatibility,string? Error);
+    IReadOnlyList<string> Components,bool RawRuntimeSignaturesFound,string Compatibility,string? Error,IReadOnlyList<LoaderComponentEvidence>? Evidence=null);
 
 internal static class LoaderAnalyzer
 {
@@ -23,16 +23,15 @@ internal static class LoaderAnalyzer
                 var plan=LoaderCatalog.Validate(input,choice);
                 input.Position=0;
                 var container=RockchipContainer.Parse(input);
-                var usbParts=container.Parts.Where(p=>p.Kind=="472").ToArray();
-                bool rawSignatures=usbParts.Any(p=>RamReadLimitProfiles.All.Any(profile=>
-                    Contains(input,p,profile.Check1)&&Contains(input,p,profile.Check2)));
+                var evidence=container.Parts.Select(p=>LoaderComponentInspector.Inspect(input,p)).ToArray();
+                bool rawSignatures=evidence.Any(p=>p.Signatures.Any(s=>s.View=="raw"&&s.Check1Offsets.Length>0&&s.Check2Offsets.Length>0));
                 string compatibility=choice.RejectedOn5003
                     ?"PVCR 5003: исключён из автоматического выбора."
                     :choice==LoaderCatalog.ForumCandidate
                         ?"PVCR 5001: подтверждены подключение и выборочное чтение; полная совместимость не доказана."
                         :"Кандидат RK3308; совместимость с конкретной платой требует проверки.";
-                var components=container.Parts.Select(p=>$"{p.Kind}: {p.Name}, {p.Length:N0} байт").ToArray();
-                result.Add(new(choice,path,plan.Sha256,container.Metadata,components,rawSignatures,compatibility,null));
+                var components=evidence.Select(LoaderComponentInspector.Describe).ToArray();
+                result.Add(new(choice,path,plan.Sha256,container.Metadata,components,rawSignatures,compatibility,null,evidence));
             }
             catch(Exception e)
             {
@@ -75,12 +74,14 @@ internal static class LoaderAnalyzer
             text.AppendLine("RAM-патч по файлу не выводится: разрешение возможно только после проверки живой памяти.");
         }
         text.AppendLine();
+        text.AppendLine(LoaderComponentInspector.Compare(analyses));
         text.AppendLine("Автовыбор не перебирает неподтверждённые Loader на работающей плате. После неудачной загрузки повторная попытка допустима только после нового входа в MaskROM.");
         return text.ToString();
     }
 
     internal static void SelfTest()
     {
+        LoaderComponentInspector.SelfTest();
         byte[] bytes=[0,1,2,3,4,5,6,7,8,9];
         using var stream=new MemoryStream(bytes);
         var part=new ContainerPart("test","472",2,6,"delay=0");
