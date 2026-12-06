@@ -234,12 +234,15 @@ internal sealed partial class MainWindow : Form
         return n;
     }
     static string N(uint n)=>"0x"+n.ToString("X",CultureInfo.InvariantCulture);
-    async Task<uint> ProbeFlash(bool alreadyIdentified=false)
+    async Task<uint> ProbeFlash(bool alreadyIdentified=false,bool quiet=false)
     {
-        if(!alreadyIdentified)await Identify();
-        liveCapacity=FlashGeometry.ParseCliCapacity(await Run(Target("rfi")));
-        usbStatus.Text=$"USB: RK3308 / {liveCapacity} сект.";
-        Append($"Ёмкость по USB: {liveCapacity} секторов, {(ulong)liveCapacity*512} байт\r\n");
+        if(!alreadyIdentified)await Identify(quiet:quiet);
+        liveCapacity=FlashGeometry.ParseCliCapacity(await Run(Target("rfi"),quietSuccess:quiet));
+        if(!quiet)
+        {
+            usbStatus.Text=$"USB: RK3308 / {liveCapacity} сект.";
+            Append($"Ёмкость по USB: {liveCapacity} секторов, {(ulong)liveCapacity*512} байт\r\n");
+        }
         return liveCapacity;
     }
     async Task RequireFlash()
@@ -251,7 +254,7 @@ internal sealed partial class MainWindow : Form
     {
         if(liveCapacity==0||sectors==0||(ulong)lba+sectors>liveCapacity)throw new IOException("Диапазон не подтверждён живым FlashInfo.");
     }
-    async Task ReadRaw(uint lba,uint sectors,string path,bool durable=true)
+    async Task ReadRaw(uint lba,uint sectors,string path,bool durable=true,bool quiet=false)
     {
         LiveRange(lba,sectors);
         long expected=(long)sectors*Sector;
@@ -259,7 +262,7 @@ internal sealed partial class MainWindow : Form
         if(new DriveInfo(Path.GetPathRoot(path)!).AvailableFreeSpace<expected)throw new IOException("Недостаточно места.");
         string partial=path+".partial";
         if(File.Exists(partial))throw new IOException("Существует незавершённый файл: "+partial);
-        await Run(Target("rl",N(lba),N(sectors),partial));
+        await Run(Target("rl",N(lba),N(sectors),partial),quietSuccess:quiet);
         if(!File.Exists(partial)||new FileInfo(partial).Length!=expected)throw new IOException("Неверный размер прочитанного дампа. Незавершённый файл: "+partial);
         // A transport scratch file is consumed immediately and never published as a backup.
         // Durable exports keep their flush; final capture still flushes at checkpoints.

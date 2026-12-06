@@ -26,7 +26,7 @@ internal static class ReadTransportSelector
         if(Select(new[]{a})!=ReadBackend.WinUsb||Select(new[]{a with{Service="Rockusb"}})!=ReadBackend.RockchipCli)throw new Exception("Transport selection");
         void Reject(Action action){try{action();}catch(IOException){return;}throw new Exception("Unsafe transport accepted");}
         if(Select(new[]{a with{Service="libusb0"}})!=ReadBackend.LibUsb||Select(new[]{a with{Service="libusbK"}})!=ReadBackend.LibUsb)throw new Exception("libusb selection");
-        LibUsbTransport.SelfTest();
+        LibUsbTransport.SelfTest();CliReadTransport.SelfTest();
         Reject(()=>Select(Array.Empty<WindowsUsbDevice>()));
         Reject(()=>Select(new[]{a,a}));
         Reject(()=>Select(new[]{a with{Service="unknown"}}));
@@ -61,15 +61,44 @@ internal interface IWriteTransport:IReadTransport
 {
     Task Write(uint lba,byte[] data);
 }
-internal sealed class CliReadTransport(string mode,Func<Task<RecoveryIdentity>> identity,Func<uint,uint,Task<byte[]>> read,Func<uint,byte[],Task>? write=null):IWriteTransport
+internal sealed class CliReadTransport(string mode,Func<Task<RecoveryIdentity>> identity,Func<uint,uint,Task<byte[]>> read,Func<uint,byte[],Task>? write=null,Action? finished=null):IWriteTransport
 {
+    bool disposed,failed,executing;
     public ReadBackend Backend=>ReadBackend.RockchipCli;
     public string Mode=>mode;
     public uint ChunkSectors=>32768;
-    public Task<RecoveryIdentity> Identity()=>identity();
-    public Task<byte[]> Read(uint lba,uint sectors)=>read(lba,sectors);
-    public Task Write(uint lba,byte[] data)=>write==null?throw new IOException("Сеанс только для чтения."):write(lba,data);
-    public void Dispose(){}
+    async Task<T> Execute<T>(Func<Task<T>> action)
+    {
+        if(disposed||failed||executing)throw new IOException("CLI-сеанс закрыт, недействителен или занят.");
+        executing=true;
+        try{return await action();}
+        catch{failed=true;throw;}
+        finally{executing=false;}
+    }
+    public Task<RecoveryIdentity> Identity()=>Execute(identity);
+    public Task<byte[]> Read(uint lba,uint sectors)=>Execute(()=>read(lba,sectors));
+    public async Task Write(uint lba,byte[] data)
+    {
+        if(write==null)throw new IOException("Сеанс только для чтения.");
+        await Execute(async()=>{await write(lba,data);return true;});
+    }
+    public void Dispose()
+    {
+        if(disposed)return;disposed=true;finished?.Invoke();
+    }
+    internal static void SelfTest()
+    {
+        int calls=0,closed=0;
+        using var session=new CliReadTransport("Loader",()=>throw new IOException("test"),
+            (a,n)=>{calls++;return Task.FromResult(new byte[512]);},finished:()=>closed++);
+        void Reject(Action action){try{action();}catch(IOException){return;}throw new Exception("Invalid CLI session accepted");}
+        if(session.Read(0,1).GetAwaiter().GetResult().Length!=512||calls!=1)throw new Exception("CLI read");
+        Reject(()=>session.Identity().GetAwaiter().GetResult());
+        Reject(()=>session.Read(0,1).GetAwaiter().GetResult());
+        session.Dispose();session.Dispose();
+        Reject(()=>session.Read(0,1).GetAwaiter().GetResult());
+        if(calls!=1||closed!=1)throw new Exception("CLI session lifecycle");
+    }
 }
 internal sealed class WinUsbReadTransport: IWriteTransport,IReadMethodTransport,IRamReadLimitAccess
 {

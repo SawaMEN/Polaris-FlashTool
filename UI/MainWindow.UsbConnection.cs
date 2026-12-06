@@ -65,7 +65,8 @@ internal sealed partial class MainWindow
     {
         if(allowWrite&&suspectMemory)throw new IOException("Запись запрещена: обнаружен подозрительный заполнитель памяти.");
         if(allowWrite&&allowRamPatch)throw new IOException("Flash write and RAM patch sessions must remain separate.");
-        var devices=await Task.Run(WindowsUsbInventory.Scan);
+        // Only Instance, Service and Ready are needed for transport binding.
+        var devices=await Task.Run(WindowsUsbInventory.ScanFast);
         var backend=ReadTransportSelector.Select(devices);
          if(required.HasValue&&required.Value!=backend)throw new IOException("Выбранный транспорт не соответствует установленному драйверу.");
         var node=devices[0];
@@ -81,6 +82,8 @@ internal sealed partial class MainWindow
         string rawMode=mode;
         int index=0;RecoveryIdentity? first=null;
         int readsSinceIdentity=0;long lastIdentity=0;
+        long bytesRead=0,rangeCount=0,identityCount=0;
+        var sessionTimer=Stopwatch.StartNew();
         async Task CheckNode()=>ReadTransportSelector.CheckNode(node,await Task.Run(WindowsUsbInventory.ScanFast));
         async Task CheckTarget()
         {
@@ -91,12 +94,12 @@ internal sealed partial class MainWindow
         async Task<RecoveryIdentity> Identity()
         {
             await CheckTarget();
-            var current=await ReadRecoveryIdentity(allowUsbPlug:!allowWrite,alreadyIdentified:true);
+            var current=await ReadRecoveryIdentity(allowUsbPlug:!allowWrite,alreadyIdentified:true,quiet:!allowWrite);
             if(allowWrite&&(!CliBootState.CanWrite(usbMode,cliUsbPlugCandidate)||!DeviceDiagnostic.HasFullAddressing(current)))throw new IOException("Режим записи или обязательные флаги не подтверждены.");
             if(!DeviceDiagnostic.CanRead(current))throw new IOException("Direct LBA не заявлен.");
             await CheckNode();
             if(current.Location!=loc||(first!=null&&!DeviceDiagnostic.Same(first,current)))throw new IOException("USB-цель изменилась.");
-            first=current;readsSinceIdentity=0;lastIdentity=Environment.TickCount64;return current;
+            first=current;readsSinceIdentity=0;lastIdentity=Environment.TickCount64;identityCount++;return current;
         }
         async Task<byte[]> ReadRange(uint lba,uint sectors)
         {
@@ -111,10 +114,12 @@ internal sealed partial class MainWindow
             liveCapacity=current.Capacity;
             if((ulong)lba+sectors>current.Capacity)throw new IOException("Диапазон вне Flash.");
             string path=Path.Combine(temp,$"range-{index++}.img");
-            await ReadRaw(lba,sectors,path,durable:allowWrite);
+            await ReadRaw(lba,sectors,path,durable:allowWrite,quiet:!allowWrite);
             if(allowWrite)await Identity();
             else {await CheckTarget();readsSinceIdentity++;}
-            byte[] bytes=await File.ReadAllBytesAsync(path);File.Delete(path);
+            byte[] bytes=await File.ReadAllBytesAsync(path);
+            if(bytes.LongLength!=(long)sectors*512)throw new IOException("Размер временного файла изменился.");
+            File.Delete(path);bytesRead+=bytes.LongLength;rangeCount++;
             return bytes;
         }
         await CheckNode();
@@ -141,6 +146,10 @@ internal sealed partial class MainWindow
             mode="Loader";
             Append("USB plug: Direct LBA доступен для проверки чтения.\r\n");
         }
-        return new CliReadTransport(mode,Identity,ReadRange,allowWrite?WriteRange:null);
+        return new CliReadTransport(mode,Identity,ReadRange,allowWrite?WriteRange:null,()=>{
+            if(rangeCount==0&&identityCount==0)return;
+            double seconds=Math.Max(0.001,sessionTimer.Elapsed.TotalSeconds);
+            Append($"CLI-сеанс: {rangeCount:N0} диапазонов, {bytesRead/1048576.0:F1} МиБ, {identityCount:N0} полных проверок Flash, {seconds:F1} с; средняя скорость сеанса {bytesRead/1048576.0/seconds:F2} МиБ/с.\r\n");
+        });
     }
 }

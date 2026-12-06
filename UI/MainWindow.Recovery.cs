@@ -13,14 +13,14 @@ internal sealed partial class MainWindow
         var package=await Task.Run(()=>RecoveryPackage.Open(dir,model));
         Append(package.Summary()+"\r\n");
     }
-    async Task<RecoveryIdentity> ReadRecoveryIdentity(bool allowUsbPlug=false,bool alreadyIdentified=false)
+    async Task<RecoveryIdentity> ReadRecoveryIdentity(bool allowUsbPlug=false,bool alreadyIdentified=false,bool quiet=false)
     {
-        uint cap=await ProbeFlash(alreadyIdentified);
+        uint cap=await ProbeFlash(alreadyIdentified,quiet);
         if(!CliBootState.CanWrite(usbMode,cliUsbPlugCandidate)&&!(allowUsbPlug&&CliBootState.CanRead(usbMode,cliUsbPlugCandidate)))throw new IOException("Рабочий режим Loader/USB plug не подтверждён.");
         string loc=location??throw new IOException("Нет USB location.");
-        string id=FlashGeometry.ParseCliFlashId(await Run(Target("rid")));
-        string chip=FlashGeometry.ParseCliChipInfo(await Run(Target("rci")));
-        var caps=BootArea.ParseCliCapability(await Run(Target("rcb")));
+        string id=FlashGeometry.ParseCliFlashId(await Run(Target("rid"),quietSuccess:quiet));
+        string chip=FlashGeometry.ParseCliChipInfo(await Run(Target("rci"),quietSuccess:quiet));
+        var caps=BootArea.ParseCliCapability(await Run(Target("rcb"),quietSuccess:quiet));
         return new(loc,cap,id,chip,caps);
     }
     async Task RecoverCore(bool guided,bool single=false,ReadBackend? required=null)

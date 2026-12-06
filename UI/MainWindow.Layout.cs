@@ -256,7 +256,7 @@ internal sealed partial class MainWindow
         var identity=preparedIdentity;
         if(!CanOperate(modelSelect.SelectedItem is string,usbState,connectionReady)||identity==null)throw new IOException("Сначала подключите пылесос на главной странице.");
         string? key=nodeSnapshot;
-        if(key==null||NodeKey(await Task.Run(WindowsUsbInventory.Scan))!=key)throw new IOException("USB-устройство изменилось. Подключитесь заново.");
+        if(key==null||NodeKey(await Task.Run(WindowsUsbInventory.ScanFast))!=key)throw new IOException("USB-устройство изменилось. Подключитесь заново.");
         bool manualConsent=confirmed.Checked;
         await PrepareConnectionCore(false,identity);
         if(!connectionReady||nodeSnapshot!=key)throw new IOException("Доступ к прежнему устройству не подтверждён.");
@@ -268,7 +268,7 @@ internal sealed partial class MainWindow
         {
             try
             {
-                if(NodeKey(await Task.Run(WindowsUsbInventory.Scan))!=key)throw new IOException("USB-устройство изменилось.");
+                if(NodeKey(await Task.Run(WindowsUsbInventory.ScanFast))!=key)throw new IOException("USB-устройство изменилось.");
                 string outcome=status.Text;
                 await PrepareConnectionCore(false,identity);
                 status.Text=outcome;
@@ -410,6 +410,9 @@ internal sealed partial class MainWindow
             if(usbState==RecoveryHints.UsbState.Missing)
             {
                 autoRamAttempted=false;autoDriverAttemptedInstance=null;modelProbeInstance=null;
+                // A short reconnection probe cannot clear a previous bad full map.
+                // Only an observed detach starts a new unpatched attachment.
+                suspectMemory=ramRepairWriteLock;
                 if(autoDetectedModel!=null&&modelSelect.SelectedItem as string==autoDetectedModel)
                 {autoDetectedModel=null;modelSelect.SelectedIndex=-1;}
             }
@@ -605,7 +608,7 @@ internal sealed partial class MainWindow
     {
         string model=SelectedModel();
         preparedIdentity=null;connectionReady=false;
-        if(expected==null){suspectMemory=ramRepairWriteLock;boundaryReadLimitDetected=false;}
+        if(expected==null){suspectMemory|=ramRepairWriteLock;boundaryReadLimitDetected=false;}
         lastAdvice=null;
         // Respect the explicitly selected candidate, including a validated embedded or adjacent Loader.
         // Never automatically retry with another loader or write a permanent one.

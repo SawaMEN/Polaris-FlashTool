@@ -81,11 +81,21 @@ internal sealed record BackupRecord(int Schema,string Model,DateTimeOffset Creat
     public static async Task<string> Compare(string first,string second,Action<string>? progress=null)
     {
         var a=Open(first);var b=Open(second);
-        await a.Verify(first);await b.Verify(second);
+        // Compare and authenticate each file in one streaming pass.
+        // Never publish differences before both complete SHA-256 checks.
         if(a.Model!=b.Model||a.CapacitySectors!=b.CapacitySectors||
             !a.FlashId.Equals(b.FlashId,StringComparison.OrdinalIgnoreCase)||!a.ChipInfo.Equals(b.ChipInfo,StringComparison.OrdinalIgnoreCase))
             throw new IOException("Модель, ёмкость или идентификаторы Flash различаются.");
-        using var x=File.OpenRead(Path.Combine(first,"full-dump.img"));using var y=File.OpenRead(Path.Combine(second,"full-dump.img"));
+        FileStream OpenImage(string dir,BackupRecord record)
+        {
+            string path=Path.Combine(dir,"full-dump.img");
+            if((File.GetAttributes(path)&FileAttributes.ReparsePoint)!=0)throw new IOException("Ссылка вместо дампа.");
+            var file=new FileStream(path,FileMode.Open,FileAccess.Read,FileShare.Read,1024*1024,
+                FileOptions.Asynchronous|FileOptions.SequentialScan);
+            if(file.Length==(long)record.CapacitySectors*512)return file;
+            file.Dispose();throw new IOException("Размер резервной копии не совпадает.");
+        }
+        using var x=OpenImage(first,a);using var y=OpenImage(second,b);
         byte[] left=new byte[1024*1024],right=new byte[left.Length];uint done=0;long changed=0,ranges=0;
         using var hx=IncrementalHash.CreateHash(HashAlgorithmName.SHA256);using var hy=IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
         var details=new List<string>();
@@ -102,7 +112,8 @@ internal sealed record BackupRecord(int Schema,string Model,DateTimeOffset Creat
             }
             done+=n;if(done%65536==0||done==a.CapacitySectors)progress?.Invoke($"Сравнение: {done}/{a.CapacitySectors}; осталось {a.CapacitySectors-done}");
         }
-        if(!Convert.ToHexString(hx.GetHashAndReset()).Equals(a.Sha256,StringComparison.OrdinalIgnoreCase)||
+        if(x.ReadByte()!=-1||y.ReadByte()!=-1||
+            !Convert.ToHexString(hx.GetHashAndReset()).Equals(a.Sha256,StringComparison.OrdinalIgnoreCase)||
             !Convert.ToHexString(hy.GetHashAndReset()).Equals(b.Sha256,StringComparison.OrdinalIgnoreCase))throw new IOException("Дамп изменился во время сравнения.");
         return $"Проверено {done}/{a.CapacitySectors}; изменённых секторов: {changed}; диапазонов по 1 МиБ с отличиями: {ranges}.\r\n"+
             string.Join("\r\n",details)+"\r\nОтличия не доказывают повреждение; идентификаторы не уникальны. Метаданные локальные, не подписаны.";
@@ -131,6 +142,11 @@ internal sealed record BackupRecord(int Schema,string Model,DateTimeOffset Creat
             File.WriteAllBytes(Path.Combine(a,"full-dump.img"),second);
             bool rejected=false;try{r.Verify(a).GetAwaiter().GetResult();}catch(IOException){rejected=true;}
             if(!rejected)throw new Exception("Changed backup accepted");
+            rejected=false;try{Compare(a,b).GetAwaiter().GetResult();}catch(IOException){rejected=true;}
+            if(!rejected)throw new Exception("Changed backup comparison accepted");
+            File.WriteAllBytes(Path.Combine(a,"full-dump.img"),new byte[1536]);
+            rejected=false;try{Compare(a,b).GetAwaiter().GetResult();}catch(IOException){rejected=true;}
+            if(!rejected)throw new Exception("Oversized backup comparison accepted");
         }
         finally{Directory.Delete(root,true);}
     }
