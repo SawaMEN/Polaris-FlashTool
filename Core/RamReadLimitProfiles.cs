@@ -80,7 +80,7 @@ internal static class RamReadLimitProfiles
             if(data.Length!=length)throw new IOException("Unexpected RAM profile probe length.");
             return Task.FromResult(data);
         }
-        public Task PatchReadLimit(uint expected,uint replacement)=>throw new IOException("Self-test must not patch RAM.");
+        public Task PatchReadLimit(uint address,uint expected,uint replacement)=>throw new IOException("Self-test must not patch RAM.");
         static byte[] UInt32(uint value){byte[] b=new byte[4];BinaryPrimitives.WriteUInt32LittleEndian(b,value);return b;}
     }
 
