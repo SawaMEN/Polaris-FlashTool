@@ -74,17 +74,17 @@ internal sealed class RockUsbRamProtocol(IRockUsbBulk io)
 
     internal static bool IsReadLimitWritePacket(byte[] command,byte[] payload)
     {
-        return command.Length==31&&payload.Length==4&&
-            BinaryPrimitives.ReadUInt32LittleEndian(command)==CbwSignature&&
-            BinaryPrimitives.ReadUInt32LittleEndian(command.AsSpan(8))==0&&
-            command[12]==0&&command[13]==0&&command[14]==10&&command[15]==0x18&&
-            command[16]==0&&command[21]==0&&command.AsSpan(24).IndexOfAnyExcept((byte)0)<0&&
-            BinaryPrimitives.ReadUInt32BigEndian(command.AsSpan(17))>=RamStart&&
-            BinaryPrimitives.ReadUInt32BigEndian(command.AsSpan(17))<=RamEnd-4&&
-            (BinaryPrimitives.ReadUInt32BigEndian(command.AsSpan(17))&3)==0&&
-            RamReadLimitProfiles.All.Any(p=>p.LimitAddress==BinaryPrimitives.ReadUInt32BigEndian(command.AsSpan(17)))&&
-            BinaryPrimitives.ReadUInt16BigEndian(command.AsSpan(22))==4&&
-            BinaryPrimitives.ReadUInt32LittleEndian(payload)>=65536;
+        if(command.Length!=31||payload.Length!=4||
+            BinaryPrimitives.ReadUInt32LittleEndian(command)!=CbwSignature||
+            BinaryPrimitives.ReadUInt32LittleEndian(command.AsSpan(8))!=0||
+            command[12]!=0||command[13]!=0||command[14]!=10||command[15]!=0x18||
+            command[16]!=0||command[21]!=0||command.AsSpan(24).IndexOfAnyExcept((byte)0)>=0||
+            BinaryPrimitives.ReadUInt16BigEndian(command.AsSpan(22))!=4)
+            return false;
+        uint address=BinaryPrimitives.ReadUInt32BigEndian(command.AsSpan(17));
+        if(address<RamStart||address>RamEnd-4||(address&3)!=0)return false;
+        var profile=RamReadLimitProfiles.All.FirstOrDefault(p=>p.LimitAddress==address);
+        return profile!=null&&BinaryPrimitives.ReadUInt32LittleEndian(payload)>=profile.OriginalLimit;
     }
 
     static byte[] Packet(byte opcode,uint tag,uint address,ushort size,bool read)
