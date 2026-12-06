@@ -47,6 +47,7 @@ internal sealed partial class MainWindow
     {
         string? model=modelSelect.SelectedItem as string;
         var choice=autoLoaderSelect.Checked?AutomaticLoaderChoice():loaderSelect.SelectedItem as LoaderChoice;
+        if(autoLoaderSelect.Checked&&loaderSelect.SelectedItem!=choice)loaderSelect.SelectedItem=choice;
         loaderSelect.Enabled=!autoLoaderSelect.Checked&&!busy;
         string detail=choice==null
             ?"все подтверждённые кандидаты уже проверены и отклонены; для эксперимента включите ручной режим"
