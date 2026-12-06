@@ -47,7 +47,12 @@ internal sealed partial class MainWindow
     {
         string? model=modelSelect.SelectedItem as string;
         var choice=autoLoaderSelect.Checked?AutomaticLoaderChoice():loaderSelect.SelectedItem as LoaderChoice;
-        if(autoLoaderSelect.Checked&&loaderSelect.SelectedItem!=choice)loaderSelect.SelectedItem=choice;
+        if(autoLoaderSelect.Checked&&loaderSelect.SelectedItem!=choice)
+        {
+            updatingLoaderSelection=true;
+            try{loaderSelect.SelectedItem=choice;}
+            finally{updatingLoaderSelection=false;}
+        }
         loaderSelect.Enabled=!autoLoaderSelect.Checked&&!busy;
         string detail=choice==null
             ?"все подтверждённые кандидаты уже проверены и отклонены; для эксперимента включите ручной режим"
@@ -56,7 +61,8 @@ internal sealed partial class MainWindow
                 :model=="PVCR 5001"&&localForumLoader==null
                     ?"2.11.143 отсутствует; выбран 2.06.136"
                     :choice.Label;
-        loaderStatus.Text=(autoLoaderSelect.Checked?"Автовыбор: ":"Ручной выбор: ")+detail;
+        string current=loadedRamChoice!=null&&loadedRamNode==nodeSnapshot?"; сейчас загружен: "+loadedRamChoice.Label:"";
+        loaderStatus.Text=(autoLoaderSelect.Checked?"Автовыбор следующего: ":"Ручной выбор следующего: ")+detail+current;
     }
     void DiscoverForumLoader()
     {
@@ -604,9 +610,17 @@ internal sealed partial class MainWindow
 
         BuildTools();
         // No redundant arbitrary image input: writes use reviewed packages only.
-        loaderSelect.SelectedIndexChanged+=(_,_)=>{confirmed.Checked=false;InvalidateUsb();UpdateLoaderStatus();};
+        loaderSelect.SelectedIndexChanged+=(_,_)=>{
+            if(!updatingLoaderSelection){confirmed.Checked=false;InvalidateUsb();}
+            UpdateLoaderStatus();
+        };
         autoLoaderSelect.CheckedChanged+=(_,_)=>{
-            if(autoLoaderSelect.Checked)loaderSelect.SelectedItem=AutomaticLoaderChoice();
+            if(autoLoaderSelect.Checked)
+            {
+                updatingLoaderSelection=true;
+                try{loaderSelect.SelectedItem=AutomaticLoaderChoice();}
+                finally{updatingLoaderSelection=false;}
+            }
             loaderSelect.Enabled=!autoLoaderSelect.Checked&&!busy;InvalidateUsb();UpdateLoaderStatus();RefreshActionState();
         };
         modelSelect.SelectedIndexChanged+=(_,_)=>{
@@ -614,7 +628,11 @@ internal sealed partial class MainWindow
             rejectedAutomaticLoaders.Clear();
             confirmed.Checked=false;capacity.Clear();start.Text="0x0";count.Clear();InvalidateUsb();
             if(autoLoaderSelect.Checked||((loaderSelect.SelectedItem as LoaderChoice)?.RejectedOn5003==true&&(modelSelect.SelectedItem as string)=="PVCR 5003"))
-                loaderSelect.SelectedItem=AutomaticLoaderChoice();
+            {
+                updatingLoaderSelection=true;
+                try{loaderSelect.SelectedItem=AutomaticLoaderChoice();}
+                finally{updatingLoaderSelection=false;}
+            }
             UpdateLoaderStatus();RefreshActionState();
         };
         foreach(var t in new[]{start,capacity})t.TextChanged+=(_,_)=>confirmed.Checked=false;
