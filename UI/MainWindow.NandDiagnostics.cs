@@ -14,6 +14,7 @@ internal sealed partial class MainWindow
             throw new IOException("Нужен работающий Loader/USB plug. В исходном MaskROM чтение RAM недоступно.");
         if(!Ask("Polaris проверит две сигнатуры работающего usbplug и переменную ограничения в RAM. Если совпадёт профиль RK3308 usbplug_v1.3, можно будет временно изменить только RAM. Профиль опубликован для Capsule-14 и не считается универсальным. NAND, разделы и постоянный Loader не записываются. Продолжить?"))
         {SetOutcome("Автоматическая проверка отменена.");return;}
+        readStopRequested=false;stopRead.Enabled=true;
 
         if(activeBackend==ReadBackend.RockchipCli)
         {
@@ -151,6 +152,15 @@ internal sealed partial class MainWindow
                 SetOutcome("Ограничение снято временно в RAM. Полная карта чтения ещё обязательна.");
                 ShowJournal(true);
             }
+            catch(OperationCanceledException)
+            {
+                if(patchApplied)
+                {
+                    try{await TryRestoreRamLimit(ram,identity.Capacity,match.CurrentLimit);patchApplied=false;}
+                    catch(Exception restore){patchApplied=false;Append("Остановка запрошена, но исходный RAM read-limit не подтверждён: "+restore.Message+". Обесточьте плату для сброса временного патча.\r\n");}
+                }
+                throw;
+            }
             catch
             {
                 if(patchApplied)
@@ -160,6 +170,7 @@ internal sealed partial class MainWindow
         }
         finally
         {
+            stopRead.Enabled=false;
             try{Directory.Delete(temp,true);}catch(IOException){}catch(UnauthorizedAccessException){}
         }
     }
