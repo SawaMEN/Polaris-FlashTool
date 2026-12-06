@@ -186,6 +186,7 @@ internal sealed partial class MainWindow
     {
         if(SelectedModel()!="PVCR 5001")throw new IOException("Этот экспериментальный сценарий предназначен для PVCR 5001.");
         if(!Ask("Автоматически подготовить подключение через libusb? Программа при необходимости сменит драйвер только у текущего RK3308, используя встроенный установщик при отсутствии подходящего пакета Windows. Возможен запрос UAC. Запись NAND не выполняется."))return;
+        autoLoaderSelect.Checked=false;
         loaderSelect.SelectedItem=LoaderCatalog.Choices[0];
         try
         {
