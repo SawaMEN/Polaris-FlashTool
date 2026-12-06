@@ -79,6 +79,15 @@ internal static class ParameterDump
         if(parts.Count!=2||parts[0].Start!=48||parts[1].End!=256)throw new Exception("Parameter mapping");
         byte[] image=new byte[256*512];b.CopyTo(image,512);
         if(Find(new MemoryStream(image)).Single().Lba!=1)throw new Exception("PARM search");
+        // Verify a candidate whose header and text cross a streaming window.
+        byte[] longText=Encoding.UTF8.GetBytes(new string(' ',900)+"\n"+Encoding.UTF8.GetString(data));
+        byte[] cross=new byte[3*64*1024];
+        int offset=64*1024-512;
+        "PARM"u8.CopyTo(cross.AsSpan(offset));
+        BinaryPrimitives.WriteUInt32LittleEndian(cross.AsSpan(offset+4),(uint)longText.Length);
+        longText.CopyTo(cross,offset+8);
+        BinaryPrimitives.WriteUInt32LittleEndian(cross.AsSpan(offset+8+longText.Length),Crc(longText));
+        if(Find(new MemoryStream(cross)).Single().Lba!=(uint)(offset/512))throw new Exception("PARM cross-window");
         b[9]^=1;
         try{Parse(b,0);throw new Exception("Bad PARM CRC accepted");}catch(InvalidDataException){}
         try{Translate(c.Text,256,240);throw new Exception("Bad base accepted");}catch(InvalidDataException){}

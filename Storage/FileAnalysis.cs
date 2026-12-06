@@ -113,10 +113,26 @@ internal static class FileAnalysis
         Kind(new byte[]{0x50,0x4b,0x03,0x04},512,"archive.img",InputKind.Zip);
         Kind(new byte[]{0x3a,0xff,0x26,0xed},512,"test.bin",InputKind.Sparse);
         Kind(new byte[512],512,"test.txt",InputKind.Raw);
+        byte[] ext=new byte[2048];ext[1080]=0x53;ext[1081]=0xef;
+        Kind(ext,ext.Length,"rootfs.img",InputKind.Ext);
+        "EFI PART"u8.CopyTo(ext.AsSpan(512));
+        Kind(ext,ext.Length,"disk.img",InputKind.Raw);
+        Kind(new byte[]{0x1f,0x8b},512,"archive.img",InputKind.Gzip);
+        Kind(new byte[513],513,"unknown.bin",InputKind.Unknown);
         Kind("CMDLINE: mtdparts="u8.ToArray(),18,"parameter",InputKind.ParameterText);
         var small=Inspect(new MemoryStream(new byte[512]),"small.raw").GetAwaiter().GetResult();
         if(small.Action!=FileAction.None||small.Format!="RAW / отдельный раздел")throw new Exception("Short RAW");
         var zip=Inspect(new MemoryStream(new byte[]{0x50,0x4b,0x03,0x04}),"archive.bin").GetAwaiter().GetResult();
         if(zip.Action!=FileAction.None||zip.Format!="ZIP")throw new Exception("ZIP action");
+        // A syntactically valid Sparse v1 header offers conversion, not write.
+        byte[] sparse=new byte[28];new byte[]{0x3a,0xff,0x26,0xed,1,0,0,0,28,0,12,0}.CopyTo(sparse,0);
+        System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(sparse.AsSpan(12),512);
+        System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(sparse.AsSpan(16),1);
+        System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(sparse.AsSpan(20),1);
+        var conversion=Inspect(new MemoryStream(sparse),"sparse.bin").GetAwaiter().GetResult();
+        if(conversion.Action!=FileAction.ExpandSparse)throw new Exception("Sparse action");
+        var damaged=new byte[512];"BOOT"u8.CopyTo(damaged);
+        try{Inspect(new MemoryStream(damaged),"bad.bin").GetAwaiter().GetResult();throw new Exception("Invalid BOOT accepted");}
+        catch(InvalidDataException){}
     }
 }

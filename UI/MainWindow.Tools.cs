@@ -188,8 +188,12 @@ internal sealed partial class MainWindow
         save.Click+=(_,_)=>{
             using var file=new SaveFileDialog{Filter="Текстовый отчёт|*.txt",FileName=Path.GetFileName(path)+".analysis.txt"};
             if(file.ShowDialog(dialog)!=DialogResult.OK)return;
-            try{File.WriteAllText(file.FileName,result.Report);}
-            catch(Exception e) when(e is IOException or UnauthorizedAccessException){MessageBox.Show(dialog,e.Message,"Ошибка сохранения");}
+            try
+            {
+                using var output=new FileStream(file.FileName,FileMode.CreateNew,FileAccess.Write,FileShare.None);
+                using var writer=new StreamWriter(output);writer.Write(result.Report);
+            }
+            catch(Exception e) when(e is IOException or UnauthorizedAccessException){MessageBox.Show(dialog,"Выберите новое имя отчёта. "+e.Message,"Ошибка сохранения");}
         };
         var close=StyledButton("Закрыть");close.DialogResult=DialogResult.Cancel;
         actions.Controls.Add(save);actions.Controls.Add(close);root.Controls.Add(actions,0,2);dialog.CancelButton=close;

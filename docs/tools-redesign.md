@@ -7,3 +7,5 @@ Follow-up: compact hub buttons, offline Parameter inspection with operator-suppl
 ## 0.41.1
 
 One input picker and a dedicated result window with save-report and context-specific offline action. Rockchip extraction, Sparse conversion and GPT splitting use the selected path without another input dialog; strict parsing is repeated before extraction. No automatic GPT repair or hardware writes. Parameter analysis no longer assumes the currently connected device is the source of a local file. Known Android Boot, SquashFS, EXT, ZIP, Gzip and PARM signatures are distinguished from generic RAW, with limited claims for signature-only formats. The independent manual Parameter mapping remains available. Added synthetic format and short-RAW tests.
+
+Report export uses CreateNew so a source image or an existing report cannot be overwritten. Added boundary regression tests for the streaming Parameter search and more signature/action tests; Sparse header detection remains distinct from complete chunk validation.
