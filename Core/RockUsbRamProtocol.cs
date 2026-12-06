@@ -30,28 +30,31 @@ internal sealed class RockUsbRamProtocol(IRockUsbBulk io)
         return data;
     }
 
-    public uint ReadLimit()=>BinaryPrimitives.ReadUInt32LittleEndian(Read(ReadLimitAddress,4));
+    public uint ReadLimit()=>ReadLimit(ReadLimitAddress);
+    public uint ReadLimit(uint address)=>BinaryPrimitives.ReadUInt32LittleEndian(Read(address,4));
 
     // The only RAM write exposed by the application: a four-byte read-limit
-    // variable at the exact address documented for one fingerprinted usbplug.
-    public void PatchReadLimit(uint expected,uint replacement)
+    // variable at an address registered by a fingerprinted Loader profile.
+    public void PatchReadLimit(uint address,uint expected,uint replacement)
     {
-        if(!(expected==65536&&replacement>65536||expected>65536&&replacement==65536))
-            throw new IOException("Only the 32-MiB boundary ↔ actual-capacity RAM transition is permitted.");
-        if(ReadLimit()!=expected)throw new IOException("The live RAM read-limit changed; patch refused.");
+        var profile=RamReadLimitProfiles.All.FirstOrDefault(p=>p.LimitAddress==address);
+        if(profile==null||!(expected==profile.OriginalLimit&&replacement>profile.OriginalLimit||
+            expected>profile.OriginalLimit&&replacement==profile.OriginalLimit))
+            throw new IOException("Only a registered profile's original limit ↔ actual-capacity RAM transition is permitted.");
+        if(ReadLimit(address)!=expected)throw new IOException("The live RAM read-limit changed; patch refused.");
         if(io is not IRockUsbRamWriteBulk writer)
             throw new IOException("The selected USB transport does not expose the restricted RAM patch operation.");
 
         byte[] payload=new byte[4];
         BinaryPrimitives.WriteUInt32LittleEndian(payload,replacement);
         uint tag=NewTag();
-        byte[] command=Packet(0x18,tag,ReadLimitAddress,4,false);
+        byte[] command=Packet(0x18,tag,address,4,false);
         if(!IsReadLimitWritePacket(command,payload))
             throw new IOException("RAM patch packet failed the fixed-address write policy.");
 
         writer.SendRamLimitWrite(command,payload);
         CheckStatus(io.Receive(13),tag);
-        uint actual=ReadLimit();
+        uint actual=ReadLimit(address);
         if(actual!=replacement)
             throw new IOException($"RAM read-limit readback mismatch: expected 0x{replacement:X8}, got 0x{actual:X8}.");
     }
@@ -75,7 +78,7 @@ internal sealed class RockUsbRamProtocol(IRockUsbBulk io)
             BinaryPrimitives.ReadUInt32LittleEndian(command.AsSpan(8))==0&&
             command[12]==0&&command[13]==0&&command[14]==10&&command[15]==0x18&&
             command[16]==0&&command[21]==0&&command.AsSpan(24).IndexOfAnyExcept((byte)0)<0&&
-            BinaryPrimitives.ReadUInt32BigEndian(command.AsSpan(17))==ReadLimitAddress&&
+            RamReadLimitProfiles.All.Any(p=>p.LimitAddress==BinaryPrimitives.ReadUInt32BigEndian(command.AsSpan(17)))&&
             BinaryPrimitives.ReadUInt16BigEndian(command.AsSpan(22))==4&&
             BinaryPrimitives.ReadUInt32LittleEndian(payload)>=65536;
     }
@@ -116,13 +119,13 @@ internal sealed class RockUsbRamProtocol(IRockUsbBulk io)
         if(ram.ReadLimit()!=65536)throw new Exception("RAM read-limit initial read");
         byte[] sample=ram.Read(0x03012290,12);
         if(sample.Length!=12||sample[0]!=0x5a)throw new Exception("READ_SDRAM");
-        ram.PatchReadLimit(65536,950272);
+        ram.PatchReadLimit(ReadLimitAddress,65536,950272);
         if(ram.ReadLimit()!=950272||fake.WriteCount!=1)throw new Exception("Restricted RAM patch");
         void Reject(Action action){try{action();}catch(Exception e) when(e is IOException or ArgumentOutOfRangeException){return;}throw new Exception("Invalid SDRAM operation accepted");}
         Reject(()=>ram.Read(0x02ffffff,4));
         Reject(()=>ram.Read(0x033fffff,2));
         Reject(()=>ram.Read(0x03000000,MaxReadBytes+1));
-        Reject(()=>ram.PatchReadLimit(65536,950272));
+        Reject(()=>ram.PatchReadLimit(ReadLimitAddress,65536,950272));
         byte[] bad=Packet(0x18,1,ReadLimitAddress+4,4,false);
         if(IsReadLimitWritePacket(bad,new byte[4]))throw new Exception("RAM write address guard");
         bad=Packet(0x18,1,ReadLimitAddress,8,false);
