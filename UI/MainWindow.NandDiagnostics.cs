@@ -202,7 +202,7 @@ internal sealed partial class MainWindow
             {
                 if(patchApplied)
                 {
-                    try{await TryRestoreRamLimit(ram,identity.Capacity,match.CurrentLimit);patchApplied=false;}
+                    try{await TryRestoreRamLimit(ram,match.Profile.LimitAddress,identity.Capacity,match.CurrentLimit);patchApplied=false;}
                     catch(Exception restore){patchApplied=false;Append("Остановка запрошена, но исходный RAM read-limit не подтверждён: "+restore.Message+". Обесточьте плату для сброса временного патча.\r\n");}
                 }
                 throw;
