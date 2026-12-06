@@ -87,7 +87,7 @@ internal static class RamReadLimitProfiles
     internal static void SelfTest()
     {
         var p=Rk3308UsbPlugV13;
-        if(All.Count!=1||Detect(p.Check1,p.Check2,Boundary,950272)==null||
+        if(!All.Contains(p)||Detect(p.Check1,p.Check2,Boundary,950272)==null||
             Detect(p.Check1,p.Check2,950272,950272)?.AlreadyExpanded!=true||
             Detect(p.Check1,p.Check2,65535,950272)!=null||
             Detect(p.Check1,p.Check2,Boundary,Boundary)!=null)
