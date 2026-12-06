@@ -200,6 +200,6 @@ internal sealed partial class MainWindow
             using var usb=LibUsbTransport.OpenFor(backend,LibUsbPath,controlOnly:true);
             MaskromBoot.Download(usb,plan,s=>Append(s+"\r\n"));
         });
-        Append("Передача RAM Loader завершена. Запуск и доступ к Flash ещё не подтверждены. Выполните «RockUSB: диагностика» или «Чип / Flash». При ошибке не повторяйте автоматически.\r\n");
+        Append("Передача RAM Loader завершена. Запуск и доступ к Flash ещё не подтверждены. Проверьте журнал подключения. Для повторной проверки без загрузки RAM используйте «Проверить USB plug (только чтение)» в диагностике устройства. При ошибке не повторяйте загрузку автоматически.\r\n");
     }
 }
