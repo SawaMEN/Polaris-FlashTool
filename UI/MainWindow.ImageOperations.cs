@@ -58,15 +58,12 @@ internal sealed partial class MainWindow
         });
         Append(report+"\r\n");
     }
-    async Task ConvertSparse()
+    async Task ConvertSparse(string src)
     {
-        using var d=new OpenFileDialog{Filter="Android Sparse IMG|*.img;*.sparse|Все файлы|*.*"};
-        if(d.ShowDialog(this)!=DialogResult.OK)return;
-        using var save=new SaveFileDialog{Filter="RAW IMG|*.img",FileName=Path.GetFileNameWithoutExtension(d.FileName)+".raw.img"};
-        if(save.ShowDialog(this)!=DialogResult.OK)return;
-        string src=d.FileName,dst=save.FileName;
-        if(File.Exists(dst))throw new IOException("Выберите новый файл.");
-        if(!Ask("DONT_CARE будет заполнен нулями. Создать RAW на ПК, без записи в USB?"))return;
+        using var save=new SaveFileDialog{Title="Сохранить RAW (DONT_CARE заполняется нулями)",Filter="RAW IMG|*.img",FileName=Path.GetFileNameWithoutExtension(src)+".raw.img"};
+        if(save.ShowDialog(this)!=DialogResult.OK){SetOutcome("Преобразование отменено.");return;}
+        string dst=save.FileName;
+        if(File.Exists(dst)||File.Exists(dst+".partial"))throw new IOException("Выберите новый файл.");
         await Task.Run(()=>{
             using var input=File.OpenRead(src);
             long size=SparseImage.ExpandedLength(input);
@@ -268,27 +265,17 @@ internal sealed partial class MainWindow
         catch{if(File.Exists(journal))await File.AppendAllTextAsync(journal,"INCOMPLETE OR UNVERIFIED; no automatic retry\r\n");throw;}
         finally{stopRead.Enabled=false;InvalidateUsb();}
     }
-    async Task InspectRockchip(bool extract)
+    async Task ExtractRockchip(string path)
     {
-        using var d=new OpenFileDialog{Filter="Rockchip Loader / Firmware|*.bin;*.img|Все файлы|*.*"};
-        if(d.ShowDialog(this)!=DialogResult.OK)return;
-        string path=d.FileName;
-        string? target=null;
-        if(extract)
-        {
-            using var folder=new FolderBrowserDialog{Description="Папка для распаковки без записи в USB"};
-            if(folder.ShowDialog(this)!=DialogResult.OK)return;
-            target=folder.SelectedPath;
-        }
+        using var folder=new FolderBrowserDialog{Description="Папка для распаковки без записи в USB"};
+        if(folder.ShowDialog(this)!=DialogResult.OK){SetOutcome("Распаковка отменена.");return;}
+        string target=folder.SelectedPath;
         string report=await Task.Run(()=>{
             using var input=new FileStream(path,FileMode.Open,FileAccess.Read,FileShare.Read);
             var package=RockchipContainer.Parse(input);
             string summary=package.Summary();
-            if(target!=null)
-            {
-                string dir=Path.Combine(target,"Rockchip-"+Guid.NewGuid().ToString("N"));
-                summary+="\r\nРаспаковано: "+RockchipContainer.Extract(input,package,dir);
-            }
+            string dir=Path.Combine(target,"Rockchip-"+Guid.NewGuid().ToString("N"));
+            summary+="\r\nРаспаковано: "+RockchipContainer.Extract(input,package,dir);
             return summary;
         });
         Append(report+"\r\n");

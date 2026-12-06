@@ -7,13 +7,11 @@ namespace PolarisFlashTool;
 
 internal sealed partial class MainWindow
 {
-    async Task SplitExistingDump()
+    async Task SplitExistingDump(string path)
     {
-        using var d=new OpenFileDialog{Filter="Полный логический RAW|*.img;*.bin;*.raw|Все файлы|*.*"};
-        if(d.ShowDialog(this)!=DialogResult.OK)return;
         using var folder=new FolderBrowserDialog{Description="Папка для отдельных блоков"};
         if(folder.ShowDialog(this)!=DialogResult.OK)return;
-        string path=d.FileName,dir=Path.Combine(folder.SelectedPath,"blocks-"+Guid.NewGuid().ToString("N"));
+        string dir=Path.Combine(folder.SelectedPath,"blocks-"+Guid.NewGuid().ToString("N"));
         Append(await Task.Run(()=>DumpExport.Split(path,dir,x=>Append(x+"\r\n")))+"\r\n"+dir+"\r\n");
     }
     async Task FindParameterInDump()
@@ -53,7 +51,6 @@ internal sealed partial class MainWindow
         if(bytes%512!=0||bytes/512>uint.MaxValue||bytes==0)throw new IOException("Некорректный RAW.");
         var parts=ParameterDump.Translate(parameter,(uint)(bytes/512),baseLba);
         Append(PartitionLayout.Format(parts)+"\r\n");
-        if(!Ask("Извлечь по указанным вручную абсолютным LBA? Эти файлы не будут считаться проверенной прошивкой."))return;
         using var folder=new FolderBrowserDialog{Description="Папка для извлечения блоков Parameter"};
         if(folder.ShowDialog(this)!=DialogResult.OK)return;
         string dir=Path.Combine(folder.SelectedPath,"parameter-blocks-"+Guid.NewGuid().ToString("N")),path=d.FileName;

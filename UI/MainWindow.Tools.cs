@@ -83,10 +83,8 @@ internal sealed partial class MainWindow
         CardActions(manual).Controls.Add(DeviceButton("Сохранить диапазон",ReadSelectedRange));
 
         var files=Page("Анализ файлов","Все операции на этой странице выполняются на компьютере, без записи в устройство.");
-        var auto=Card(files,"Автоматический анализ","Выберите IMG, BIN, RAW или Parameter. Программа определит известный формат и выполнит подходящие проверки.");
+        var auto=Card(files,"Открыть файл","Выберите IMG, BIN, RAW, Sparse или Parameter. Программа определит формат, покажет отчёт и предложит доступное действие: извлечение разделов, распаковку или преобразование.");
         CardActions(auto).Controls.Add(Primary("Открыть и проверить файл",AnalyzeFileAuto));
-        Group(files,"Извлечение и преобразование",("Извлечь разделы из RAW (GPT)",SplitExistingDump),
-            ("Распаковать контейнер Rockchip",()=>InspectRockchip(true)),("Преобразовать Sparse в RAW",ConvertSparse));
         Group(files,"Сравнение с каталогами",("Сравнить полный дамп",()=>CompareCapture(true)),("Сравнить извлечённые разделы",()=>CompareCapture(false)));
 
         var expert=Page("Для специалистов","Низкоуровневые операции. Не все форматы поддерживаются каждым Loader. Подтверждение записи остаётся обязательным.");
@@ -166,60 +164,47 @@ internal sealed partial class MainWindow
         using var select=new OpenFileDialog{Title="Выберите файл для анализа",Filter="Образы и Parameter|*.img;*.bin;*.raw;*.sparse;*.txt;*.parameter|Все файлы|*.*"};
         if(select.ShowDialog(this)!=DialogResult.OK){SetOutcome("Анализ отменён.");return;}
         string path=select.FileName;
-        uint? cap=preparedIdentity?.Capacity;
-        string report=await Task.Run(async()=>{
+        status.Text="Определение формата и проверка SHA-256…";
+        var result=await Task.Run(async()=>{
             using var stream=new FileStream(path,FileMode.Open,FileAccess.Read,FileShare.Read,128*1024,FileOptions.SequentialScan);
-            if(stream.Length==0)throw new IOException("Пустой файл.");
-            byte[] head=new byte[(int)Math.Min(512L,stream.Length)];stream.ReadExactly(head);stream.Position=0;
-            var text=new System.Text.StringBuilder($"Файл: {path}\r\nРазмер: {stream.Length:N0} байт\r\nSHA256: {Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(stream))}\r\n");
-            stream.Position=0;
-            string magic=head.Length>=4?Convert.ToHexString(head.AsSpan(0,4)):"";
-            if(magic is "424F4F54" or "4C445220" or "4C445200" or "524B4657" or "524B4146")
-                text.AppendLine(RockchipContainer.Parse(stream).Summary());
-            else if(magic=="5041524D"&&stream.Length<=1024*1024+12)
-            {
-                byte[] data=new byte[(int)stream.Length];stream.ReadExactly(data);
-                var parameter=ParameterDump.Parse(data,0);
-                text.AppendLine("PARM: CRC32 корректна. SHA256 текста: "+parameter.Sha256);
-                if(cap.HasValue)text.AppendLine(PartitionLayout.Format(PartitionLayout.ParseParameter(parameter.Text,cap.Value)));
-                else text.AppendLine("Для проверки границ требуется ёмкость исходного устройства.");
-            }
-            else if(magic=="3AFF26ED")
-                text.AppendLine($"Android Sparse; размер RAW: {SparseImage.ExpandedLength(stream):N0} байт. Для полной проверки используйте преобразование.");
-            else if(stream.Length<=1024*1024&&head.AsSpan().IndexOf((byte)0)<0&&
-                (Path.GetExtension(path).Equals(".txt",StringComparison.OrdinalIgnoreCase)||Path.GetExtension(path).Equals(".parameter",StringComparison.OrdinalIgnoreCase)||Path.GetFileName(path).Equals("parameter",StringComparison.OrdinalIgnoreCase)))
-            {
-                using var reader=new StreamReader(stream,new System.Text.UTF8Encoding(false,true),true,1024,true);
-                string parameter=reader.ReadToEnd();
-                if(!cap.HasValue)text.AppendLine("Для проверки границ Parameter без устройства используйте «Для специалистов → Проверить текст Parameter» и укажите ёмкость исходного дампа.");
-                else text.AppendLine(PartitionLayout.Format(PartitionLayout.ParseParameter(parameter,cap.Value)));
-            }
-            else if(stream.Length%512==0&&stream.Length/512<=uint.MaxValue)
-            {
-                uint sectors=(uint)(stream.Length/512);
-                text.AppendLine("Логический RAW или отдельный раздел; начало LBA 0 предполагается только при проверке GPT.");
-                long trailing=RawImageGuard.TrailingCc(stream);
-                if(trailing>=RawImageGuard.PaddingThreshold)text.AppendLine($"ПРЕДУПРЕЖДЕНИЕ: хвост CC {trailing:N0} байт.");
-                async Task<byte[]> Reader(uint address,uint count)
-                {
-                    if((ulong)address+count>sectors)throw new IOException("Диапазон вне файла.");
-                    byte[] data=new byte[checked((int)count*512)];stream.Position=(long)address*512;await stream.ReadExactlyAsync(data);return data;
-                }
-                if(sectors>=68)text.AppendLine(await PartitionLayout.InspectGpt(sectors,Reader));
-                stream.Position=0;
-                if(stream.Length>=2048)
-                {
-                    byte[] boot=new byte[(int)Math.Min(stream.Length,4L*1024*1024)];stream.ReadExactly(boot);
-                    text.AppendLine(BootArea.Inspect(boot));
-                }
-                var parameterCandidates=ParameterDump.Find(stream);
-                text.AppendLine($"Parameter с корректным CRC: {parameterCandidates.Count}.");
-            }
-            else text.AppendLine("Неизвестный формат. Файл не изменён.");
-            text.AppendLine("Анализ файла не подтверждает совместимость с платой или разрешение записи.");
-            return text.ToString();
+            return await FileAnalysis.Inspect(stream,path);
         });
-        Append(report+"\r\n");SetOutcome("Анализ файла завершён.");ShowJournal(true);
+        Append(result.Report+"\r\n");
+        using var dialog=new Form{Text="Результат анализа — "+result.Format,Size=new Size(850,590),MinimumSize=new Size(560,400),StartPosition=FormStartPosition.CenterParent,Font=Font,BackColor=Canvas};
+        var root=new TableLayoutPanel{Dock=DockStyle.Fill,ColumnCount=1,RowCount=3,Padding=new Padding(12)};
+        root.RowStyles.Add(new RowStyle(SizeType.AutoSize));root.RowStyles.Add(new RowStyle(SizeType.Percent,100));root.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+        dialog.Controls.Add(root);
+        root.Controls.Add(TextLabel(result.Format+" — "+Path.GetFileName(path),13,true),0,0);
+        root.Controls.Add(new TextBox{Dock=DockStyle.Fill,Multiline=true,ReadOnly=true,ScrollBars=ScrollBars.Both,WordWrap=false,Font=new Font("Consolas",10),Text=result.Report},0,1);
+        var actions=Flow();bool execute=false;
+        if(result.Action!=FileAction.None)
+        {
+            string label=result.Action switch{FileAction.SplitGpt=>"Извлечь разделы",FileAction.UnpackRockchip=>"Распаковать контейнер",FileAction.ExpandSparse=>"Создать RAW",_=>throw new InvalidOperationException()};
+            var next=StyledButton(label,true);
+            next.Click+=(_,_)=>{execute=true;dialog.Close();};
+            actions.Controls.Add(next);
+        }
+        var save=StyledButton("Сохранить отчёт");
+        save.Click+=(_,_)=>{
+            using var file=new SaveFileDialog{Filter="Текстовый отчёт|*.txt",FileName=Path.GetFileName(path)+".analysis.txt"};
+            if(file.ShowDialog(dialog)!=DialogResult.OK)return;
+            try{File.WriteAllText(file.FileName,result.Report);}
+            catch(Exception e) when(e is IOException or UnauthorizedAccessException){MessageBox.Show(dialog,e.Message,"Ошибка сохранения");}
+        };
+        var close=StyledButton("Закрыть");close.DialogResult=DialogResult.Cancel;
+        actions.Controls.Add(save);actions.Controls.Add(close);root.Controls.Add(actions,0,2);dialog.CancelButton=close;
+        dialog.ShowDialog(this);
+        if(!execute){SetOutcome("Анализ файла завершён.");return;}
+        // Re-open and re-validate the selected file using the original strict parser;
+        // the report itself does not authorize an operation or write to hardware.
+        status.Text="Обработка выбранного файла…";
+        switch(result.Action)
+        {
+            case FileAction.SplitGpt:await SplitExistingDump(path);break;
+            case FileAction.UnpackRockchip:await ExtractRockchip(path);break;
+            case FileAction.ExpandSparse:await ConvertSparse(path);break;
+        }
+        ShowJournal(true);
     }
 
     async Task InspectOfflineParameter()
