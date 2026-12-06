@@ -10,13 +10,20 @@ internal sealed partial class MainWindow
     {
         if(SelectedModel()!="PVCR 5001")
             throw new IOException("Экспериментальная прошивка разрешена только при выбранной модели PVCR 5001.");
-        if(activeBackend!=ReadBackend.RockchipCli||usbMode!="Loader"||cliUsbPlugCandidate)
-            throw new IOException("Нужен обычный Loader через встроенный Rockchip CLI и драйвер Rockusb. USB plug и libusb для записи не используются.");
+        bool normalLoader=usbMode=="Loader"&&!cliUsbPlugCandidate;
+        bool verifiedUsbPlug=loadedRamUsbPlug&&usbMode=="MaskROM"&&cliUsbPlugCandidate;
+        if(activeBackend!=ReadBackend.RockchipCli||(!normalLoader&&!verifiedUsbPlug))
+            throw new IOException("Нужен обычный Loader либо USB plug, загруженный этой программой в текущей сессии через Rockusb.");
         var selected=SelectedLoader();
         if(selected.Choice.File!="rk3308_loader_ddr589MHz_uart0_m0_v2.06.136sd.bin")
             throw new IOException("Для этого эксперимента выберите RAM Loader RK3308 DDR589 2.06.136sd.");
         if(loadedRamChoice?.File!=selected.Choice.File||loadedRamNode==null)
             throw new IOException("Текущая сессия не подтверждает передачу Loader 2.06.136 самой Polaris-FlashTool. Полностью обесточьте плату, войдите в исходный MaskROM через SW3, выберите 2.06.136 и подключитесь заново.");
+        var currentIdentity=preparedIdentity??throw new IOException("Сначала повторно подтвердите подключение и Flash identity.");
+        var writeBlockers=new List<string>();
+        if(suspectMemory)writeBlockers.Add("обнаружен участок памяти, заполненный 0xCC; полный резервный дамп не подтверждён");
+        if(!DeviceDiagnostic.HasFullAddressing(currentIdentity))writeBlockers.Add(DeviceDiagnostic.AddressingNotice(currentIdentity));
+        if(writeBlockers.Count>0)throw new IOException("Запись заблокирована: "+string.Join("; ",writeBlockers)+".");
         var loader=await Task.Run(()=>{using var f=File.OpenRead(selected.Path);return LoaderCatalog.Validate(f,selected.Choice);});
         readStopRequested=false;
         Append("RAM Loader для эксперимента:\r\n"+loader.Summary()+"\r\n");
@@ -68,6 +75,11 @@ internal sealed partial class MainWindow
                 throw new IOException("FlashID, ChipInfo или ёмкость не совпадают с ранее исследованным PVCR 5001. Запись запрещена.");
             if(!DeviceDiagnostic.CanRead(identity))
                 throw new IOException("Loader не подтвердил Direct LBA; нельзя проверить таблицу разделов.");
+            bool fullAddressing=DeviceDiagnostic.HasFullAddressing(identity);
+            if(!CliBootState.CanExperimentalWlx(loadedRamUsbPlug,session.Backend,usbMode,cliUsbPlugCandidate,fullAddressing,suspectMemory))
+                throw new IOException(!fullAddressing
+                    ?DeviceDiagnostic.AddressingNotice(identity)+" Экспериментальная запись wlx заблокирована."
+                    :"Экспериментальная запись wlx не разрешена для текущего USB-сеанса.");
             async Task CheckTarget()
             {
                 ReadTransportSelector.CheckNode(node,await Task.Run(WindowsUsbInventory.ScanFast));

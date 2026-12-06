@@ -9,6 +9,7 @@ internal sealed partial class MainWindow
 {
     LoaderChoice? loadedRamChoice;
     string? loadedRamNode;
+    bool loadedRamUsbPlug;
     bool ramLoaderTransferConfirmed;
 
     async Task InspectWindowsDriver()
@@ -194,6 +195,7 @@ internal sealed partial class MainWindow
     string LibUsbPath=>Path.Combine(assets.OwnedRoot??throw new IOException("Нет пути встроенных компонентов."),"libusb","libusb-1.0.dll");
     async Task LoadNative()
     {
+        ramLoaderTransferConfirmed=false;
         var selected=SelectedLoader();
         var plan=await Task.Run(()=>{using var input=File.OpenRead(selected.Path);return LoaderCatalog.Validate(input,selected.Choice);});
         Append(plan.Summary()+"\r\n");
