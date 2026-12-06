@@ -30,7 +30,7 @@ cat > "$root/mke2fs.conf" <<'EOF'
     inode_ratio = 16384
 [fs_types]
     ext2 = {
-        features =
+        features = filetype
     }
     ext3 = {
         features = has_journal
