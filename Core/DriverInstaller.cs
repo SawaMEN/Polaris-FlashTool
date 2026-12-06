@@ -14,11 +14,18 @@ internal static class DriverInstaller
         _=>throw new IOException("Неизвестный драйвер.")
     };
     static string Helper(EmbeddedTools assets)=>Path.Combine(assets.OwnedRoot??throw new IOException("Нет встроенных компонентов."),"driver-helper","polaris-wdi.exe");
+    static ZipArchiveEntry HelperEntry(ZipArchive zip)
+    {
+        var entries=zip.Entries.Where(e=>e.FullName.Replace('\\','/')=="driver-helper/polaris-wdi.exe").ToArray();
+        if(entries.Length!=1||entries[0].Length==0)
+            throw new IOException("Встроенный установщик отсутствует, пуст или неоднозначен.");
+        return entries[0];
+    }
     static void VerifyHelper(EmbeddedTools assets)
     {
         using var payload=Assembly.GetExecutingAssembly().GetManifestResourceStream("PolarisFlashTool.payload.zip")??throw new IOException("Нет встроенного архива.");
         using var zip=new ZipArchive(payload,ZipArchiveMode.Read);
-        var entry=zip.GetEntry("driver-helper/polaris-wdi.exe")??throw new IOException("Нет встроенного установщика.");
+        var entry=HelperEntry(zip);
         using var expected=entry.Open();
         using var actual=File.OpenRead(Helper(assets));
         if(actual.Length!=entry.Length||!SHA256.HashData(expected).AsSpan().SequenceEqual(SHA256.HashData(actual)))
@@ -71,6 +78,24 @@ internal static class DriverInstaller
     }
     internal static void SelfTest()
     {
+        void TestArchive(string[] names,bool accepted)
+        {
+            using var memory=new MemoryStream();
+            using(var output=new ZipArchive(memory,ZipArchiveMode.Create,true))
+                foreach(string name in names){using var data=output.CreateEntry(name).Open();data.WriteByte(42);}
+            memory.Position=0;
+            using var input=new ZipArchive(memory,ZipArchiveMode.Read);
+            try
+            {
+                if(HelperEntry(input).Length!=1||!accepted)throw new Exception("Driver helper ZIP lookup");
+            }
+            catch(IOException) when(!accepted){}
+        }
+        TestArchive(new[]{"driver-helper/polaris-wdi.exe"},true);
+        TestArchive(new[]{"driver-helper\\polaris-wdi.exe"},true);
+        TestArchive(new[]{"driver-helper/polaris-wdi.exe","driver-helper\\polaris-wdi.exe"},false);
+        TestArchive(new[]{"other/polaris-wdi.exe"},false);
+        TestArchive(Array.Empty<string>(),false);
         if(StagedUsbDriver.Services.Length!=4||DriverType("WinUSB")!=0||DriverType("libusb0")!=1||DriverType("libusbK")!=2||DriverType("Rockusb")!=-1)
             throw new Exception("Driver catalog");
         try{DriverType("unknown");throw new Exception("Unknown driver accepted");}catch(IOException){}
