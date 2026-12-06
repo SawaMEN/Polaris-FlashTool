@@ -79,6 +79,8 @@ internal sealed class RockUsbRamProtocol(IRockUsbBulk io)
             BinaryPrimitives.ReadUInt32LittleEndian(command.AsSpan(8))==0&&
             command[12]==0&&command[13]==0&&command[14]==10&&command[15]==0x18&&
             command[16]==0&&command[21]==0&&command.AsSpan(24).IndexOfAnyExcept((byte)0)<0&&
+            BinaryPrimitives.ReadUInt32BigEndian(command.AsSpan(17))>=RamStart&&
+            BinaryPrimitives.ReadUInt32BigEndian(command.AsSpan(17))<=RamEnd-4&&
             (BinaryPrimitives.ReadUInt32BigEndian(command.AsSpan(17))&3)==0&&
             RamReadLimitProfiles.All.Any(p=>p.LimitAddress==BinaryPrimitives.ReadUInt32BigEndian(command.AsSpan(17)))&&
             BinaryPrimitives.ReadUInt16BigEndian(command.AsSpan(22))==4&&
