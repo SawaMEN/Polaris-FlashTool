@@ -129,7 +129,7 @@ internal static class NativeCapture
             // the legacy manual capture: even one fully CC-filled logical sector
             // is unresolved evidence, not proof of recovered NAND.
             if(verificationMap!=null&&ccSectors>0)
-                throw new IOException($"Полное чтение совпало, но обнаружены секторы 0xCC: {ccSectors}. Сохранён неподтверждённый .partial.");
+                throw new SuspectPaddingException($"Полное чтение совпало, но обнаружены секторы 0xCC: {ccSectors}. Сохранён неподтверждённый .partial.");
             verificationMap?.WriteLine($"# complete; verified_sectors={verifyDone}; total={capacity}; cc_sectors={ccSectors}; sha256={firstHash}");
             verificationMap?.Flush();
             File.Move(partial,final);

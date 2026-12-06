@@ -11,12 +11,18 @@ internal sealed partial class MainWindow
     readonly Label backupInventoryStatus=new(){AutoSize=true};
     string? backupLibraryRoot;
     string? SelectedBackupPath=>backupList?.CurrentRow?.Tag as string;
+    bool backupRefreshRunning;
     async Task RefreshBackupInventory()
     {
-        if(backupList==null)return;
+        if(backupList==null||backupRefreshRunning)return;
+        backupRefreshRunning=true;
+        try
+        {
         string? selected=SelectedBackupPath;
         string root=backupLibraryRoot??AutomaticBackupRoot();
         var rows=await Task.Run(()=>BackupRecord.Scan(root));
+        if(IsDisposed||Disposing||backupList.IsDisposed)return;
+        if(root!=(backupLibraryRoot??AutomaticBackupRoot()))return;
         backupList.Rows.Clear();
         foreach(var entry in rows)
         {
@@ -25,11 +31,20 @@ internal sealed partial class MainWindow
             if(entry.Directory==selected)backupList.CurrentCell=backupList.Rows[i].Cells[0];
         }
         backupInventoryStatus.Text=$"Найдено: {rows.Count} • с метаданными: {rows.Count(x=>x.HasMetadata)} • "+root;
+        }
+        finally{backupRefreshRunning=false;}
+    }
+    async Task RefreshBackupInventoryQuietly()
+    {
+        try{await RefreshBackupInventory();}
+        catch(Exception e) when(e is IOException or UnauthorizedAccessException)
+        {backupInventoryStatus.Text="Не удалось обновить библиотеку: "+e.Message;}
     }
     async Task ChangeBackupLibrary()
     {
         string? path=SelectBackupFolder("Папка с резервными копиями");
         if(path==null){SetOutcome("Выбор отменён.");return;}
+        if(backupRefreshRunning){SetOutcome("Список обновляется. Повторите выбор папки после завершения.");return;}
         backupLibraryRoot=Path.GetFullPath(path);await RefreshBackupInventory();
         SetOutcome("Библиотека копий обновлена.");
     }
@@ -244,7 +259,8 @@ internal sealed partial class MainWindow
             Append("Два прохода совпали, но обнаружен заполнитель CC. Сохраняем доступные части для диагностики.\r\n");
             try{Append(await Task.Run(()=>DiagnosticDump.Export(Path.Combine(dir,"full-dump.img.partial"),Path.Combine(dir,"diagnostic-parts"),s=>Append(s+"\r\n")))+"\r\n");}
             catch(Exception e) when(e is IOException or InvalidDataException or UnauthorizedAccessException){Append("Диагностическое извлечение недоступно: "+e.Message+"\r\n");}
-            SetOutcome("Чтение завершено, дамп непригоден для записи. Сохранён .partial.");ShowJournal(true);return;
+            SetOutcome("Чтение завершено, дамп непригоден для записи. Сохранён .partial.");ShowJournal(true);
+            await RefreshBackupInventoryQuietly();return;
         }
         catch
         {
@@ -263,6 +279,6 @@ internal sealed partial class MainWindow
         try{Append(await Task.Run(()=>DumpExport.Split(Path.Combine(dir,"full-dump.img"),Path.Combine(dir,"blocks"),s=>Append(s+"\r\n")))+"\r\n");}
         catch(InvalidDataException e){Append("GPT не подтверждена: "+e.Message+"\r\nПолный дамп сохранён; для Parameter используйте отдельные функции.\r\n");}
         SetOutcome("Логический дамп и карта сохранены; два чтения совпали.");ShowJournal(true);
-        await RefreshBackupInventory();
+        await RefreshBackupInventoryQuietly();
     }
 }

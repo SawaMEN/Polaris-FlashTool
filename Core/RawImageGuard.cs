@@ -1,6 +1,6 @@
 namespace PolarisFlashTool;
 
-internal sealed class SuspectPaddingException():IOException("Подозрительный хвост 0xCC (не менее 1 МиБ). Образ не подтверждён; запись запрещена.");
+internal sealed class SuspectPaddingException(string message="Подозрительный хвост 0xCC (не менее 1 МиБ). Образ не подтверждён; запись запрещена."):IOException(message);
 
 internal static class RawImageGuard
 {

@@ -13,11 +13,15 @@ internal sealed partial class MainWindow
             model,DonorPlugins.Status(assets,model),
             File.Exists(Path.Combine(Models.DirectoryFor(assets.Firmware,model),"manifest.json"))?"Требует проверки":"Нет"}).ToArray();
         if(pluginList.Rows.Count==rows.Length&&rows.Select((row,i)=>row.Select((value,j)=>Equals(pluginList.Rows[i].Cells[j].Value,value)).All(x=>x)).All(x=>x))return;
+        string? selected=pluginList.CurrentRow?.Cells[0].Value as string;
         pluginList.SuspendLayout();
         try
         {
             pluginList.Rows.Clear();
             foreach(var row in rows)pluginList.Rows.Add(row.Cast<object>().ToArray());
+            var target=pluginList.Rows.Cast<DataGridViewRow>().FirstOrDefault(row=>Equals(row.Cells[0].Value,selected))??
+                pluginList.Rows.Cast<DataGridViewRow>().FirstOrDefault(row=>DonorPlugins.All.Any(x=>Equals(x.Model,row.Cells[0].Value)));
+            if(target!=null)pluginList.CurrentCell=target.Cells[0];
         }
         finally{pluginList.ResumeLayout();}
     }

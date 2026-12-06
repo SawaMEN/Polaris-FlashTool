@@ -296,6 +296,7 @@ internal sealed partial class MainWindow
                 navigation[i].FlatAppearance.MouseOverBackColor=active?Accent:Color.FromArgb(39,57,79);
             }
             if(index==4)RefreshPluginList();
+            if(index==2&&!busy)_=RefreshBackupInventoryQuietly();
         }
         finally{pageHost.ResumeLayout();}
     }
