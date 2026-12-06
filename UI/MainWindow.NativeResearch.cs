@@ -1,0 +1,117 @@
+using System.IO.Compression;
+using System.Text;
+using System.Text.Json;
+
+namespace PolarisFlashTool;
+internal sealed partial class MainWindow
+{
+    async Task CollectNativeResearch()
+    {
+        string model=modelSelect.SelectedItem as string??"unknown";
+        string destination=Path.Combine(ReportsRoot(),"native-research-"+DateTime.Now.ToString("yyyyMMdd-HHmmss")+"-"+Guid.NewGuid().ToString("N")[..8]+".zip");
+        var notes=new List<string>();var rows=new List<NativeResearchRow>();var stages=new List<object>();
+        const int total=5;int done=0,planned=0;string? failure=null;
+        confirmed.Checked=false;
+        void Stage(string name,string state,string detail)
+        {
+            stages.Add(new{name,state,detail});done++;
+            status.Text=$"Сбор данных: {done}/{total}; осталось {total-done}";
+            Append(status.Text+" — "+name+": "+state+"\r\n");
+        }
+        notes.Add("Model (operator selection): "+model);
+        notes.Add("Selected Loader is not proof of resident Loader: "+(loaderSelect.SelectedItem as LoaderChoice)?.File);
+        notes.Add("Native WinUSB/libusb only; no driver change, loader download, storage switch, RAM/NAND write or reset. No physical OOB/ECC validation; no raw user partitions.");
+        string temp=Path.Combine(Path.GetTempPath(),"Polaris-native-research-"+Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(temp);
+        try
+        {
+            var loaders=await Task.Run(()=>LoaderAnalyzer.AnalyzeAll(assets.Loader,localForumLoader));
+            foreach(var l in loaders)notes.Add("Loader: "+l.Choice.File+"; SHA256="+l.Sha256+"; "+l.Metadata+"; "+string.Join("; ",l.Components)+"; raw known signatures="+l.RawRuntimeSignaturesFound+"; "+(l.Error==null?"validated":"validation failed"));
+            Stage("Loader catalog",loaders.Count==3&&loaders.All(l=>l.Error==null)?"confirmed":"partial",loaders.Count+"/3");
+            var nodes=await Task.Run(WindowsUsbInventory.Scan);
+            foreach(var n in nodes)notes.Add("USB 2207:330E; service="+n.Service+"; version="+n.Version+"; ready="+n.Ready+"; problem="+n.Problem);
+            var backend=ReadTransportSelector.Select(nodes);
+            if(backend==ReadBackend.RockchipCli)throw new IOException("Для нативного сбора нужен WinUSB или libusb. Rockusb CLI не используется.");
+            using var session=await OpenReadTransport(temp,backend);
+            if(session is not WinUsbReadTransport native||session.Mode!="Loader")throw new IOException("Рабочий нативный Loader не обнаружен.");
+            var identity=await session.Identity();
+            if(preparedIdentity is not null&&!DeviceDiagnostic.Same(preparedIdentity,identity))throw new IOException("USB-цель изменилась.");
+            if(!DeviceDiagnostic.CanRead(identity))throw new IOException("Direct LBA не подтверждён.");
+            notes.Add(identity.Summary());notes.Add("Transport: "+backend);notes.Add(native.Geometry?.Summary()??"Geometry unavailable");
+            Stage("USB / Flash","confirmed","Native identity and geometry");
+            async Task Check()
+            {
+                if(readStopRequested)throw new OperationCanceledException();
+                if(!DeviceDiagnostic.Same(identity,await session.Identity()))throw new IOException("USB-цель изменилась.");
+            }
+            planned=NativeResearch.Plan(identity.Capacity).Count;
+            stopRead.Enabled=true;stopRead.Visible=true;
+            await NativeResearch.Scan(identity.Capacity,native.Read,Check,()=>readStopRequested,row=>{
+                rows.Add(row);
+                if(row.ImageCc>0||row.LbaCc>0||!row.MethodsAgree||!row.ImageRepeat||!row.LbaRepeat||!row.OverlapAgree)suspectMemory=true;
+                ReportRead((uint)rows.Count,(uint)planned,"диапазонов");
+            });
+            Stage("IMAGE / LBA",rows.Any(r=>r.ImageCc>0||r.LbaCc>0||!r.MethodsAgree)?"warning":"confirmed",rows.Count+"/"+planned+" ranges; 4 reads each");
+            bool readFailed=false;
+            async Task<byte[]> ReadGpt(uint lba,uint count)
+            {
+                if(readFailed)throw new IOException("Prior diagnostic read failed.");
+                try{
+                    await Check();byte[] a=await session.Read(lba,count),b=await session.Read(lba,count);await Check();
+                    if(a.Length!=count*512L||!a.AsSpan().SequenceEqual(b)){suspectMemory=true;throw new IOException("Unstable GPT read.");}
+                    if(ReadComparison.CcSectors(a)>0)suspectMemory=true;
+                    return a;
+                }catch{readFailed=true;throw;}
+            }
+            var gpt=await PartitionLayout.AssessGpt(identity.Capacity,ReadGpt);
+            if(readFailed)throw new IOException("GPT USB read interrupted.");
+            notes.Add(gpt.Detail);Stage("GPT",gpt.State==GptState.Agreed?"confirmed":"warning",gpt.State.ToString());
+            await Check();
+            if(identity.Capabilities.SwitchStorage)
+            {
+                uint mask=await native.InspectStorage();
+                notes.Add($"READ_STORAGE: 0x{mask:X8}; {NativeResearch.StorageDescription(mask)}");
+            }
+            else notes.Add("READ_STORAGE skipped: SwitchStorage capability not advertised.");
+            var fingerprints=await native.InspectRamFingerprints();bool matched=false;
+            foreach(var f in fingerprints)
+            {
+                var match=RamReadLimitProfiles.Detect(f.Profile,f.Check1,f.Check2,f.CurrentLimit,identity.Capacity);
+                matched|=match!=null;
+                notes.Add($"RAM profile {f.Profile.Id}: check1 0x{f.Profile.Check1Address:X8}={Convert.ToHexString(f.Check1)}, check2 0x{f.Profile.Check2Address:X8}={Convert.ToHexString(f.Check2)}, limit 0x{f.Profile.LimitAddress:X8}=0x{f.CurrentLimit:X8}; match={match!=null}");
+            }
+            Stage("Storage / RAM",matched?"confirmed":"warning",matched?"Known RAM profile matched":"No known RAM profile matched");
+        }
+        catch(Exception e)
+        {
+            failure=e.Message;suspectMemory=true;Append("Сбор прерван: "+failure+"\r\n");
+            if(done<total)Stage("Interrupted",e is OperationCanceledException?"cancelled":"failed",failure);
+        }
+        finally
+        {
+            while(done<total)Stage("Not reached","skipped","Earlier stage interrupted");
+            stopRead.Enabled=false;stopRead.Visible=false;InvalidateUsb();
+            try{Directory.Delete(temp,true);}catch(IOException){}catch(UnauthorizedAccessException){}
+        }
+        string partial=destination+".partial";
+        using(var file=new FileStream(partial,FileMode.CreateNew,FileAccess.Write,FileShare.None))
+        {
+            using(var zip=new ZipArchive(file,ZipArchiveMode.Create,true))
+            {
+                void Entry(string name,string text)
+                {
+                    using var writer=new StreamWriter(zip.CreateEntry(name,CompressionLevel.Optimal).Open(),new UTF8Encoding(false));
+                    writer.Write(text);
+                }
+                Entry("report.txt",string.Join("\r\n\r\n",notes));
+                Entry("evidence.json",JsonSerializer.Serialize(new{schema=1,utc=DateTime.UtcNow,version=typeof(MainWindow).Assembly.GetName().Version?.ToString(),model,
+                    completed=failure==null,error=failure,total,plannedRanges=planned,completedRanges=rows.Count,stages,rows},new JsonSerializerOptions{WriteIndented=true}));
+            }
+            file.Flush(true);
+        }
+        File.Move(partial,destination);
+        Append("Диагностический архив: "+destination+"\r\nПроверьте содержимое перед отправкой.\r\n");
+        SetOutcome(failure==null?"Архив собран. Предупреждения смотрите в отчёте.":"Частичный архив сохранён. USB-сбор прерван.");
+        ShowJournal(true);
+    }
+}

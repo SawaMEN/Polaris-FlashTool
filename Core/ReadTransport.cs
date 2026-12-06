@@ -180,6 +180,31 @@ internal sealed class WinUsbReadTransport: IWriteTransport,IReadMethodTransport,
         ReadTransportSelector.CheckNode(node,WindowsUsbInventory.ScanFast());
         return result;
     });
+    internal Task<uint> InspectStorage()=>Task.Run(()=>{
+        if(allowWrite||allowRamPatch||Mode!="Loader"||initial==null||transport.IsMaskrom&&!transport.IsUsbPlugCandidate||
+            !new LoaderCapabilities(Convert.FromHexString(initial.Capability)).SwitchStorage)
+            throw new IOException("READ_STORAGE capability or read-only session not confirmed.");
+        if(cancelled())throw new OperationCanceledException();
+        ReadTransportSelector.CheckNode(node,WindowsUsbInventory.ScanFast());
+        uint mask=usb.ReadStorageMask();
+        ReadTransportSelector.CheckNode(node,WindowsUsbInventory.ScanFast());
+        return mask;
+    });
+    internal Task<IReadOnlyList<RamReadLimitProbe>> InspectRamFingerprints()=>Task.Run<IReadOnlyList<RamReadLimitProbe>>(()=>{
+        if(allowWrite||allowRamPatch||Mode!="Loader"||initial==null||transport.IsMaskrom&&!transport.IsUsbPlugCandidate)
+            throw new IOException("Read-only RAM fingerprint session not confirmed.");
+        var probes=new List<RamReadLimitProbe>();var ram=new RockUsbRamProtocol(transport);
+        foreach(var profile in RamReadLimitProfiles.All)
+        {
+            if(cancelled())throw new OperationCanceledException();
+            ReadTransportSelector.CheckNode(node,WindowsUsbInventory.ScanFast());
+            byte[] a=ram.Read(profile.Check1Address,profile.Check1.Length),b=ram.Read(profile.Check2Address,profile.Check2.Length);
+            uint limit=ram.ReadLimit(profile.LimitAddress);
+            ReadTransportSelector.CheckNode(node,WindowsUsbInventory.ScanFast());
+            probes.Add(new(profile,a,b,limit));
+        }
+        return probes;
+    });
     public Task<byte[]> ReadRam(uint address,int length)=>Task.Run(()=>{
         if(!allowRamPatch||allowWrite||Mode!="Loader"||initial==null||
             transport.IsMaskrom&&!transport.IsUsbPlugCandidate)

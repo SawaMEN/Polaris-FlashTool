@@ -19,6 +19,12 @@ internal sealed class RockUsbProtocol(IRockUsbBulk io)
     public byte[] FlashId()=>Query(0x01,5,5);
     public byte[] FlashInfo()=>Query(0x1a,11,512,minimum:11);
     public byte[] Capability()=>Query(0xaa,8,8);
+    // RKComm.h: READ_STORAGE=0x2B; never issue CHANGE_STORAGE=0x2A.
+    public uint ReadStorageMask()=>BinaryPrimitives.ReadUInt32LittleEndian(Query(0x2b,4,4));
+    internal static bool IsReadStoragePacket(byte[] p)=>p.Length==31&&
+        BinaryPrimitives.ReadUInt32LittleEndian(p)==CbwSignature&&
+        BinaryPrimitives.ReadUInt32LittleEndian(p.AsSpan(8))==4&&p[12]==0x80&&
+        p[13]==0&&p[14]==6&&p[15]==0x2b&&p.AsSpan(16).IndexOfAnyExcept((byte)0)<0;
     public byte[] ReadLba(uint start,ushort count,byte method=0)
     {
         if(count==0||count>128||(ulong)start+count>(1UL<<32))throw new ArgumentOutOfRangeException(nameof(count));
@@ -97,6 +103,10 @@ internal sealed class RockUsbProtocol(IRockUsbBulk io)
         try{badWriter.WriteLba(5,payload);throw new Exception("Failed write accepted");}catch(IOException){}
         try{badWriter.WriteLba(5,payload);throw new Exception("Failed write retried");}catch(IOException){}
         if(badWrite.Sends!=2)throw new Exception("Write session reused");
+        var storage=Packet(0x2b,1,4,0,0);
+        if(!IsReadStoragePacket(storage)||new RockUsbProtocol(new Fake()).ReadStorageMask()!=0)throw new Exception("Storage query");
+        storage[15]=0x2a;if(IsReadStoragePacket(storage))throw new Exception("Storage switch accepted");
+        storage[15]=0x2b;storage[16]=1;if(IsReadStoragePacket(storage))throw new Exception("Storage subcode");
         var good=new Fake();var usb=new RockUsbProtocol(good);
         if(usb.ChipInfo().Length!=16||usb.FlashInfo().Length!=11||usb.ReadLba(1,2).Length!=1024)throw new Exception("Read");
         void Reject(Action a){try{a();}catch(IOException){return;}throw new Exception("Invalid response accepted");}
