@@ -76,6 +76,7 @@ internal sealed partial class MainWindow
                     if(autoLoaderSelect.Checked&&loadedRamChoice!=null&&loadedRamNode==nodeSnapshot)
                     {
                         rejectedAutomaticLoaders.Add(loadedRamChoice.File);
+                        if(currentNodes.Count==1)rejectedAutomaticInstance=currentNodes[0].Instance;
                         var next=AutomaticLoaderChoice();
                         UpdateLoaderStatus();
                         Append(next==null
