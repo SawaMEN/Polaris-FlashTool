@@ -278,6 +278,11 @@ internal sealed partial class MainWindow
         {
             var nodes=await Task.Run(WindowsUsbInventory.ScanFast);
             if(busy||IsDisposed||Disposing)return;
+            if(nodes.Count==1&&rejectedAutomaticInstance!=null&&
+                !nodes[0].Instance.Equals(rejectedAutomaticInstance,StringComparison.OrdinalIgnoreCase))
+            {
+                rejectedAutomaticLoaders.Clear();rejectedAutomaticInstance=null;UpdateLoaderStatus();
+            }
             string key=NodeKey(nodes);
             if(nodeSnapshot!=key)
             {
@@ -631,7 +636,7 @@ internal sealed partial class MainWindow
         };
         modelSelect.SelectedIndexChanged+=(_,_)=>{
             loadedRamChoice=null;loadedRamNode=null;loadedRamUsbPlug=false;ramLoaderTransferConfirmed=false;autoProbedNode=null;lastAdvice=null;
-            rejectedAutomaticLoaders.Clear();
+            rejectedAutomaticLoaders.Clear();rejectedAutomaticInstance=null;
             confirmed.Checked=false;capacity.Clear();start.Text="0x0";count.Clear();InvalidateUsb();
             if(autoLoaderSelect.Checked||((loaderSelect.SelectedItem as LoaderChoice)?.RejectedOn5003==true&&(modelSelect.SelectedItem as string)=="PVCR 5003"))
             {
