@@ -44,6 +44,11 @@ internal interface IReadTransport:IDisposable
     Task<RecoveryIdentity> Identity();
     Task<byte[]> Read(uint lba,uint sectors);
 }
+// Optional per-command Rockchip read-method selection, used by read-only diagnostics.
+internal interface IReadMethodTransport
+{
+    Task<byte[]> Read(uint lba,uint sectors,byte method);
+}
 // Write capability is explicitly enabled only for a reviewed recovery session.
 internal interface IWriteTransport:IReadTransport
 {
@@ -59,7 +64,7 @@ internal sealed class CliReadTransport(string mode,Func<Task<RecoveryIdentity>> 
     public Task Write(uint lba,byte[] data)=>write==null?throw new IOException("Сеанс только для чтения."):write(lba,data);
     public void Dispose(){}
 }
-internal sealed class WinUsbReadTransport: IWriteTransport
+internal sealed class WinUsbReadTransport: IWriteTransport,IReadMethodTransport
 {
     readonly INativeRockUsb transport;
     readonly ReadBackend backend;
@@ -72,12 +77,11 @@ internal sealed class WinUsbReadTransport: IWriteTransport
     public ReadBackend Backend=>backend;
     public string Mode {get;}
     public uint ChunkSectors=>8192;
-    public WinUsbReadTransport(WindowsUsbDevice node,Func<bool> cancelled,bool allowWrite=false,string libusbPath="",bool alternateLbaRead=false)
+    public WinUsbReadTransport(WindowsUsbDevice node,Func<bool> cancelled,bool allowWrite=false,string libusbPath="")
     {
         this.node=node;this.cancelled=cancelled;this.allowWrite=allowWrite;
         backend=ReadTransportSelector.Select(new[]{node});
-        if(alternateLbaRead&&(allowWrite||backend!=ReadBackend.LibUsb))throw new IOException("Альтернативный LBA: только чтение через libusb.");
-        if(backend==ReadBackend.RockchipCli||allowWrite&&backend==ReadBackend.LibUsb)throw new IOException("libusb допускает только диагностику и чтение.");
+         if(backend==ReadBackend.RockchipCli||allowWrite&&backend==ReadBackend.LibUsb)throw new IOException("libusb допускает только диагностику и чтение.");
         ReadTransportSelector.CheckNode(node,WindowsUsbInventory.ScanFast());
         if(backend==ReadBackend.LibUsb)
         {
@@ -87,7 +91,7 @@ internal sealed class WinUsbReadTransport: IWriteTransport
             try
             {
                 ReadTransportSelector.CheckNode(node,WindowsUsbInventory.ScanFast());
-                Mode="Loader";usb=new RockUsbProtocol(transport,alternateLbaRead);
+                Mode="Loader";usb=new RockUsbProtocol(transport);
             }
             catch{transport.Dispose();throw;}
             return;
@@ -118,7 +122,9 @@ internal sealed class WinUsbReadTransport: IWriteTransport
         initial=current;
         return new RecoveryIdentity(backend+" (exclusive session)",current.Geometry.Sectors,current.Geometry.FlashId,current.ChipInfo,new LoaderCapabilities(Convert.FromHexString(current.Capability)));
     });
-    public Task<byte[]> Read(uint lba,uint sectors)=>Task.Run(()=>{
+    public Task<byte[]> Read(uint lba,uint sectors)=>Read(lba,sectors,0);
+    public Task<byte[]> Read(uint lba,uint sectors,byte method)=>Task.Run(()=>{
+        if(method>1)throw new IOException("Недопустимый метод чтения Rockchip.");
         if(Mode!="Loader"||initial==null||sectors==0||sectors>65536||(ulong)lba+sectors>initial.Geometry.Sectors)
             throw new IOException("Диапазон WinUSB не подтверждён.");
         ReadTransportSelector.CheckNode(node,WindowsUsbInventory.ScanFast());
@@ -127,7 +133,7 @@ internal sealed class WinUsbReadTransport: IWriteTransport
         {
             if(cancelled())throw new OperationCanceledException();
             ushort n=(ushort)Math.Min(128u,sectors-done);
-            byte[] part=usb.ReadLba(checked(lba+done),n);
+            byte[] part=usb.ReadLba(checked(lba+done),n,method);
             if(part.Length!=n*512)throw new IOException("Неполный ответ USB.");
             part.CopyTo(result,checked((int)done*512));done+=n;
         }

@@ -11,7 +11,7 @@ internal interface IRockUsbBulk
     void Send(byte[] data);
     byte[] Receive(int maximum);
 }
-internal sealed class RockUsbProtocol(IRockUsbBulk io,bool alternateLbaRead=false)
+internal sealed class RockUsbProtocol(IRockUsbBulk io)
 {
     const uint CbwSignature=0x43425355, CswSignature=0x53425355;
     bool failed;
@@ -19,15 +19,14 @@ internal sealed class RockUsbProtocol(IRockUsbBulk io,bool alternateLbaRead=fals
     public byte[] FlashId()=>Query(0x01,5,5);
     public byte[] FlashInfo()=>Query(0x1a,11,512,minimum:11);
     public byte[] Capability()=>Query(0xaa,8,8);
-    public byte[] ReadLba(uint start,ushort count)
+    public byte[] ReadLba(uint start,ushort count,byte method=0)
     {
-        if(count==0||count>128||(ulong)start+count>(1UL<<32))throw new ArgumentOutOfRangeException(nameof(count));
-        return Query(0x14,count*512,count*512,start,count);
+        if(count==0||count>128||(ulong)start+count>(1UL<<32)||method>1)throw new ArgumentOutOfRangeException(nameof(count));
+        return Query(0x14,count*512,count*512,start,count,readMethod:method);
     }
     public void WriteLba(uint start,byte[] data)
     {
-        if(alternateLbaRead)throw new IOException("Experimental LBA read session is read-only.");
-        if(data.Length==0||data.Length%512!=0||data.Length>65536||(ulong)start+(uint)(data.Length/512)>(1UL<<32))
+         if(data.Length==0||data.Length%512!=0||data.Length>65536||(ulong)start+(uint)(data.Length/512)>(1UL<<32))
             throw new ArgumentOutOfRangeException(nameof(data));
         if(failed)throw new IOException("RockUSB session invalid; reconnect.");
         try
@@ -52,26 +51,26 @@ internal sealed class RockUsbProtocol(IRockUsbBulk io,bool alternateLbaRead=fals
         if(residue!=0&&!(completeReadBytes>0&&BinaryPrimitives.ReadUInt32BigEndian(status.AsSpan(8))==(uint)completeReadBytes))
             throw new IOException($"RockUSB CSW residue invalid: 0x{residue:X8}; actual={Convert.ToHexString(status)}.");
     }
-    static byte[] Packet(byte opcode,uint tag,int size,uint address,ushort count,bool alternateLbaRead=false)
+    static byte[] Packet(byte opcode,uint tag,int size,uint address,ushort count,byte readMethod=0)
     {
         byte[] b=new byte[31];
         BinaryPrimitives.WriteUInt32LittleEndian(b,CbwSignature);
         BinaryPrimitives.WriteUInt32LittleEndian(b.AsSpan(4),tag);
         BinaryPrimitives.WriteUInt32LittleEndian(b.AsSpan(8),checked((uint)size));
         b[12]=(byte)(opcode==0x15?0:0x80);b[14]=(byte)(opcode is 0x14 or 0x15?10:6);b[15]=opcode;
-        // RKComm.h CBWCB.ucReserved: RWMETHOD_IMAGE=0, RWMETHOD_LBA=1.
-        if(alternateLbaRead&&opcode==0x14)b[16]=1;
+        // RKComm.h: READ_LBA CBWCB.ucReserved carries RWMETHOD_IMAGE=0 or RWMETHOD_LBA=1.
+        if(opcode==0x14){if(readMethod>1)throw new ArgumentOutOfRangeException(nameof(readMethod));b[16]=readMethod;}
         BinaryPrimitives.WriteUInt32BigEndian(b.AsSpan(17),address);
         BinaryPrimitives.WriteUInt16BigEndian(b.AsSpan(22),count);
         return b;
     }
-    byte[] Query(byte opcode,int size,int maximum,uint address=0,ushort count=0,int minimum=0)
+    byte[] Query(byte opcode,int size,int maximum,uint address=0,ushort count=0,int minimum=0,byte readMethod=0)
     {
         if(failed)throw new IOException("RockUSB session invalid; reconnect before further commands.");
         try
         {
             uint tag=BinaryPrimitives.ReadUInt32LittleEndian(RandomNumberGenerator.GetBytes(4));
-            io.Send(Packet(opcode,tag,size,address,count,alternateLbaRead));
+            io.Send(Packet(opcode,tag,size,address,count,readMethod));
             byte[] data=io.Receive(maximum);
             if(data.Length<(minimum==0?size:minimum)||data.Length>maximum)throw new IOException("Unexpected RockUSB response size.");
             if(data.Length==13&&BinaryPrimitives.ReadUInt32LittleEndian(data)==CswSignature)throw new IOException("RockUSB returned status instead of data.");
@@ -86,7 +85,7 @@ internal sealed class RockUsbProtocol(IRockUsbBulk io,bool alternateLbaRead=fals
     {
         var b=Packet(0x14,0x12345678,1024,0x01020304,2);
         if(Convert.ToHexString(b)!="55534243785634120004000080000A14000102030400000200000000000000")throw new Exception("CBW encoding");
-        var alt=Packet(0x14,0x12345678,1024,0x01020304,2,true);
+        var alt=Packet(0x14,0x12345678,1024,0x01020304,2,1);
         if(Convert.ToHexString(alt)!="55534243785634120004000080000A14010102030400000200000000000000")throw new Exception("Alternative LBA CBW encoding");
         var w=Packet(0x15,0x12345678,512,0x01020304,1);
         if(Convert.ToHexString(w)!="55534243785634120002000000000A15000102030400000100000000000000")throw new Exception("Write CBW encoding");
@@ -100,10 +99,10 @@ internal sealed class RockUsbProtocol(IRockUsbBulk io,bool alternateLbaRead=fals
         var good=new Fake();var usb=new RockUsbProtocol(good);
         if(usb.ChipInfo().Length!=16||usb.FlashInfo().Length!=11||usb.ReadLba(1,2).Length!=1024)throw new Exception("Read");
         void Reject(Action a){try{a();}catch(IOException){return;}throw new Exception("Invalid response accepted");}
-        var alternate=new Fake();var altUsb=new RockUsbProtocol(alternate,true);
+        var alternate=new Fake();var altUsb=new RockUsbProtocol(alternate);
         altUsb.ChipInfo();if(alternate.LastSubcode!=0)throw new Exception("Identity subcode changed");
-        altUsb.ReadLba(65536,1);if(alternate.LastSubcode!=1)throw new Exception("LBA subcode missing");
-        Reject(()=>altUsb.WriteLba(1,payload));if(alternate.Sends!=2)throw new Exception("Alternative session write transmitted");
+        altUsb.ReadLba(65536,1,1);if(alternate.LastSubcode!=1)throw new Exception("LBA subcode missing");
+        Reject(()=>altUsb.ReadLba(1,1,2));if(alternate.Sends!=2)throw new Exception("Invalid LBA subcode transmitted");
         // Exact field captures, both loader versions.
         CheckStatus(Convert.FromHexString("55534253A500EE1A0000000B00"),0x1AEE00A5,11);
         CheckStatus(Convert.FromHexString("555342531540E9040000000B00"),0x04E94015,11);

@@ -65,10 +65,10 @@ internal sealed partial class MainWindow
         basic.Controls.Add(DeviceButton("Полный отчёт",DiagnoseDevice,primary:true));
         basic.Controls.Add(DeviceButton("Сведения о памяти",ShowMemoryInfo));
         basic.Controls.Add(DeviceButton("Проверить всю память",ScanLogicalMemory));
-        var compare=Card(device,"Проблемы чтения","Единый тест границы 32 МиБ, размеров команд и повторяемости. Можно сравнить с прежним RAW без нового полного дампа.");
+        var compare=Card(device,"Проблемы чтения","Сравнение IMAGE и LBA в одной USB-сессии Windows. Проверяются пересекающиеся чтения до, на и после границы 32 МиБ; только чтение.");
         var tests=CardActions(compare);
         tests.Controls.Add(DeviceButton("Проверить чтение (32 МиБ)",ProbeReadSizes));
-        tests.Controls.Add(DeviceButton("Альтернативное LBA (32 МиБ)",ProbeAlternateLba,ReadBackend.LibUsb));
+        tests.Controls.Add(DeviceButton("Сравнить IMAGE / LBA в одной сессии",ProbeBoundaryMatrix));
         tests.Controls.Add(DeviceButton("Проверить чтение с прежним дампом",ProbeAgainstDump));
         tests.Controls.Add(DeviceButton("Проверить разметку устройства",InspectDeviceGpt));
         tests.Controls.Add(DeviceButton("Сохранить начало памяти",InspectBootUsb));
