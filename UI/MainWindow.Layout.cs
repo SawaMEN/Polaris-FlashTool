@@ -25,7 +25,7 @@ internal sealed partial class MainWindow
     bool pollRunning,uiReady;
     string? autoProbedNode;
     bool autoRamAttempted; // reset only after observed physical absence; no unattended loader retries
-    LoaderChoice? AutomaticLoaderChoice()=>LoaderCatalog.NextAutomatic(modelSelect.SelectedItem as string,localForumLoader!=null,failedAutomaticLoaders);
+    LoaderChoice? AutomaticLoaderChoice()=>LoaderCatalog.NextAutomatic(modelSelect.SelectedItem as string,localForumLoader!=null,rejectedAutomaticLoaders);
     bool KnownRamReadPath()=>localForumLoader!=null&&LoaderCatalog.KnownRamReadPath(
         modelSelect.SelectedItem as string,
         autoLoaderSelect.Checked?AutomaticLoaderChoice():loaderSelect.SelectedItem as LoaderChoice,
@@ -304,7 +304,7 @@ internal sealed partial class MainWindow
                     if(modelSelect.SelectedItem is string)
                     {
                         bool existing=CliBootState.CanRead(usbMode,cliUsbPlugCandidate);
-                        bool fallbackPending=autoLoaderSelect.Checked&&AutomaticLoaderChoice()!=null&&failedAutomaticLoaders.Count>0;
+                        bool fallbackPending=autoLoaderSelect.Checked&&AutomaticLoaderChoice()!=null&&rejectedAutomaticLoaders.Count>0;
                         bool knownRam=usbMode=="MaskROM"&&!cliUsbPlugCandidate&&!autoRamAttempted&&(KnownRamReadPath()||fallbackPending);
                         if(existing||knownRam)
                         {
@@ -408,7 +408,7 @@ internal sealed partial class MainWindow
             {
                 if(ramTransferCompleted&&attemptedAutomaticLoader!=null)
                 {
-                    failedAutomaticLoaders.Add(attemptedAutomaticLoader.File);
+                    rejectedAutomaticLoaders.Add(attemptedAutomaticLoader.File);
                     var next=AutomaticLoaderChoice();
                     lastAdvice=next==null
                         ?"Подтверждённые автоматические Loader исчерпаны. Для дальнейшего эксперимента включите ручной режим."
@@ -611,7 +611,7 @@ internal sealed partial class MainWindow
         };
         modelSelect.SelectedIndexChanged+=(_,_)=>{
             loadedRamChoice=null;loadedRamNode=null;loadedRamUsbPlug=false;ramLoaderTransferConfirmed=false;autoProbedNode=null;lastAdvice=null;
-            failedAutomaticLoaders.Clear();
+            rejectedAutomaticLoaders.Clear();
             confirmed.Checked=false;capacity.Clear();start.Text="0x0";count.Clear();InvalidateUsb();
             if(autoLoaderSelect.Checked||((loaderSelect.SelectedItem as LoaderChoice)?.RejectedOn5003==true&&(modelSelect.SelectedItem as string)=="PVCR 5003"))
                 loaderSelect.SelectedItem=AutomaticLoaderChoice();
