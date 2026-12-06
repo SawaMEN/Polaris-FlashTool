@@ -14,8 +14,6 @@ internal sealed partial class MainWindow
             throw new IOException("Нужен работающий Loader/USB plug. В исходном MaskROM чтение RAM недоступно.");
         if(!Ask("Polaris проверит две сигнатуры работающего usbplug и переменную ограничения в RAM. Если совпадёт профиль RK3308 usbplug_v1.3, можно будет временно изменить только RAM. Профиль опубликован для Capsule-14 и не считается универсальным. NAND, разделы и постоянный Loader не записываются. Продолжить?"))
         {SetOutcome("Автоматическая проверка отменена.");return;}
-        readStopRequested=false;stopRead.Enabled=true;
-
         if(activeBackend==ReadBackend.RockchipCli)
         {
             bool wasPlugCandidate=cliUsbPlugCandidate;
@@ -31,6 +29,7 @@ internal sealed partial class MainWindow
         }
         if(activeBackend is not (ReadBackend.WinUsb or ReadBackend.LibUsb))
             throw new IOException("Для RAM-диагностики нужен WinUSB или libusb. NAND CLI-запись не используется.");
+        readStopRequested=false;stopRead.Enabled=true;
 
         string temp=Path.Combine(Path.GetTempPath(),"Polaris-ram-limit-"+Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(temp);
