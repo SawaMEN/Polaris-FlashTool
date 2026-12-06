@@ -59,7 +59,8 @@ internal sealed class RockUsbRamProtocol(IRockUsbBulk io)
     internal static bool IsReadSdramPacket(byte[] command)
     {
         if(command.Length!=31||BinaryPrimitives.ReadUInt32LittleEndian(command)!=CbwSignature||
-            command[12]!=0x80||command[14]!=10||command[15]!=0x17||
+            command[12]!=0x80||command[13]!=0||command[14]!=10||command[15]!=0x17||
+            command[16]!=0||command[21]!=0||command.AsSpan(24).IndexOfAnyExcept((byte)0)>=0||
             BinaryPrimitives.ReadUInt32LittleEndian(command.AsSpan(8))!=0)
             return false;
         uint address=BinaryPrimitives.ReadUInt32BigEndian(command.AsSpan(17));
@@ -72,7 +73,8 @@ internal sealed class RockUsbRamProtocol(IRockUsbBulk io)
         return command.Length==31&&payload.Length==4&&
             BinaryPrimitives.ReadUInt32LittleEndian(command)==CbwSignature&&
             BinaryPrimitives.ReadUInt32LittleEndian(command.AsSpan(8))==0&&
-            command[12]==0&&command[14]==10&&command[15]==0x18&&
+            command[12]==0&&command[13]==0&&command[14]==10&&command[15]==0x18&&
+            command[16]==0&&command[21]==0&&command.AsSpan(24).IndexOfAnyExcept((byte)0)<0&&
             BinaryPrimitives.ReadUInt32BigEndian(command.AsSpan(17))==ReadLimitAddress&&
             BinaryPrimitives.ReadUInt16BigEndian(command.AsSpan(22))==4&&
             BinaryPrimitives.ReadUInt32LittleEndian(payload)>=65536;
