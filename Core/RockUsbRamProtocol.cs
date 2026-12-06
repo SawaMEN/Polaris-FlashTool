@@ -38,7 +38,8 @@ internal sealed class RockUsbRamProtocol(IRockUsbBulk io)
     public void PatchReadLimit(uint address,uint expected,uint replacement)
     {
         var profile=RamReadLimitProfiles.All.FirstOrDefault(p=>p.LimitAddress==address);
-        if(profile==null||!(expected==profile.OriginalLimit&&replacement>profile.OriginalLimit||
+        if(address<RamStart||address>RamEnd-4||(address&3)!=0||profile==null||
+            !(expected==profile.OriginalLimit&&replacement>profile.OriginalLimit||
             expected>profile.OriginalLimit&&replacement==profile.OriginalLimit))
             throw new IOException("Only a registered profile's original limit ↔ actual-capacity RAM transition is permitted.");
         if(ReadLimit(address)!=expected)throw new IOException("The live RAM read-limit changed; patch refused.");
@@ -78,6 +79,7 @@ internal sealed class RockUsbRamProtocol(IRockUsbBulk io)
             BinaryPrimitives.ReadUInt32LittleEndian(command.AsSpan(8))==0&&
             command[12]==0&&command[13]==0&&command[14]==10&&command[15]==0x18&&
             command[16]==0&&command[21]==0&&command.AsSpan(24).IndexOfAnyExcept((byte)0)<0&&
+            (BinaryPrimitives.ReadUInt32BigEndian(command.AsSpan(17))&3)==0&&
             RamReadLimitProfiles.All.Any(p=>p.LimitAddress==BinaryPrimitives.ReadUInt32BigEndian(command.AsSpan(17)))&&
             BinaryPrimitives.ReadUInt16BigEndian(command.AsSpan(22))==4&&
             BinaryPrimitives.ReadUInt32LittleEndian(payload)>=65536;
