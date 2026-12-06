@@ -3,8 +3,12 @@ namespace PolarisFlashTool;
 
 internal sealed partial class MainWindow
 {
-    async Task BrowseFirmware()
+    Task BrowseFirmware()=>BrowseFilesystem(null);
+    async Task BrowseFilesystem(string? localPath)
     {
+        string selected,partition,other;
+        if(localPath==null)
+        {
         using var pick=new Form{Text="Выбор образа",Size=new Size(520,270),StartPosition=FormStartPosition.CenterParent,Font=Font,BackColor=Canvas};
         var form=new FlowLayoutPanel{Dock=DockStyle.Fill,FlowDirection=FlowDirection.TopDown,WrapContents=false,Padding=new Padding(16)};
         pick.Controls.Add(form);form.Controls.Add(TextLabel("Донорская прошивка",13,true));
@@ -13,22 +17,24 @@ internal sealed partial class MainWindow
         form.Controls.Add(TextLabel("Только чтение. Файлы и настройки остаются на вашем ПК.",10,false,Muted));
         var go=StyledButton("Открыть",true);go.DialogResult=DialogResult.OK;form.Controls.Add(go);pick.AcceptButton=go;
         if(pick.ShowDialog(this)!=DialogResult.OK)return;
-        string selected=(string)model.SelectedItem!,partition=(string)part.SelectedItem!,other=selected=="PVCR 5004"?"PVCR 6001":"PVCR 5004";
+        selected=(string)model.SelectedItem!;partition=(string)part.SelectedItem!;other=selected=="PVCR 5004"?"PVCR 6001":"PVCR 5004";
         if(!await EnsurePlugin(selected))return;
+        }
+        else{selected=Path.GetFileName(localPath);partition="локальный образ";other="";}
         string temp=Path.Combine(Path.GetTempPath(),"Polaris-files-"+Guid.NewGuid().ToString("N"));Directory.CreateDirectory(temp);
         FirmwareFileSystem? left=null,right=null;
         try
         {
-            left=await Task.Run(()=>FirmwareImage.OpenDonor(assets,selected,partition,Path.Combine(temp,"left.img")));
+            left=await Task.Run(()=>localPath==null?FirmwareImage.OpenDonor(assets,selected,partition,Path.Combine(temp,"left.img")):FirmwareFileSystem.Open(localPath));
             var files=await Task.Run(()=>left.List().Where(e=>e.Kind=="Файл").ToArray());
-            using var dialog=new Form{Text=selected+" — "+partition+" — "+left.Format,Size=new Size(1000,650),MinimumSize=new Size(720,460),StartPosition=FormStartPosition.CenterParent,Font=Font,BackColor=Canvas};
+            using var dialog=new Form{Text=selected+" — "+partition+" — "+left.Format+" (только чтение, не fsck)",Size=new Size(1000,650),MinimumSize=new Size(720,460),StartPosition=FormStartPosition.CenterParent,Font=Font,BackColor=Canvas};
             var root=new TableLayoutPanel{Dock=DockStyle.Fill,ColumnCount=1,RowCount=4,Padding=new Padding(14)};
             root.RowStyles.Add(new RowStyle(SizeType.AutoSize));root.RowStyles.Add(new RowStyle(SizeType.Percent,55));root.RowStyles.Add(new RowStyle(SizeType.Percent,45));root.RowStyles.Add(new RowStyle(SizeType.AutoSize));dialog.Controls.Add(root);
             var filter=new TextBox{Dock=DockStyle.Top,PlaceholderText="Поиск по пути: fstab, config, start.sh…"};root.Controls.Add(filter,0,0);
             var list=new ListBox{Dock=DockStyle.Fill,Font=new Font("Consolas",10)};root.Controls.Add(list,0,1);
             var preview=new TextBox{Dock=DockStyle.Fill,Multiline=true,ReadOnly=true,ScrollBars=ScrollBars.Both,WordWrap=false,Font=new Font("Consolas",10)};root.Controls.Add(preview,0,2);
             var actions=Flow();var view=StyledButton("Посмотреть",true);var compare=StyledButton("Сравнить с "+other);var export=StyledButton("Сохранить файл");var close=StyledButton("Закрыть");close.DialogResult=DialogResult.OK;
-            foreach(var b in new[]{view,compare,export,close})actions.Controls.Add(b);root.Controls.Add(actions,0,3);
+            foreach(var b in new[]{view,compare,export,close})if(b!=compare||localPath==null)actions.Controls.Add(b);root.Controls.Add(actions,0,3);
             var visible=new List<FirmwareFile>();Dictionary<string,FirmwareFile>? otherFiles=null;bool working=false;
             void Refresh()
             {
@@ -52,7 +58,7 @@ internal sealed partial class MainWindow
             view.Click+=async(_,_)=>await Perform(async file=>{
                 byte[] data=await Task.Run(()=>left.Read(file));preview.Text=file.Path+"\r\nSHA-256: "+FirmwareImage.Digest(data)+"\r\n\r\n"+Preview(data);
             });
-            compare.Click+=async(_,_)=>await Perform(async file=>{
+            if(localPath==null)compare.Click+=async(_,_)=>await Perform(async file=>{
                 preview.Text="Проверка второго образа…";
                 if(right==null)
                 {

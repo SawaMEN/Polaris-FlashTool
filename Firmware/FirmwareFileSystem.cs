@@ -62,45 +62,59 @@ internal abstract class FirmwareFileSystem(Stream input):IDisposable
         var s=new FileStream(path,FileMode.Open,FileAccess.Read,FileShare.Read,64*1024,FileOptions.RandomAccess);
         try
         {
+            RawImageGuard.RejectPadding(s);
             byte[] magic=new byte[4];s.ReadExactly(magic);s.Position=0;
-            return magic.AsSpan().SequenceEqual("hsqs"u8)?new SquashReader(s):new Ext2Reader(s);
+            return magic.AsSpan().SequenceEqual("hsqs"u8)?new SquashReader(s):new ExtReader(s);
         }
         catch{s.Dispose();throw;}
     }
     public void Dispose()=>input.Dispose();
 }
-internal sealed class Ext2Reader:FirmwareFileSystem
+internal sealed class ExtReader:FirmwareFileSystem
 {
-    readonly uint blocks,inodes,first,perGroup,perInode;readonly int bs,inodeSize;
+    readonly ulong blocks;
+    readonly uint inodes,first,perGroup,perInode;
+    readonly int bs,inodeSize,descriptorSize;
+    readonly bool wide,extents,fileType;
+    readonly string format;
     readonly Dictionary<uint,byte[]> pointerCache=new();
-    readonly Dictionary<ulong,uint> inodeTables=new();
-    public override string Format=>"EXT2";
+    readonly Dictionary<ulong,ulong> inodeTables=new();
+    public override string Format=>format;
     protected override ulong Root=>2;
-    public Ext2Reader(Stream s):base(s)
+    public ExtReader(Stream s):base(s)
     {
         var h=At(1024,1024);
-        Need(H(h,56)==0xef53,"Не EXT2/SquashFS.");
-        uint shift=U(h,24),rev=U(h,76);Need(shift<=2&&rev<=1,"Неподдерживаемая версия EXT2.");
-        bs=1024<<(int)shift;blocks=U(h,4);inodes=U(h,0);first=U(h,20);perGroup=U(h,32);perInode=U(h,40);
+        Need(H(h,56)==0xef53,"Не EXT/SquashFS.");
+        uint shift=U(h,24),rev=U(h,76);Need(shift<=2&&rev<=1,"Неподдерживаемая версия EXT.");
+        uint compat=U(h,92),incompat=U(h,96),ro=U(h,100);
+        wide=(incompat&0x80)!=0;extents=(incompat&0x40)!=0;fileType=(incompat&2)!=0;
+        // Conservative supported subset: no recovery, meta_bg, bigalloc, inline
+        // data, encryption, compression, external journal, or casefold.
+        Need((compat&~0x3cu)==0&&(incompat&~0x2c2u)==0&&(ro&~0x47bu)==0,"Неподдерживаемые возможности EXT или требуется восстановление журнала.");
+        Need((H(h,58)&1)!=0&&(H(h,58)&2)==0,"EXT не помечена чистой. Восстановление журнала не выполняется.");
+        bs=1024<<(int)shift;blocks=U(h,4)|(wide?(ulong)U(h,336)<<32:0UL);
+        inodes=U(h,0);first=U(h,20);perGroup=U(h,32);perInode=U(h,40);
         inodeSize=rev==0?128:H(h,88);
-        Need((U(h,92)&~0x38u)==0&&(U(h,96)&~2u)==0&&(U(h,100)&~3u)==0,"Неподдерживаемые возможности EXT2 (не EXT4).");
+        descriptorSize=wide?H(h,254):32;
+        format=extents||wide?"EXT4 (read-only subset)":(compat&4)!=0?"EXT3 (read-only)":"EXT2";
         Need(first==(bs==1024?1u:0u)&&blocks>first&&inodes>=2&&perGroup>0&&perInode>0&&inodeSize>=128&&inodeSize<=bs&&bs%inodeSize==0&&
-            (ulong)blocks*(uint)bs<=(ulong)Limit,"Некорректная геометрия EXT2.");
-        Limit=(long)blocks*bs;
+            descriptorSize>=32&&descriptorSize<=bs&&bs%descriptorSize==0&&(!wide||descriptorSize>=64)&&blocks<=(ulong)Limit/(uint)bs,"Некорректная геометрия EXT или образ обрезан.");
+        Limit=checked((long)(blocks*(uint)bs));
     }
     byte[] Inode(ulong id)
     {
         Need(id>0&&id<=inodes,"Неверный inode.");
         ulong group=(id-1)/perInode,index=(id-1)%perInode;
         Need(group<((ulong)blocks-first+perGroup-1)/perGroup,"Неверная группа inode.");
-        if(!inodeTables.TryGetValue(group,out uint table))
+        if(!inodeTables.TryGetValue(group,out ulong table))
         {
-            table=U(At((ulong)(first+1)*(uint)bs+group*32,32),8);
+            var descriptor=At((ulong)(first+1)*(uint)bs+group*(uint)descriptorSize,descriptorSize);
+            table=U(descriptor,8)|(wide?(ulong)U(descriptor,40)<<32:0UL);
             Need(table>=first&&table<blocks&&table!=0,"Неверная таблица inode.");
             if(inodeTables.Count>=256)inodeTables.Clear();
             inodeTables[group]=table;
         }
-        return At((ulong)table*(uint)bs+index*(uint)inodeSize,inodeSize);
+        return At(checked(table*(uint)bs+index*(uint)inodeSize),inodeSize);
     }
     protected override FirmwareFile Describe(ulong id,string path)
     {
@@ -120,10 +134,57 @@ internal sealed class Ext2Reader:FirmwareFileSystem
         uint next=U(b,(int)(index/stride)*4);
         return depth==1?next:Pointer(next,index%stride,depth-1);
     }
+    // Extent tree ranges must be ordered, bounded by the parent's logical
+    // range, and free of cycles. Unwritten extents and holes read as zeros.
+    byte[] ExtentData(byte[] inode,long size,bool directory)
+    {
+        byte[] output=new byte[(int)size];ulong logicalLimit=((ulong)size+(uint)bs-1)/(uint)bs;
+        var seen=new HashSet<ulong>();int nodes=0;
+        ulong filled=0;
+        void Walk(byte[] node,int depth,ulong lower,ulong upper)
+        {
+            Need(++nodes<=8192&&depth<=5&&node.Length>=12&&H(node,0)==0xf30a&&H(node,6)==depth,"Некорректное дерево EXT4.");
+            int count=H(node,2),max=H(node,4);
+            Need(count<=max&&max<=(node.Length-12)/12&&(depth==0||count>0),"Некорректный extent header.");
+            ulong previous=lower;
+            for(int i=0;i<count;i++)
+            {
+                int pos=12+i*12;ulong logical=U(node,pos);
+                Need(logical>=previous&&logical<upper,"Некорректный порядок extent.");
+                if(depth==0)
+                {
+                    uint encoded=H(node,pos+4),length=encoded>32768?encoded-32768:encoded;
+                    ulong physical=U(node,pos+8)|((ulong)H(node,pos+6)<<32);
+                    Need(length>0&&logical+length<=upper&&physical>0&&physical<blocks&&length<=blocks-physical,"Extent вне допустимого диапазона.");
+                    previous=logical+length;
+                    ulong end=Math.Min(previous,logicalLimit);
+                    if(logical>=end||encoded>32768)continue;
+                    int offset=checked((int)(logical*(uint)bs));
+                    int bytes=checked((int)Math.Min((end-logical)*(uint)bs,(ulong)size-(ulong)offset));
+                    ReadAt(physical*(uint)bs,output.AsSpan(offset,bytes));filled+=(uint)bytes;
+                }
+                else
+                {
+                    ulong next=i+1<count?U(node,pos+12):upper;
+                    ulong physical=U(node,pos+4)|((ulong)H(node,pos+8)<<32);
+                    Need(next>logical&&next<=upper&&physical>0&&physical<blocks&&seen.Add(physical),"Некорректный индекс extent.");
+                    Walk(At(physical*(uint)bs,bs),depth-1,logical,next);previous=next;
+                }
+            }
+        }
+        byte[] tree=inode.AsSpan(40,60).ToArray();
+        Walk(tree,H(tree,6),0,1UL<<32);
+        Need(!directory||filled==(ulong)size,"Каталог содержит недоступные, разреженные или unwritten блоки.");
+        return output;
+    }
     byte[] Data(ulong id,long size)
     {
         Need(size>=0&&size<=MaxFile,"Файл превышает лимит.");
-        byte[] inode=Inode(id),output=new byte[(int)size];uint slots=(uint)bs/4;
+        byte[] inode=Inode(id);
+        uint flags=U(inode,32);
+        Need((flags&0x10000804u)==0,"Сжатые, зашифрованные и inline inode не поддерживаются.");
+        if((flags&0x80000)!=0){Need(extents,"Несогласованные флаги extent.");return ExtentData(inode,size,(H(inode,0)&0xf000)==0x4000);}
+        byte[] output=new byte[(int)size];uint slots=(uint)bs/4;
         for(int done=0;done<output.Length;)
         {
             ulong i=(ulong)(done/bs);uint block;
@@ -144,6 +205,44 @@ internal sealed class Ext2Reader:FirmwareFileSystem
         }
         return output;
     }
+    internal static void SelfTest()
+    {
+        const int bs=4096,sb=1024,root=2*bs+256,file=2*bs+512;
+        byte[] image=new byte[32*bs];
+        void W(int off,uint value)=>BinaryPrimitives.WriteUInt32LittleEndian(image.AsSpan(off),value);
+        void S(int off,ushort value)=>BinaryPrimitives.WriteUInt16LittleEndian(image.AsSpan(off),value);
+        W(sb,16);W(sb+4,32);W(sb+24,2);W(sb+32,32);W(sb+40,16);S(sb+56,0xef53);S(sb+58,1);
+        W(sb+76,1);S(sb+88,256);W(sb+92,4);W(sb+96,0x2c2);W(sb+100,0x400);S(sb+254,64);
+        W(bs+8,2);
+        void Header(int offset,ushort count,ushort max,ushort depth)
+        {S(offset,0xf30a);S(offset+2,count);S(offset+4,max);S(offset+6,depth);}
+        void Leaf(int off,uint logical,ushort length,uint physical){W(off,logical);S(off+4,length);W(off+8,physical);}
+        S(root,0x41ed);W(root+4,bs);W(root+32,0x80000);Header(root+40,1,4,0);Leaf(root+52,0,1,5);
+        // Directory entries: . .. and data.bin.
+        W(5*bs,2);S(5*bs+4,12);image[5*bs+6]=1;image[5*bs+7]=2;image[5*bs+8]=(byte)'.';
+        W(5*bs+12,2);S(5*bs+16,12);image[5*bs+18]=2;image[5*bs+19]=2;".."u8.CopyTo(image.AsSpan(5*bs+20));
+        W(5*bs+24,3);S(5*bs+28,bs-24);image[5*bs+30]=8;image[5*bs+31]=1;"data.bin"u8.CopyTo(image.AsSpan(5*bs+32));
+        S(file,0x81a4);W(file+4,3*bs);W(file+32,0x80000);
+        Header(file+40,1,4,1);W(file+52,0);W(file+56,6);
+        Header(6*bs,2,340,0);Leaf(6*bs+12,0,1,7);Leaf(6*bs+24,2,32769,8);
+        Array.Fill(image,(byte)0x41,7*bs,bs);Array.Fill(image,(byte)0x42,8*bs,bs);
+        using(var reader=new ExtReader(new MemoryStream(image)))
+        {
+            var data=reader.Read(reader.List().Single(x=>x.Path=="/data.bin"));
+            if(data.Length!=3*bs||data.AsSpan(0,bs).IndexOfAnyExcept((byte)0x41)>=0||data.AsSpan(bs).IndexOfAnyExcept((byte)0)>=0)throw new Exception("EXT4 extent data");
+        }
+        W(6*bs+20,32);
+        using(var reader=new ExtReader(new MemoryStream(image)))
+        {
+            bool rejected=false;
+            try{reader.Read(reader.List().Single(x=>x.Path=="/data.bin"));}catch(InvalidDataException){rejected=true;}
+            if(!rejected)throw new Exception("Out-of-range extent accepted");
+        }
+        W(sb+96,0x2c6);
+        bool dirtyRejected=false;
+        try{using var reader=new ExtReader(new MemoryStream(image));}catch(InvalidDataException){dirtyRejected=true;}
+        if(!dirtyRejected)throw new Exception("Journal recovery accepted");
+    }
     protected override byte[] Content(FirmwareFile file)=>Data(file.Id,file.Size);
     protected override IEnumerable<(string Name,ulong Id)> Children(ulong id)
     {
@@ -152,8 +251,8 @@ internal sealed class Ext2Reader:FirmwareFileSystem
         for(int pos=0;pos<data.Length;)
         {
             Need(data.Length-pos>=8,"Повреждённая запись каталога.");
-            uint child=U(data,pos);int len=H(data,pos+4),nameLen=data[pos+6];
-            Need(len>=8&&len%4==0&&len<=data.Length-pos&&len<=bs-pos%bs&&nameLen<=len-8,"Некорректный каталог EXT2.");
+            uint child=U(data,pos);int len=H(data,pos+4),nameLen=fileType?data[pos+6]:H(data,pos+6);
+            Need(len>=8&&len%4==0&&len<=data.Length-pos&&len<=bs-pos%bs&&nameLen<=len-8,"Некорректный каталог EXT.");
             if(child!=0)yield return(Name(data.AsSpan(pos+8,nameLen).ToArray()),child);
             pos+=len;
         }

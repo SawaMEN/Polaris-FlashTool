@@ -179,7 +179,7 @@ internal sealed partial class MainWindow
         var actions=Flow();bool execute=false;
         if(result.Action!=FileAction.None)
         {
-            string label=result.Action switch{FileAction.SplitGpt=>"Извлечь разделы",FileAction.UnpackRockchip=>"Распаковать контейнер",FileAction.ExpandSparse=>"Создать RAW",FileAction.ExportDiagnostic=>"Сохранить доступные части (диагностика)",_=>throw new InvalidOperationException()};
+            string label=result.Action switch{FileAction.SplitGpt=>"Извлечь разделы",FileAction.UnpackRockchip=>"Распаковать контейнер",FileAction.ExpandSparse=>"Создать RAW",FileAction.ExportDiagnostic=>"Сохранить доступные части (диагностика)",FileAction.BrowseFilesystem=>"Открыть файловую систему",_=>throw new InvalidOperationException()};
             var next=StyledButton(label,true);
             next.Click+=(_,_)=>{execute=true;dialog.Close();};
             actions.Controls.Add(next);
@@ -206,6 +206,7 @@ internal sealed partial class MainWindow
         {
             case FileAction.SplitGpt:await SplitExistingDump(path);break;
             case FileAction.ExportDiagnostic:await ExportDiagnosticParts(path);break;
+            case FileAction.BrowseFilesystem:await BrowseFilesystem(path);break;
             case FileAction.UnpackRockchip:await ExtractRockchip(path);break;
             case FileAction.ExpandSparse:await ConvertSparse(path);break;
         }

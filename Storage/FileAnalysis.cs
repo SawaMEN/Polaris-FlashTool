@@ -2,7 +2,7 @@ using System.Security.Cryptography;
 using System.Text;
 namespace PolarisFlashTool;
 
-internal enum FileAction { None, SplitGpt, UnpackRockchip, ExpandSparse, ExportDiagnostic }
+internal enum FileAction { None, SplitGpt, UnpackRockchip, ExpandSparse, ExportDiagnostic, BrowseFilesystem }
 internal enum InputKind { Rockchip, Sparse, Parm, ParameterText, AndroidBoot, SquashFs, Ext, Zip, Gzip, Raw, Unknown }
 internal sealed record FileAnalysisResult(string Format,FileAction Action,string Report);
 internal static class FileAnalysis
@@ -61,12 +61,13 @@ internal static class FileAnalysis
             case InputKind.AndroidBoot:
                 format="Android Boot";text.AppendLine("Сигнатура ANDROID! обнаружена. Полнота ядра и ramdisk не проверена.");break;
             case InputKind.SquashFs:
-                format="SquashFS";text.AppendLine("Сигнатура hsqs обнаружена. Файловая система не проверена полностью.");break;
+                format="SquashFS";text.AppendLine("Сигнатура hsqs обнаружена. Просмотр поддерживаемых форматов проверяет границы при чтении, но не заменяет fsck.");action=FileAction.BrowseFilesystem;break;
             case InputKind.Ext:
                 format="EXT";
                 long cc=RawImageGuard.TrailingCc(stream);
                 long available=cc>=RawImageGuard.PaddingThreshold?stream.Length-cc:stream.Length;
                 text.AppendLine(ExtMetadata.Inspect(stream,0,available,stream.Length)??"Суперблок EXT не подтверждён.");
+                if(available==stream.Length){action=FileAction.BrowseFilesystem;text.AppendLine("Просмотр ограничен поддерживаемыми возможностями EXT. Контрольные суммы метаданных и журнал не проверяются.");}
                 break;
             case InputKind.Zip:
                 format="ZIP";text.AppendLine("Архив не является RAW-образом. Донорские плагины подключаются через раздел «Прошивки и плагины».");break;

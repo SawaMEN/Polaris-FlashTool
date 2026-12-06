@@ -7,3 +7,7 @@ EXT metadata inspection uses the Linux kernel documented superblock, group descr
 ## 0.42.1 unified transport test
 
 Combines the old boundary and size probes into one deterministic plan, with two reads per range, overlap checks, CC-sector counts, and the optional original RAW as a comparison baseline. For the reported PVCR 5001 capacity there are 21 ranges / 42 reads, including the reported root directory extent address as a diagnostic probe. Reports identify the selected loader only, not the resident RAM image; driver and identity are checked. Distinct non-CC sectors versus a baseline are evidence of changed reads, not proof of correct contents. No automatic alternate loader download, driver switch, write, erase or reboot.
+
+## 0.42.2 filesystem browsing
+
+The existing read-only EXT reader now supports a bounded subset of EXT3/4: 32/64-byte group descriptors, extent leaves and indexed trees, sparse files and unwritten extents. Unsupported features, dirty/recovery-required superblocks, malformed ranges and truncated images are rejected. No metadata checksum verification, journal replay, encryption, inline data or repair. The local image analyzer opens the same file browser as donor images, without plugins or another source picker. No filesystem operations write to NAND. Added synthetic regression tests for extent trees, holes, unwritten extents and malformed ranges. Real EXT4 fixture validation and hardware test remain required.
