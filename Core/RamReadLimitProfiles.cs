@@ -33,6 +33,9 @@ internal static class RamReadLimitProfiles
         var probes=new List<RamReadLimitProbe>();
         foreach(var profile in All)
         {
+            if(profile.LimitAddress<RockUsbRamProtocol.RamStart||
+                profile.LimitAddress>RockUsbRamProtocol.RamEnd-4||(profile.LimitAddress&3)!=0)
+                throw new IOException("Registered RAM read-limit address is outside the aligned SDRAM window.");
             byte[] check1=await ram.ReadRam(profile.Check1Address,profile.Check1.Length);
             byte[] check2=await ram.ReadRam(profile.Check2Address,profile.Check2.Length);
             byte[] limitBytes=await ram.ReadRam(profile.LimitAddress,4);
