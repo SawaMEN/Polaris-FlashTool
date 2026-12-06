@@ -180,6 +180,19 @@ internal sealed class WinUsbReadTransport: IWriteTransport,IReadMethodTransport,
         ReadTransportSelector.CheckNode(node,WindowsUsbInventory.ScanFast());
         return result;
     });
+    // Experimental legacy IDB reads are limited to a separately invoked,
+    // confirmed WinUSB Loader session. Never expose a generic physical NAND API.
+    internal Task<byte[]> InspectLegacyIdb(uint address,ushort count)=>Task.Run(()=>{
+        if(backend!=ReadBackend.WinUsb||allowWrite||allowRamPatch||Mode!="Loader"||initial==null||transport.IsMaskrom||
+            initial.Geometry.FlashId.StartsWith("454D4D43",StringComparison.Ordinal)||
+            count==0||count>LegacyIdbReader.MaxRecords||(ulong)address+count>LegacyIdbEvidence.WindowRecords)
+            throw new IOException("Legacy IDB diagnostic read not permitted for this session/range.");
+        if(cancelled())throw new OperationCanceledException();
+        ReadTransportSelector.CheckNode(node,WindowsUsbInventory.ScanFast());
+        byte[] bytes=new LegacyIdbReader(transport).Read(address,count);
+        ReadTransportSelector.CheckNode(node,WindowsUsbInventory.ScanFast());
+        return bytes;
+    });
     internal Task<uint> InspectStorage()=>Task.Run(()=>{
         if(allowWrite||allowRamPatch||Mode!="Loader"||initial==null||transport.IsMaskrom&&!transport.IsUsbPlugCandidate||
             !new LoaderCapabilities(Convert.FromHexString(initial.Capability)).SwitchStorage)

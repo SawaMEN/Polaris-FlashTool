@@ -121,6 +121,7 @@ internal sealed partial class MainWindow
         nandActions.Controls.Add(Make("Проверить BCH",InspectLegacyEcc));
         var idb=Card(expert,"Загрузочная область IDB","Создание экспериментальных файлов не разрешает их запись.");
         var idbActions=CardActions(idb);
+        idbActions.Controls.Add(DeviceButton("Проверить IDB / BCH (авто)",CollectLegacyIdbEvidence,ReadBackend.WinUsb,recheck:false));
         idbActions.Controls.Add(DeviceButton("Прочитать IDB (528 байт, WinUSB)",CaptureLegacyIdb,ReadBackend.WinUsb));
         idbActions.Controls.Add(Make("Создать Legacy IDB",ExportLegacyIdb));
         idbActions.Controls.Add(Make("Создать новый IDB",ExportNewIdb));
