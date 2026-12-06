@@ -17,13 +17,14 @@ internal sealed partial class MainWindow
 
         if(activeBackend==ReadBackend.RockchipCli)
         {
+            bool wasPlugCandidate=cliUsbPlugCandidate;
             Append("Для проверки живой RAM требуется нативный USB bulk. Переключаю только текущий RK3308 на встроенный libusb-драйвер; возможен запрос UAC.\r\n");
             var nodes=await Task.Run(WindowsUsbInventory.Scan);
             nodes=await EnsureLibUsbDriver(nodes);
             activeBackend=ReadTransportSelector.Select(nodes);
             if(activeBackend!=ReadBackend.LibUsb)throw new IOException("Windows не подтвердила libusb после смены драйвера.");
             nodeSnapshot=NodeKey(nodes);usbState=RecoveryHints.Classify(nodes);
-            usbMode="Loader";cliUsbPlugCandidate=false;
+            usbMode="Loader";cliUsbPlugCandidate=wasPlugCandidate;
             Append("libusb подтверждён. Продолжаю автоматическую проверку RAM без повторной загрузки Loader.\r\n");
         }
         if(activeBackend is not (ReadBackend.WinUsb or ReadBackend.LibUsb))
