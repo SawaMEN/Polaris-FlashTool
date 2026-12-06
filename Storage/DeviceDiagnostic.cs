@@ -44,9 +44,15 @@ internal sealed class DeviceDiagnosticReport(string model)
 }
 internal static class DeviceDiagnostic
 {
-    public static bool Same(RecoveryIdentity a,RecoveryIdentity b)=>a.Location==b.Location&&a.Capacity==b.Capacity&&
+    public static bool Same(RecoveryIdentity a,RecoveryIdentity b)=>a.Location==b.Location&&SameFlash(a,b);
+    static bool SameFlash(RecoveryIdentity a,RecoveryIdentity b)=>a.Capacity==b.Capacity&&
         a.FlashId.Equals(b.FlashId,StringComparison.OrdinalIgnoreCase)&&a.ChipInfo.Equals(b.ChipInfo,StringComparison.OrdinalIgnoreCase)&&
         a.Capabilities.Raw.SequenceEqual(b.Capabilities.Raw);
+    // CLI LocationID and native session labels are different namespaces. Only
+    // an explicit, verified same-instance driver rebind may bridge them.
+    internal static bool SameAfterDriverRebind(RecoveryIdentity a,RecoveryIdentity b,string beforeInstance,string afterInstance)=>
+        !string.IsNullOrWhiteSpace(beforeInstance)&&!string.IsNullOrWhiteSpace(afterInstance)&&
+        beforeInstance.Equals(afterInstance,StringComparison.OrdinalIgnoreCase)&&SameFlash(a,b);
     // Direct LBA permits a bounded read-only trial; advertised flags are not proof of actual data access.
     // The stricter flag set remains mandatory for recovery/write and native boot-area operations.
     public static bool CanRead(RecoveryIdentity i)=>i.Capacity>0&&i.Capabilities.DirectLba;
@@ -69,6 +75,15 @@ internal static class DeviceDiagnostic
         var a=new RecoveryIdentity("1",100,"0102030405","AABB",new LoaderCapabilities(new byte[]{13,0,0,0,0,0,0,0}));
         if(!Same(a,a with{FlashId="0102030405"})||Same(a,a with{Location="2"})||Same(a,a with{Capacity=101})||
             Same(a,a with{Capabilities=new LoaderCapabilities(new byte[8])})||!CanRead(a))throw new Exception("Diagnostic identity");
+        var native=a with{Location="LibUsb (exclusive session)"};
+        if(Same(a,native)||!SameAfterDriverRebind(a,native,"USB-node","usb-node")||
+            SameAfterDriverRebind(a,native,"USB-node","other-node")||
+            SameAfterDriverRebind(a,native,"","")||
+            SameAfterDriverRebind(a,native with{Capacity=101},"USB-node","USB-node")||
+            SameAfterDriverRebind(a,native with{FlashId="FFFFFFFFFF"},"USB-node","USB-node")||
+            SameAfterDriverRebind(a,native with{ChipInfo="CCDD"},"USB-node","USB-node")||
+            SameAfterDriverRebind(a,native with{Capabilities=new LoaderCapabilities(new byte[8])},"USB-node","USB-node"))
+            throw new Exception("Driver rebind identity policy");
         var observed=a with{Capacity=950272,FlashId="98DC902676",ChipInfo="38303333FFFFFFFFFFFFFFFFFFFFFFFF",Capabilities=new LoaderCapabilities(new byte[]{0x33,0x0E,0,0,0,0,0,0})};
         var caps=observed.Capabilities;
         if(!caps.ReadComLog||!caps.NewVendorStorage||caps.ReadIdbConfig||caps.ReadSecureMode||caps.NewIdb||

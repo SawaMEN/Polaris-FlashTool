@@ -21,7 +21,7 @@ internal static class Program
             catch(Exception e){Environment.ExitCode=1;MessageBox.Show(e.Message,"PolarisFlashTool: драйвер");}
             return;
         }
-        if(args.Length>=1&&args[0]=="--self-test"){try{RecoveryPackage.SelfTest();RockUsbProtocol.SelfTest();FlashGeometry.SelfTest();PermanentLoader.SelfTest();PartitionLayout.SelfTest();SparseImage.SelfTest();BootArea.SelfTest();ComLogExport.SelfTest();PhysicalNand.SelfTest();RockchipContainer.SelfTest();RecoveryPlan.SelfTest();MaskromBoot.SelfTest();NewIdb.SelfTest();DonorArchive.SelfTest();DonorPlugins.SelfTest();Models.SelfTest();LoaderCatalog.SelfTest();CliBootState.SelfTest();CliReadProbePolicy.SelfTest();ParameterDump.SelfTest();FileAnalysis.SelfTest();DiagnosticDump.SelfTest();ExtMetadata.SelfTest();ExtReader.SelfTest();OperationLimits.SelfTest();LegacyIdbReader.SelfTest();DeviceDiagnostic.SelfTest();LogicalReadMap.SelfTest();ReadComparison.SelfTest();CaptureComparison.SelfTest();RecoveryDraft.SelfTest();RawImageGuard.SelfTest();BoundedOutput.SelfTest();WindowsUsbInventory.SelfTest();NativeCapture.SelfTest();DumpExport.SelfTest();ReadTransportSelector.SelfTest();StagedUsbDriver.SelfTest();DriverInstaller.SelfTest();WinUsbTransport.SelfTest();VerifiedWrite.SelfTest();BackupRecord.SelfTest();LegacyIdbEcc.SelfTest();DonorHardwareEvidence.SelfTest();DonorRecoveryReview.SelfTest();RecoveryHints.SelfTest();CompatibilityReview.SelfTest();FirmwareConfiguration.SelfTest();Environment.ExitCode=0;}catch(Exception e){if(args.Length==2)File.WriteAllText(args[1],e.ToString());Environment.ExitCode=1;}return;}
+        if(args.Length>=1&&args[0]=="--self-test"){try{RecoveryPackage.SelfTest();RockUsbProtocol.SelfTest();RockUsbRamProtocol.SelfTest();RamReadLimitProfiles.SelfTest();LoaderAnalyzer.SelfTest();FlashGeometry.SelfTest();PermanentLoader.SelfTest();PartitionLayout.SelfTest();SparseImage.SelfTest();BootArea.SelfTest();ComLogExport.SelfTest();PhysicalNand.SelfTest();RockchipContainer.SelfTest();RecoveryPlan.SelfTest();MaskromBoot.SelfTest();NewIdb.SelfTest();DonorArchive.SelfTest();DonorPlugins.SelfTest();Models.SelfTest();LoaderCatalog.SelfTest();CliBootState.SelfTest();CliReadProbePolicy.SelfTest();ParameterDump.SelfTest();FileAnalysis.SelfTest();DiagnosticDump.SelfTest();ExtMetadata.SelfTest();ExtReader.SelfTest();OperationLimits.SelfTest();LegacyIdbReader.SelfTest();DeviceDiagnostic.SelfTest();LogicalReadMap.SelfTest();ReadComparison.SelfTest();CaptureComparison.SelfTest();RecoveryDraft.SelfTest();RawImageGuard.SelfTest();BoundedOutput.SelfTest();WindowsUsbInventory.SelfTest();NativeCapture.SelfTest();DumpExport.SelfTest();ReadTransportSelector.SelfTest();StagedUsbDriver.SelfTest();DriverInstaller.SelfTest();WinUsbTransport.SelfTest();VerifiedWrite.SelfTest();BackupRecord.SelfTest();LegacyIdbEcc.SelfTest();DonorHardwareEvidence.SelfTest();DonorRecoveryReview.SelfTest();RecoveryHints.SelfTest();CompatibilityReview.SelfTest();FirmwareConfiguration.SelfTest();Environment.ExitCode=0;}catch(Exception e){if(args.Length==2)File.WriteAllText(args[1],e.ToString());Environment.ExitCode=1;}return;}
         if(args.Length>=1&&(args[0]=="--asset-test"||args[0]=="--full-asset-test"))
         {
             try{EmbeddedAssetAudit.Check(args[0]=="--full-asset-test");Environment.ExitCode=0;}
@@ -80,6 +80,10 @@ internal sealed partial class MainWindow : Form
 {
     readonly EmbeddedTools assets;
     readonly ComboBox loaderSelect=new(){DropDownStyle=ComboBoxStyle.DropDownList,Width=340};
+    readonly CheckBox autoLoaderSelect=new(){Text="Автоматически подбирать Loader по модели",AutoSize=true,Checked=true};
+    readonly HashSet<string> rejectedAutomaticLoaders=new(StringComparer.OrdinalIgnoreCase);
+    string? rejectedAutomaticInstance;
+    bool updatingLoaderSelection;
     readonly ComboBox modelSelect=new(){DropDownStyle=ComboBoxStyle.DropDownList,Width=170};
     string SelectedModel()=>modelSelect.SelectedItem as string??throw new IOException("Сначала выберите модель Polaris.");
     readonly TextBox start = new() { Text="0x0", Width=110 };
@@ -192,7 +196,7 @@ internal sealed partial class MainWindow : Form
             finally{busy=false;stopRead.Enabled=false;stopRead.Visible=false;operationProgress.Visible=false;EnableInputs(true);}
         };return b;
     }
-    void EnableInputs(bool v){foreach(var b in buttons)b.Enabled=v;foreach(var t in new[]{start,count,capacity})t.ReadOnly=!v;confirmed.Enabled=v;modelSelect.Enabled=v;loaderSelect.Enabled=v;foreach(var b in navigation)b.Enabled=v;capacity.ReadOnly=true;if(v)RefreshActionState();}
+    void EnableInputs(bool v){foreach(var b in buttons)b.Enabled=v;foreach(var t in new[]{start,count,capacity})t.ReadOnly=!v;confirmed.Enabled=v;modelSelect.Enabled=v;autoLoaderSelect.Enabled=v;loaderSelect.Enabled=v&&!autoLoaderSelect.Checked;foreach(var b in navigation)b.Enabled=v;capacity.ReadOnly=true;if(v)RefreshActionState();}
     const int LogLimit=1024*1024;
     void Append(string text)
     {

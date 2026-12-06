@@ -1,7 +1,259 @@
+using System.Buffers.Binary;
+
 namespace PolarisFlashTool;
 
 internal sealed partial class MainWindow
 {
+
+    async Task RepairReadLimitAutomatically()
+    {
+        var expected=preparedIdentity??throw new IOException("Сначала подключитесь и подтвердите Loader.");
+        if(expected.Capacity<=RamReadLimitProfiles.Boundary)
+            throw new IOException("Ёмкость устройства не превышает границу 32 МиБ; RAM-патч не требуется.");
+        if(usbMode!="Loader"&& !cliUsbPlugCandidate)
+            throw new IOException("Нужен работающий Loader/USB plug. В исходном MaskROM чтение RAM недоступно.");
+        if(!Ask("Polaris проверит две сигнатуры работающего usbplug и переменную ограничения в RAM. Если совпадёт профиль RK3308 usbplug_v1.3, можно будет временно изменить только RAM. Профиль опубликован для Capsule-14 и не считается универсальным. Если сейчас используется Rockchip CLI, программа автоматически переключит драйвер на libusb; Windows может показать UAC. NAND, разделы и постоянный Loader не записываются. Продолжить?"))
+        {SetOutcome("Автоматическая проверка отменена.");return;}
+        string? beforeInstance=null;
+        WindowsUsbDevice? reboundNode=null;
+        bool carryRamAssociation=false;
+        if(activeBackend==ReadBackend.RockchipCli)
+        {
+            bool wasPlugCandidate=cliUsbPlugCandidate;
+            Append("Для проверки живой RAM требуется нативный USB bulk. Переключаю только текущий RK3308 на встроенный libusb-драйвер; возможен запрос UAC.\r\n");
+            var nodes=await Task.Run(WindowsUsbInventory.Scan);
+            if(ReadTransportSelector.Select(nodes)!=ReadBackend.RockchipCli||NodeKey(nodes)!=nodeSnapshot)
+                throw new IOException("Исходный PnP-узел изменился. Подключитесь заново.");
+            beforeInstance=nodes[0].Instance;
+            carryRamAssociation=loadedRamChoice!=null&&loadedRamNode==nodeSnapshot;
+            // Do not carry RAM provenance across a rebind until both the PnP
+            // instance and the freshly read Flash identity are verified.
+            loadedRamNode=null;loadedRamUsbPlug=false;
+            nodes=await EnsureLibUsbDriver(nodes);
+            activeBackend=ReadTransportSelector.Select(nodes);
+            if(activeBackend!=ReadBackend.LibUsb||!beforeInstance.Equals(nodes[0].Instance,StringComparison.OrdinalIgnoreCase))
+                throw new IOException("После смены драйвера не подтверждён тот же PnP-узел libusb.");
+            reboundNode=nodes[0];
+            nodeSnapshot=NodeKey(nodes);usbState=RecoveryHints.Classify(nodes);
+            usbMode="Loader";cliUsbPlugCandidate=wasPlugCandidate;
+            Append("libusb подтверждён. Продолжаю автоматическую проверку RAM без повторной загрузки Loader.\r\n");
+        }
+        if(activeBackend is not (ReadBackend.WinUsb or ReadBackend.LibUsb))
+            throw new IOException("Для RAM-диагностики нужен WinUSB или libusb. NAND CLI-запись не используется.");
+        readStopRequested=false;stopRead.Enabled=true;
+
+        string temp=Path.Combine(Path.GetTempPath(),"Polaris-ram-limit-"+Guid.NewGuid().ToString("N"));
+        try
+        {
+            Directory.CreateDirectory(temp);
+            using var session=await OpenReadTransport(temp,activeBackend,false,true);
+            var identity=await session.Identity();
+            var currentNodes=await Task.Run(WindowsUsbInventory.Scan);
+            if(ReadTransportSelector.Select(currentNodes)!=session.Backend)throw new IOException("Драйвер изменился во время RAM-диагностики.");
+            bool same;
+            if(reboundNode!=null)
+            {
+                ReadTransportSelector.CheckNode(reboundNode,currentNodes);
+                same=DeviceDiagnostic.SameAfterDriverRebind(expected,identity,beforeInstance!,currentNodes[0].Instance);
+            }
+            else same=DeviceDiagnostic.Same(expected,identity);
+            if(!same||!DeviceDiagnostic.CanRead(identity))
+                throw new IOException("USB-цель, Flash ID или Direct LBA не подтверждены.");
+            nodeSnapshot=NodeKey(currentNodes);activeBackend=session.Backend;usbState=RecoveryHints.Classify(currentNodes);
+            if(reboundNode!=null)
+            {
+                if(carryRamAssociation)loadedRamNode=nodeSnapshot;
+                else loadedRamChoice=null;
+                Append("PnP-узел и Flash identity совпали после смены транспорта.\r\n");
+            }
+            preparedIdentity=identity;connectionReady=true;usbMode=session.Mode;
+            usbStatus.Text="USB: RK3308 / "+session.Mode+" ("+session.Backend+")";
+            if(session is not IReadMethodTransport methods||session is not IRamReadLimitAccess ram)
+                throw new IOException("Транспорт не поддерживает изолированную RAM-диагностику.");
+
+            var detection=await RamReadLimitProfiles.Probe(ram,identity.Capacity);
+            var match=detection.Match;
+            if(match==null)
+            {
+                Append("Автоанализ RAM: ни один зарегистрированный runtime-профиль не совпал.\r\n");
+                foreach(var probe in detection.Probes)
+                    Append("  "+probe.Profile.Id+"; "+
+                        "0x"+probe.Profile.Check1Address.ToString("X8")+": "+Convert.ToHexString(probe.Check1)+"; "+
+                        "0x"+probe.Profile.Check2Address.ToString("X8")+": "+Convert.ToHexString(probe.Check2)+"; "+
+                        "0x"+probe.Profile.LimitAddress.ToString("X8")+": 0x"+probe.CurrentLimit.ToString("X8")+"\r\n");
+                var probeRange=new ReadProbe(RamReadLimitProfiles.Boundary,64);
+                byte[] imageA=await methods.Read(probeRange.Lba,probeRange.Sectors,0);
+                byte[] imageB=await methods.Read(probeRange.Lba,probeRange.Sectors,0);
+                byte[] lbaA=await methods.Read(probeRange.Lba,probeRange.Sectors,1);
+                byte[] lbaB=await methods.Read(probeRange.Lba,probeRange.Sectors,1);
+                bool repeatStable=imageA.AsSpan().SequenceEqual(imageB)&&lbaA.AsSpan().SequenceEqual(lbaB);
+                bool methodsAgree=imageA.AsSpan().SequenceEqual(lbaA);
+                uint imageCc=ReadComparison.CcSectors(imageA),lbaCc=ReadComparison.CcSectors(lbaA);
+                bool ccAtBoundary=imageCc==probeRange.Sectors&&lbaCc==probeRange.Sectors;
+                bool anyCcAtBoundary=imageCc>0||lbaCc>0;
+                if(anyCcAtBoundary||!repeatStable||!methodsAgree)suspectMemory=true;
+                if(!DeviceDiagnostic.Same(identity,await session.Identity()))
+                    throw new IOException("USB-цель изменилась во время проверки неизвестного Loader.");
+                if(ccAtBoundary&&repeatStable&&methodsAgree)
+                {
+                    Append("Неизвестный профиль, но 0xCC на границе 32 МиБ подтверждён обоими методами и повторными чтениями.\r\n");
+                    if(autoLoaderSelect.Checked&&loadedRamChoice!=null&&loadedRamNode==nodeSnapshot)
+                    {
+                        rejectedAutomaticLoaders.Add(loadedRamChoice.File);
+                        if(currentNodes.Count==1)rejectedAutomaticInstance=currentNodes[0].Instance;
+                        var next=AutomaticLoaderChoice();
+                        UpdateLoaderStatus();
+                        Append(next==null
+                            ?"Текущий Loader исключён из автоматической очереди. Подтверждённых кандидатов больше нет; ручной режим доступен отдельно.\r\n"
+                            :"Текущий Loader исключён из автоматической очереди. Следующий кандидат: "+next.Label+". Он будет предложен автоматически после нового входа в MaskROM.\r\n");
+                        SetOutcome(next==null?"Автоматические кандидаты исчерпаны; RAM не изменялась.":"Следующий Loader выбран автоматически; требуется новый вход в MaskROM.");
+                    }
+                    else SetOutcome("0xCC подтверждён, но автоматический Loader не переключён: нет подтверждённой связи с текущим кандидатом.");
+                }
+                else
+                {
+                    Append($"Проверка неизвестного Loader: CC-секторы IMAGE={imageCc}/{probeRange.Sectors}, LBA={lbaCc}/{probeRange.Sectors}; все CC={ccAtBoundary}; повторяемость={repeatStable}; IMAGE/LBA={methodsAgree}.\r\n");
+                    SetOutcome("Поддерживаемый RAM-профиль не подтверждён; изменений нет.");
+                }
+                Append("Неизвестный Loader автоматически не патчится. Для него нужен отдельный проверенный runtime-профиль.\r\n");
+                ShowJournal(true);return;
+            }
+            Append("Найден точный runtime-профиль:\r\n"+RamReadLimitProfiles.Summary(match)+"\r\n");
+            var boundary=new ReadProbe(RamReadLimitProfiles.Boundary,64);
+            var crossing=new ReadProbe(RamReadLimitProfiles.Boundary-64,128);
+            if(match.AlreadyExpanded)
+            {
+                byte[] image=await methods.Read(boundary.Lba,boundary.Sectors,0);
+                byte[] lba=await methods.Read(boundary.Lba,boundary.Sectors,1);
+                if(!image.AsSpan().SequenceEqual(lba)||ReadComparison.CcSectors(image)>0||
+                    !DeviceDiagnostic.Same(identity,await session.Identity()))
+                    throw new IOException("RAM limit уже равен ёмкости, но контрольное чтение за границей 32 МиБ не подтверждено.");
+                SetOutcome("RAM limit уже равен ёмкости; IMAGE/LBA подтвердили чтение без CC на границе.");
+                ShowJournal(true);return;
+            }
+            byte[] beforeImage=await methods.Read(boundary.Lba,boundary.Sectors,0);
+            byte[] beforeImageRepeat=await methods.Read(boundary.Lba,boundary.Sectors,0);
+            byte[] beforeLba=await methods.Read(boundary.Lba,boundary.Sectors,1);
+            byte[] beforeLbaRepeat=await methods.Read(boundary.Lba,boundary.Sectors,1);
+            byte[] beforeCrossImage=await methods.Read(crossing.Lba,crossing.Sectors,0);
+            byte[] beforeCrossLba=await methods.Read(crossing.Lba,crossing.Sectors,1);
+            if(beforeImage.Length!=boundary.Sectors*512L||beforeImageRepeat.Length!=beforeImage.Length||
+                beforeLba.Length!=beforeImage.Length||beforeLbaRepeat.Length!=beforeImage.Length||
+                beforeCrossImage.Length!=crossing.Sectors*512L||beforeCrossLba.Length!=beforeCrossImage.Length)
+                throw new IOException("Неполная контрольная выборка до RAM-патча.");
+            uint ccBeforeImage=ReadComparison.CcSectors(beforeImage),ccBeforeLba=ReadComparison.CcSectors(beforeLba);
+            bool ccBefore=ccBeforeImage==boundary.Sectors&&ccBeforeLba==boundary.Sectors;
+            if(ccBeforeImage>0||ccBeforeLba>0)suspectMemory=true;
+            bool repeatStableBefore=beforeImage.AsSpan().SequenceEqual(beforeImageRepeat)&&
+                beforeLba.AsSpan().SequenceEqual(beforeLbaRepeat);
+            bool methodsAgreeBefore=beforeImage.AsSpan().SequenceEqual(beforeLba)&&
+                beforeCrossImage.AsSpan().SequenceEqual(beforeCrossLba);
+            bool overlapBefore=ReadComparison.OverlapMatches(
+                new ReadProbeSample(boundary,beforeImage),new ReadProbeSample(crossing,beforeCrossImage));
+            if(!repeatStableBefore||!methodsAgreeBefore||!overlapBefore)
+            {
+                suspectMemory=true;
+                throw new IOException("До патча повторные чтения, методы IMAGE/LBA или перекрывающиеся диапазоны не согласованы. Изменение RAM запрещено.");
+            }
+            if(!ccBefore)
+            {
+                Append($"На границе 32 МиБ CC-секторы: IMAGE={ccBeforeImage}/{boundary.Sectors}, LBA={ccBeforeLba}/{boundary.Sectors}. RAM не изменялась.\r\n");
+                SetOutcome("Патч не применяется: исходная выборка не подтверждает полное заполнение 0xCC.");
+                ShowJournal(true);return;
+            }
+            if(!DeviceDiagnostic.Same(identity,await session.Identity()))
+                throw new IOException("USB-цель изменилась перед RAM-патчем.");
+
+            Append("Исходная проверка: 0xCC на границе подтверждён обоими методами. Изменяю только RAM read-limit.\r\n");
+            bool patchApplied=false;
+            try
+            {
+                try
+                {
+                    await ram.PatchReadLimit(match.Profile.LimitAddress,match.CurrentLimit,identity.Capacity);
+                    patchApplied=true;
+                }
+                catch
+                {
+                    Append("Статус RAM-записи не подтверждён. Повторных USB-команд не отправляю; отключение питания сбросит временное изменение RAM, если оно успело примениться.\r\n");
+                    throw;
+                }
+                byte[] afterImage=await methods.Read(boundary.Lba,boundary.Sectors,0);
+                byte[] afterImageRepeat=await methods.Read(boundary.Lba,boundary.Sectors,0);
+                byte[] afterLba=await methods.Read(boundary.Lba,boundary.Sectors,1);
+                byte[] afterLbaRepeat=await methods.Read(boundary.Lba,boundary.Sectors,1);
+                byte[] afterCrossImage=await methods.Read(crossing.Lba,crossing.Sectors,0);
+                byte[] afterCrossLba=await methods.Read(crossing.Lba,crossing.Sectors,1);
+                uint newlyReadable=ReadComparison.NewlyReadable(boundary,beforeImage,afterImage);
+                bool repeatStable=afterImage.AsSpan().SequenceEqual(afterImageRepeat)&&
+                    afterLba.AsSpan().SequenceEqual(afterLbaRepeat);
+                bool methodsAgree=afterImage.AsSpan().SequenceEqual(afterLba)&&
+                    afterCrossImage.AsSpan().SequenceEqual(afterCrossLba);
+                bool overlap=ReadComparison.OverlapMatches(
+                    new ReadProbeSample(boundary,afterImage),new ReadProbeSample(crossing,afterCrossImage))&&
+                    ReadComparison.OverlapMatches(
+                    new ReadProbeSample(boundary,afterLba),new ReadProbeSample(crossing,afterCrossLba));
+                bool gained=newlyReadable>0&&ReadComparison.CcSectors(afterImage)<boundary.Sectors&&
+                    ReadComparison.CcSectors(afterLba)<boundary.Sectors;
+                if(!repeatStable||!methodsAgree||!overlap||!gained)
+                {
+                    Append($"Проверка после патча не пройдена: новых читаемых секторов {newlyReadable}; повторяемость {repeatStable}; IMAGE/LBA {methodsAgree}; перекрытие {overlap}.\r\n");
+                    try
+                    {
+                        await TryRestoreRamLimit(ram,match.Profile.LimitAddress,identity.Capacity,match.CurrentLimit);
+                        patchApplied=false;
+                    }
+                    catch(Exception restore)
+                    {
+                        patchApplied=false;
+                        Append("Не удалось восстановить исходный RAM read-limit: "+restore.Message+". Полностью обесточьте плату для сброса временного патча.\r\n");
+                    }
+                    throw new IOException("RAM-патч не прошёл контроль. NAND не изменялась.");
+                }
+                if(!DeviceDiagnostic.Same(identity,await session.Identity()))
+                    throw new IOException("USB-цель изменилась после RAM-патча.");
+
+                // A successful temporary patch does not prove the entire NAND.
+                // Keep write/recovery paths locked until a complete logical map is verified.
+                suspectMemory=true;
+                Append($"RAM read-limit изменён: 0x{match.CurrentLimit:X8} → 0x{identity.Capacity:X8}.\r\n"+
+                    $"Новых читаемых секторов на контрольной границе: {newlyReadable}/64. IMAGE/LBA совпадают, повторы стабильны, перекрытие согласовано.\r\n"+
+                    "Патч действует только до отключения питания/перезагрузки. NAND не записывалась. Теперь выполните полную «Проверку памяти» и сохраните RAW-дамп.\r\n");
+                SetOutcome("Ограничение снято временно в RAM. Полная карта чтения ещё обязательна.");
+                ShowJournal(true);
+            }
+            catch(OperationCanceledException)
+            {
+                if(patchApplied)
+                {
+                    try{await TryRestoreRamLimit(ram,match.Profile.LimitAddress,identity.Capacity,match.CurrentLimit);patchApplied=false;}
+                    catch(Exception restore){patchApplied=false;Append("Остановка запрошена, но исходный RAM read-limit не подтверждён: "+restore.Message+". Обесточьте плату для сброса временного патча.\r\n");}
+                }
+                throw;
+            }
+            catch
+            {
+                if(patchApplied)
+                    Append("Проверка после RAM-патча прервана. Не отправляю дополнительные команды после ошибки транспорта; полностью обесточьте плату, чтобы сбросить временное изменение RAM. NAND не изменялась.\r\n");
+                throw;
+            }
+        }
+        finally
+        {
+            stopRead.Enabled=false;
+            try{Directory.Delete(temp,true);}catch(IOException){}catch(UnauthorizedAccessException){}
+        }
+    }
+
+    async Task TryRestoreRamLimit(IRamReadLimitAccess ram,uint address,uint capacity,uint original)
+    {
+        byte[] currentBytes=await ram.ReadRam(address,4);
+        uint current=BinaryPrimitives.ReadUInt32LittleEndian(currentBytes);
+        if(current==original)return;
+        if(current!=capacity)throw new IOException("Текущее значение RAM read-limit неожиданное: 0x"+current.ToString("X8"));
+        await ram.PatchReadLimit(address,capacity,original);
+        Append("Исходный RAM read-limit восстановлен: 0x"+original.ToString("X8")+"\r\n");
+    }
     async Task ScanLogicalMemory()
     {
         using var save=new SaveFileDialog{Filter="CSV карта чтения|*.csv",FileName=Models.DirectoryName(SelectedModel())+"-logical-read-map.csv"};
@@ -27,11 +279,12 @@ internal sealed partial class MainWindow
                     ()=>readStopRequested,report,(done,total)=>ReportRead(done,total));
                 report.Flush();output.Flush(true);
             }
+            bool completeClean=!result.Stopped&&result.Completed==result.Total&&result.Padding==0&&result.Mismatch==0;
             if(result.Padding>0||result.Mismatch>0)suspectMemory=true;
             if(!result.Stopped&&result.Completed==result.Total)File.Move(dest+".partial",dest);
             else {readStopRequested=true;InvalidateUsb();} // suppress automatic re-probe after a stopped/failed scan
             Append(result.Summary()+"\r\nОтчёт: "+(result.Stopped?dest+".partial":dest)+"\r\n");
-            SetOutcome(result.Stopped?"Карта неполная; проверьте журнал.":result.Padding>0?"Карта сохранена: обнаружены диапазоны 0xCC. Запись заблокирована.":"Карта логического чтения сохранена.");
+            SetOutcome(result.Stopped?"Карта неполная; проверьте журнал.":result.Padding>0?"Карта сохранена: обнаружены диапазоны 0xCC. Запись заблокирована.":result.Mismatch>0?"Карта сохранена: повторные чтения различаются. Запись заблокирована.":completeClean?"Полная карта стабильна; чтение подтверждено, но запись остаётся заблокированной до отдельной проверки восстановления.":"Карта логического чтения сохранена.");
             ShowJournal(true);
         }
         finally{stopRead.Enabled=false;try{Directory.Delete(temp,true);}catch(IOException){}catch(UnauthorizedAccessException){}}

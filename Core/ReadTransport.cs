@@ -49,6 +49,13 @@ internal interface IReadMethodTransport
 {
     Task<byte[]> Read(uint lba,uint sectors,byte method);
 }
+
+// Separate, narrowly scoped RAM access. It never grants NAND write capability.
+internal interface IRamReadLimitAccess
+{
+    Task<byte[]> ReadRam(uint address,int length);
+    Task PatchReadLimit(uint address,uint expected,uint replacement);
+}
 // Write capability is explicitly enabled only for a reviewed recovery session.
 internal interface IWriteTransport:IReadTransport
 {
@@ -64,34 +71,38 @@ internal sealed class CliReadTransport(string mode,Func<Task<RecoveryIdentity>> 
     public Task Write(uint lba,byte[] data)=>write==null?throw new IOException("Сеанс только для чтения."):write(lba,data);
     public void Dispose(){}
 }
-internal sealed class WinUsbReadTransport: IWriteTransport,IReadMethodTransport
+internal sealed class WinUsbReadTransport: IWriteTransport,IReadMethodTransport,IRamReadLimitAccess
 {
     readonly INativeRockUsb transport;
     readonly ReadBackend backend;
     readonly RockUsbProtocol usb;
     readonly WindowsUsbDevice node;
     readonly Func<bool> cancelled;
-    readonly bool allowWrite;
+    readonly bool allowWrite,allowRamPatch;
     NativeFlashIdentity? initial;
     internal FlashGeometry? Geometry=>initial?.Geometry;
     public ReadBackend Backend=>backend;
     public string Mode {get;}
     public uint ChunkSectors=>8192;
-    public WinUsbReadTransport(WindowsUsbDevice node,Func<bool> cancelled,bool allowWrite=false,string libusbPath="")
+    public WinUsbReadTransport(WindowsUsbDevice node,Func<bool> cancelled,bool allowWrite=false,string libusbPath="",bool allowRamPatch=false)
     {
-        this.node=node;this.cancelled=cancelled;this.allowWrite=allowWrite;
+        if(allowWrite&&allowRamPatch)throw new IOException("Flash write and RAM patch modes cannot share one session.");
+        this.node=node;this.cancelled=cancelled;this.allowWrite=allowWrite;this.allowRamPatch=allowRamPatch;
         backend=ReadTransportSelector.Select(new[]{node});
          if(backend==ReadBackend.RockchipCli||allowWrite&&backend==ReadBackend.LibUsb)throw new IOException("libusb допускает только диагностику и чтение.");
         ReadTransportSelector.CheckNode(node,WindowsUsbInventory.ScanFast());
         if(backend==ReadBackend.LibUsb)
         {
-            // Descriptor markers can be stale after a driver rebind.
-            // This path physically cannot submit a write or RAM download.
-            transport=LibUsbTransport.OpenReadProbe(libusbPath);
+            // The ordinary probe is physically read-only. The explicit RAM
+            // repair session opens a separate handle with only one fixed RAM
+            // write operation exposed by IRockUsbRamWriteBulk.
+            transport=allowRamPatch?LibUsbTransport.OpenRamAccess(libusbPath):LibUsbTransport.OpenReadProbe(libusbPath);
             try
             {
                 ReadTransportSelector.CheckNode(node,WindowsUsbInventory.ScanFast());
-                Mode="Loader";usb=new RockUsbProtocol(transport);
+                if(allowRamPatch&&transport.IsMaskrom&&!transport.IsUsbPlugCandidate)
+                throw new IOException("RAM patch requires a confirmed running USB plug, not raw MaskROM.");
+            Mode="Loader";usb=new RockUsbProtocol(transport);
             }
             catch{transport.Dispose();throw;}
             return;
@@ -139,6 +150,29 @@ internal sealed class WinUsbReadTransport: IWriteTransport,IReadMethodTransport
         }
         ReadTransportSelector.CheckNode(node,WindowsUsbInventory.ScanFast());
         return result;
+    });
+    public Task<byte[]> ReadRam(uint address,int length)=>Task.Run(()=>{
+        if(!allowRamPatch||allowWrite||Mode!="Loader"||initial==null||
+            transport.IsMaskrom&&!transport.IsUsbPlugCandidate)
+            throw new IOException("Live RAM inspection is unavailable in this session.");
+        ReadTransportSelector.CheckNode(node,WindowsUsbInventory.ScanFast());
+        byte[] data=new RockUsbRamProtocol(transport).Read(address,length);
+        ReadTransportSelector.CheckNode(node,WindowsUsbInventory.ScanFast());
+        return data;
+    });
+    public Task PatchReadLimit(uint address,uint expected,uint replacement)=>Task.Run(()=>{
+        if(!allowRamPatch||allowWrite||Mode!="Loader"||initial==null||
+            transport.IsMaskrom&&!transport.IsUsbPlugCandidate)
+            throw new IOException("RAM read-limit patch is unavailable in this session.");
+        uint capacity=initial.Geometry.Sectors;
+        var profile=RamReadLimitProfiles.All.FirstOrDefault(p=>p.LimitAddress==address);
+        bool validPair=profile!=null&&capacity>profile.OriginalLimit&&
+            (expected==profile.OriginalLimit&&replacement==capacity||
+             expected==capacity&&replacement==profile.OriginalLimit);
+        if(!validPair)throw new IOException("Only a registered Loader profile's original limit ↔ actual Flash capacity transition is permitted.");
+        ReadTransportSelector.CheckNode(node,WindowsUsbInventory.ScanFast());
+        new RockUsbRamProtocol(transport).PatchReadLimit(address,expected,replacement);
+        ReadTransportSelector.CheckNode(node,WindowsUsbInventory.ScanFast());
     });
     public Task Write(uint lba,byte[] data)=>Task.Run(()=>{
         if(!allowWrite||transport.IsMaskrom||transport.IsUsbPlugCandidate||Mode!="Loader"||initial==null||data.Length==0||data.Length%512!=0||

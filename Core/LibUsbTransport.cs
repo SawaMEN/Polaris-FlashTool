@@ -4,7 +4,7 @@ using System.Text;
 
 namespace PolarisFlashTool;
 
-internal interface INativeRockUsb:IRockUsbBulk,IMaskromControl,IDisposable
+internal interface INativeRockUsb:IRockUsbBulk,IRockUsbRamWriteBulk,IMaskromControl,IDisposable
 {
     bool IsMaskrom {get;}
     bool IsUsbPlugCandidate {get;}
@@ -48,6 +48,7 @@ internal sealed class LibUsbTransport:INativeRockUsb
             _=>throw new IOException("Нужен нативный USB-драйвер.")
         };
     internal static LibUsbTransport OpenReadProbe(string path)=>new(path,false,false,true);
+    internal static LibUsbTransport OpenRamAccess(string path)=>new(path,false,false,false);
     LibUsbTransport(string path,bool controlOnly,bool descriptorOnly,bool readProbe=false)
     {
         if(!Path.IsPathFullyQualified(path)||!File.Exists(path))throw new IOException("Встроенная библиотека libusb отсутствует.");
@@ -149,12 +150,23 @@ internal sealed class LibUsbTransport:INativeRockUsb
         if(readProbe||!claimed||!IsMaskrom||IsUsbPlugCandidate||index is not (0x471 or 0x472)||data.Length<1||data.Length>4096)throw new IOException("Недопустимый MaskROM request.");
         return Transfer(0x40,0x0c,0,index,data);
     }
-    internal static bool ReadOnlyPacket(byte[] data)=>data.Length==31&&BinaryPrimitives.ReadUInt32LittleEndian(data)==0x43425355&&data[12]==0x80&&data[15] is 0x01 or 0x14 or 0x1a or 0x1b or 0xaa;
+    internal static bool ReadOnlyPacket(byte[] data)=>data.Length==31&&BinaryPrimitives.ReadUInt32LittleEndian(data)==0x43425355&&data[12]==0x80&&
+        ((data[15] is 0x01 or 0x14 or 0x1a or 0x1b or 0xaa)||(data[15]==0x17&&RockUsbRamProtocol.IsReadSdramPacket(data)));
     public void Send(byte[] data)
     {
         if(!claimed||output==0||!ReadOnlyPacket(data))throw new IOException("libusb: разрешены только диагностические команды чтения.");
         Check(Api<Bulk>("bulk_transfer")(handle,output,data,data.Length,out int actual,Timeout),"bulk OUT");
         if(actual!=data.Length)throw new IOException("Неполный bulk OUT.");
+    }
+    public void SendRamLimitWrite(byte[] command,byte[] payload)
+    {
+        if(readProbe||!claimed||output==0||(IsMaskrom&&!IsUsbPlugCandidate)||
+            !RockUsbRamProtocol.IsReadLimitWritePacket(command,payload))
+            throw new IOException("libusb: разрешена только проверенная четырёхбайтовая запись RAM read-limit.");
+        Check(Api<Bulk>("bulk_transfer")(handle,output,command,command.Length,out int commandBytes,Timeout),"RAM command OUT");
+        if(commandBytes!=command.Length)throw new IOException("Неполный RAM command OUT.");
+        Check(Api<Bulk>("bulk_transfer")(handle,output,payload,payload.Length,out int dataBytes,Timeout),"RAM data OUT");
+        if(dataBytes!=payload.Length)throw new IOException("Неполный RAM data OUT.");
     }
     public byte[] Receive(int maximum)
     {
@@ -190,6 +202,10 @@ internal sealed class LibUsbTransport:INativeRockUsb
         if(!rejected)throw new Exception("libusb malformed config");
         byte[] cbw=new byte[31];BinaryPrimitives.WriteUInt32LittleEndian(cbw,0x43425355);cbw[12]=0x80;cbw[15]=0x14;cbw[16]=1;
         if(!ReadOnlyPacket(cbw))throw new Exception("libusb read rejected");
-        cbw[15]=0x15;if(ReadOnlyPacket(cbw))throw new Exception("libusb write accepted");
+        cbw[14]=10;cbw[16]=0;BinaryPrimitives.WriteUInt32BigEndian(cbw.AsSpan(17),0x03012290);
+        BinaryPrimitives.WriteUInt16BigEndian(cbw.AsSpan(22),12);
+        cbw[15]=0x17;if(!ReadOnlyPacket(cbw))throw new Exception("libusb SDRAM read rejected");
+        cbw[15]=0x18;if(ReadOnlyPacket(cbw))throw new Exception("libusb SDRAM write command accepted as read");
+        cbw[15]=0x15;if(ReadOnlyPacket(cbw))throw new Exception("libusb flash write accepted");
     }
 }

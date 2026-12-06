@@ -129,8 +129,10 @@ internal sealed partial class MainWindow
     }
     (LoaderChoice Choice,string Path) SelectedLoader()
     {
-        var choice=loaderSelect.SelectedItem as LoaderChoice??throw new IOException("Выберите RAM Loader.");
         string model=SelectedModel();
+        var choice=autoLoaderSelect.Checked
+            ?AutomaticLoaderChoice()??throw new IOException("Все подтверждённые автоматические Loader уже проверены и отклонены. Включите ручной режим для экспериментального кандидата.")
+            :loaderSelect.SelectedItem as LoaderChoice??throw new IOException("Выберите RAM Loader.");
         if(choice.RejectedOn5003&&model=="PVCR 5003")
             throw new IOException("Этот Loader уже не подошёл PVCR 5003. Выберите другой.");
         if(choice==LoaderCatalog.ForumCandidate)
@@ -184,7 +186,10 @@ internal sealed partial class MainWindow
     {
         if(SelectedModel()!="PVCR 5001")throw new IOException("Этот экспериментальный сценарий предназначен для PVCR 5001.");
         if(!Ask("Автоматически подготовить подключение через libusb? Программа при необходимости сменит драйвер только у текущего RK3308, используя встроенный установщик при отсутствии подходящего пакета Windows. Возможен запрос UAC. Запись NAND не выполняется."))return;
-        loaderSelect.SelectedItem=LoaderCatalog.Choices[0];
+        autoLoaderSelect.Checked=false;
+        updatingLoaderSelection=true;
+        try{loaderSelect.SelectedItem=LoaderCatalog.Choices[0];}
+        finally{updatingLoaderSelection=false;}
         try
         {
             await PrepareConnectionCore(true,null,preferLibUsb:true);

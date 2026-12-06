@@ -168,6 +168,18 @@ internal sealed class WinUsbTransport:INativeRockUsb
         if(!WinUsb_WritePipe(handle,output,data,(uint)data.Length,out uint done,IntPtr.Zero))throw Error("Bulk OUT");
         if(done!=data.Length)throw new IOException("Short bulk write.");
     }
+    public void SendRamLimitWrite(byte[] command,byte[] payload)
+    {
+        if(output==0||(IsMaskrom&&!IsUsbPlugCandidate)||
+            !RockUsbRamProtocol.IsReadLimitWritePacket(command,payload))
+            throw new IOException("WinUSB: разрешена только проверенная четырёхбайтовая запись RAM read-limit.");
+        if(!WinUsb_WritePipe(handle,output,command,(uint)command.Length,out uint commandBytes,IntPtr.Zero))
+            throw Error("RAM command OUT");
+        if(commandBytes!=command.Length)throw new IOException("Short RAM command write.");
+        if(!WinUsb_WritePipe(handle,output,payload,(uint)payload.Length,out uint dataBytes,IntPtr.Zero))
+            throw Error("RAM data OUT");
+        if(dataBytes!=payload.Length)throw new IOException("Short RAM data write.");
+    }
     public byte[] Receive(int maximum)
     {
         if(maximum<=0||maximum>65536)throw new ArgumentOutOfRangeException(nameof(maximum));
