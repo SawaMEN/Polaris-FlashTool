@@ -1,7 +1,153 @@
+using System.Buffers.Binary;
+
 namespace PolarisFlashTool;
 
 internal sealed partial class MainWindow
 {
+
+    async Task RepairReadLimitAutomatically()
+    {
+        var expected=preparedIdentity??throw new IOException("Сначала подключитесь и подтвердите Loader.");
+        if(expected.Capacity<=RamReadLimitProfiles.Boundary)
+            throw new IOException("Ёмкость устройства не превышает границу 32 МиБ; RAM-патч не требуется.");
+        if(usbMode!="Loader"&& !cliUsbPlugCandidate)
+            throw new IOException("Нужен работающий Loader/USB plug. В исходном MaskROM чтение RAM недоступно.");
+        if(!Ask("Polaris проверит две сигнатуры работающего usbplug и переменную ограничения в RAM. Если совпадёт профиль RK3308 usbplug_v1.3, можно будет временно изменить только RAM. Профиль опубликован для Capsule-14 и не считается универсальным. NAND, разделы и постоянный Loader не записываются. Продолжить?"))
+        {SetOutcome("Автоматическая проверка отменена.");return;}
+
+        if(activeBackend==ReadBackend.RockchipCli)
+        {
+            Append("Для проверки живой RAM требуется нативный USB bulk. Переключаю текущий RK3308 на встроенный libusb-драйвер; возможен запрос UAC.\r\n");
+            await PrepareConnectionCore(false,expected,preferLibUsb:true);
+            expected=preparedIdentity??throw new IOException("После смены драйвера подключение не подтверждено.");
+        }
+        if(activeBackend is not (ReadBackend.WinUsb or ReadBackend.LibUsb))
+            throw new IOException("Для RAM-диагностики нужен WinUSB или libusb. NAND CLI-запись не используется.");
+
+        string temp=Path.Combine(Path.GetTempPath(),"Polaris-ram-limit-"+Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(temp);
+        try
+        {
+            using var session=await OpenReadTransport(temp,activeBackend,false,true);
+            var identity=await session.Identity();
+            if(!DeviceDiagnostic.Same(expected,identity)||!DeviceDiagnostic.CanRead(identity))
+                throw new IOException("USB-цель, Flash ID или Direct LBA не подтверждены.");
+            if(session is not IReadMethodTransport methods||session is not IRamReadLimitAccess ram)
+                throw new IOException("Транспорт не поддерживает изолированную RAM-диагностику.");
+
+            var profile=RamReadLimitProfiles.Rk3308UsbPlugV13;
+            byte[] check1=await ram.ReadRam(profile.Check1Address,profile.Check1.Length);
+            byte[] check2=await ram.ReadRam(profile.Check2Address,profile.Check2.Length);
+            byte[] limitBytes=await ram.ReadRam(profile.LimitAddress,4);
+            uint currentLimit=BinaryPrimitives.ReadUInt32LittleEndian(limitBytes);
+            var match=RamReadLimitProfiles.Detect(check1,check2,currentLimit,identity.Capacity);
+            if(match==null)
+            {
+                Append("Автоанализ RAM: известный профиль не совпал.\r\n"+
+                    "  0x"+profile.Check1Address.ToString("X8")+": "+Convert.ToHexString(check1)+"\r\n"+
+                    "  0x"+profile.Check2Address.ToString("X8")+": "+Convert.ToHexString(check2)+"\r\n"+
+                    "  0x"+profile.LimitAddress.ToString("X8")+": 0x"+currentLimit.ToString("X8")+"\r\n"+
+                    "Другой Loader автоматически не патчится. Для него нужен отдельный проверенный runtime-профиль.\r\n");
+                SetOutcome("Профиль RAM не подтверждён; изменений нет.");
+                ShowJournal(true);return;
+            }
+            Append("Найден точный runtime-профиль:\r\n"+RamReadLimitProfiles.Summary(match)+"\r\n");
+            if(match.AlreadyExpanded)
+            {
+                SetOutcome("Ограничение чтения уже соответствует ёмкости.");
+                ShowJournal(true);return;
+            }
+
+            var boundary=new ReadProbe(RamReadLimitProfiles.Boundary,64);
+            var crossing=new ReadProbe(RamReadLimitProfiles.Boundary-64,128);
+            byte[] beforeImage=await methods.Read(boundary.Lba,boundary.Sectors,0);
+            byte[] beforeLba=await methods.Read(boundary.Lba,boundary.Sectors,1);
+            byte[] beforeCrossImage=await methods.Read(crossing.Lba,crossing.Sectors,0);
+            byte[] beforeCrossLba=await methods.Read(crossing.Lba,crossing.Sectors,1);
+            if(beforeImage.Length!=boundary.Sectors*512L||beforeLba.Length!=beforeImage.Length||
+                beforeCrossImage.Length!=crossing.Sectors*512L||beforeCrossLba.Length!=beforeCrossImage.Length)
+                throw new IOException("Неполная контрольная выборка до RAM-патча.");
+            bool ccBefore=ReadComparison.CcSectors(beforeImage)==boundary.Sectors&&
+                ReadComparison.CcSectors(beforeLba)==boundary.Sectors;
+            bool methodsAgreeBefore=beforeImage.AsSpan().SequenceEqual(beforeLba)&&
+                beforeCrossImage.AsSpan().SequenceEqual(beforeCrossLba);
+            bool overlapBefore=ReadComparison.OverlapMatches(
+                new ReadProbeSample(boundary,beforeImage),new ReadProbeSample(crossing,beforeCrossImage));
+            if(!ccBefore)
+            {
+                Append("На LBA 65536 сейчас нет полного заполнения CC. RAM не изменялась.\r\n");
+                SetOutcome("Патч не требуется: исходная выборка не подтверждает ограничение 32 МиБ.");
+                ShowJournal(true);return;
+            }
+            if(!methodsAgreeBefore||!overlapBefore)
+                throw new IOException("До патча методы IMAGE/LBA или перекрывающиеся диапазоны не согласованы. Изменение RAM запрещено.");
+
+            Append("Исходная проверка: 0xCC на границе подтверждён обоими методами. Изменяю только RAM read-limit.\r\n");
+            bool patchAttempted=true;
+            try
+            {
+                await ram.PatchReadLimit(match.CurrentLimit,identity.Capacity);
+                byte[] afterImage=await methods.Read(boundary.Lba,boundary.Sectors,0);
+                byte[] afterImageRepeat=await methods.Read(boundary.Lba,boundary.Sectors,0);
+                byte[] afterLba=await methods.Read(boundary.Lba,boundary.Sectors,1);
+                byte[] afterLbaRepeat=await methods.Read(boundary.Lba,boundary.Sectors,1);
+                byte[] afterCrossImage=await methods.Read(crossing.Lba,crossing.Sectors,0);
+                byte[] afterCrossLba=await methods.Read(crossing.Lba,crossing.Sectors,1);
+                uint newlyReadable=ReadComparison.NewlyReadable(boundary,beforeImage,afterImage);
+                bool repeatStable=afterImage.AsSpan().SequenceEqual(afterImageRepeat)&&
+                    afterLba.AsSpan().SequenceEqual(afterLbaRepeat);
+                bool methodsAgree=afterImage.AsSpan().SequenceEqual(afterLba);
+                bool overlap=ReadComparison.OverlapMatches(
+                    new ReadProbeSample(boundary,afterImage),new ReadProbeSample(crossing,afterCrossImage))&&
+                    ReadComparison.OverlapMatches(
+                    new ReadProbeSample(boundary,afterLba),new ReadProbeSample(crossing,afterCrossLba));
+                bool gained=newlyReadable>0&&ReadComparison.CcSectors(afterImage)<boundary.Sectors&&
+                    ReadComparison.CcSectors(afterLba)<boundary.Sectors;
+                if(!repeatStable||!methodsAgree||!overlap||!gained)
+                {
+                    Append($"Проверка после патча не пройдена: новых читаемых секторов {newlyReadable}; повторяемость {repeatStable}; IMAGE/LBA {methodsAgree}; перекрытие {overlap}.\r\n");
+                    await TryRestoreRamLimit(ram,identity.Capacity,match.CurrentLimit);
+                    throw new IOException("RAM-патч не прошёл контроль. Исходный лимит восстановлен, если транспорт позволил проверить состояние.");
+                }
+                if(!DeviceDiagnostic.Same(identity,await session.Identity()))
+                    throw new IOException("USB-цель изменилась после RAM-патча.");
+
+                // A successful temporary patch does not prove the entire NAND.
+                // Keep write/recovery paths locked until a complete logical map is verified.
+                suspectMemory=true;
+                Append($"RAM read-limit изменён: 0x{match.CurrentLimit:X8} → 0x{identity.Capacity:X8}.\r\n"+
+                    $"Новых читаемых секторов на контрольной границе: {newlyReadable}/64. IMAGE/LBA совпадают, повторы стабильны, перекрытие согласовано.\r\n"+
+                    "Патч действует только до отключения питания/перезагрузки. NAND не записывалась. Теперь выполните полную «Проверку памяти» и сохраните RAW-дамп.\r\n");
+                SetOutcome("Ограничение снято временно в RAM. Полная карта чтения ещё обязательна.");
+                ShowJournal(true);
+            }
+            catch
+            {
+                if(patchAttempted)
+                {
+                    // Best effort only. If the USB protocol failed, stop rather than
+                    // issuing more commands; a power cycle always discards this RAM patch.
+                    try{await TryRestoreRamLimit(ram,identity.Capacity,match.CurrentLimit);}
+                    catch(Exception restore){Append("Не удалось подтвердить восстановление RAM read-limit: "+restore.Message+". Полностью обесточьте плату для сброса временного RAM-патча.\r\n");}
+                }
+                throw;
+            }
+        }
+        finally
+        {
+            try{Directory.Delete(temp,true);}catch(IOException){}catch(UnauthorizedAccessException){}
+        }
+    }
+
+    async Task TryRestoreRamLimit(IRamReadLimitAccess ram,uint capacity,uint original)
+    {
+        byte[] currentBytes=await ram.ReadRam(RockUsbRamProtocol.ReadLimitAddress,4);
+        uint current=BinaryPrimitives.ReadUInt32LittleEndian(currentBytes);
+        if(current==original)return;
+        if(current!=capacity)throw new IOException("Текущее значение RAM read-limit неожиданное: 0x"+current.ToString("X8"));
+        await ram.PatchReadLimit(capacity,original);
+        Append("Исходный RAM read-limit восстановлен: 0x"+original.ToString("X8")+"\r\n");
+    }
     async Task ScanLogicalMemory()
     {
         using var save=new SaveFileDialog{Filter="CSV карта чтения|*.csv",FileName=Models.DirectoryName(SelectedModel())+"-logical-read-map.csv"};
