@@ -18,6 +18,7 @@ internal sealed partial class MainWindow
         if(loadedRamChoice?.File!=selected.Choice.File||loadedRamNode==null)
             throw new IOException("Текущая сессия не подтверждает передачу Loader 2.06.136 самой Polaris-FlashTool. Полностью обесточьте плату, войдите в исходный MaskROM через SW3, выберите 2.06.136 и подключитесь заново.");
         var loader=await Task.Run(()=>{using var f=File.OpenRead(selected.Path);return LoaderCatalog.Validate(f,selected.Choice);});
+        readStopRequested=false;
         Append("RAM Loader для эксперимента:\r\n"+loader.Summary()+"\r\n");
         if(!await EnsurePlugin("PVCR 6001"))return;
         string zip=DonorPlugins.Require(assets,"PVCR 6001");
@@ -45,11 +46,15 @@ internal sealed partial class MainWindow
                 throw new IOException($"Для извлечения восьми разделов и частичного бэкапа нужно не менее {required/1048576} МиБ свободного места.");
             await Task.Run(()=>DonorArchive.Verify(zip,catalog,partsDir,s=>Append(s+"\r\n")));
             Append("Донорский архив и все восемь IMG проверены по SHA-256.\r\n");
+            string help=await Run(new[]{"-h"},quietSuccess:true);
+            if(!help.Contains("wlx",StringComparison.OrdinalIgnoreCase))throw new IOException("Встроенный rkdeveloptool не поддерживает команду wlx.");
             var nodes=await Task.Run(WindowsUsbInventory.Scan);
             if(nodes.Count!=1||!nodes[0].Ready||!nodes[0].Service.Equals("Rockusb",StringComparison.OrdinalIgnoreCase))
                 throw new IOException("Перед записью должен быть подключён ровно один RK3308 с драйвером Rockusb.");
             var node=nodes[0];
             string nodeKey=NodeKey(nodes);
+            if(!nodeKey.Equals(loadedRamNode,StringComparison.OrdinalIgnoreCase))
+                throw new IOException("USB-узел отличается от того, на котором Polaris передала RAM Loader 2.06.136. Повторите подключение.");
             using var session=await OpenReadTransport(temp,ReadBackend.RockchipCli);
             if(session.Backend!=ReadBackend.RockchipCli||session.Mode!="Loader")
                 throw new IOException("Rockchip CLI не подтвердил обычный рабочий Loader.");
@@ -92,17 +97,20 @@ internal sealed partial class MainWindow
             string ppt=await Run(Target("ppt"));
             if(!ppt.Contains("Partition Info(GPT)",StringComparison.OrdinalIgnoreCase))
                 throw new IOException("rkdeveloptool ppt не подтвердил именно GPT. wlx не запускается.");
-            var pptRows=Regex.Matches(ppt,@"(?im)^\s*\d+\s+([0-9a-f]{8})\s+([A-Za-z0-9_.-]+)\s*$")
+            string cleanPpt=Regex.Replace(ppt,@"\x1B\[[0-9;]*m","");
+            var pptRows=Regex.Matches(cleanPpt,@"(?im)^\s*\d+\s+([0-9a-f]{8})\s+([A-Za-z0-9_.-]+)\s*$")
                 .Cast<Match>().ToArray();
             if(pptRows.Length!=expected.Count)throw new IOException("Количество разделов в rkdeveloptool ppt не равно восьми.");
+            var pptNames=new HashSet<string>(StringComparer.Ordinal);
             foreach(var row in pptRows)
             {
                 string name=row.Groups[2].Value;
-                if(!expected.TryGetValue(name,out var range)||
+                if(!pptNames.Add(name)||!expected.TryGetValue(name,out var range)||
                     !uint.TryParse(row.Groups[1].Value,NumberStyles.HexNumber,CultureInfo.InvariantCulture,out uint lba)||
                     lba!=range.Lba)
                     throw new IOException("Таблица rkdeveloptool ppt не совпадает с проверенной GPT: "+row.Value);
             }
+            if(pptNames.Count!=expected.Count)throw new IOException("В ppt отсутствуют ожидаемые разделы.");
             await CheckTarget();
             Journal("TARGET "+identity.Summary().Replace("\r\n"," | "));
             Journal("GPT "+gpt.State+"; "+PartitionLayout.Format(liveParts).Replace("\r\n"," | "));
@@ -119,6 +127,8 @@ internal sealed partial class MainWindow
                 f.Position=0;byte[] magic=new byte[4];int got=f.Read(magic,0,4);
                 if(got==4&&magic.AsSpan().SequenceEqual(new byte[]{0x55,0x42,0x49,0x23}))
                     throw new IOException("UBI/UBIFS image detected; wlx может выполнить erase_ubi_block. Такой образ запрещён.");
+                if(got==4&&magic.AsSpan().SequenceEqual(new byte[]{0x3A,0xFF,0x26,0xED}))
+                    throw new IOException("Android sparse image detected; этот эксперимент допускает только RAW IMG.");
             }
             Append("Цель и разметка подтверждены. GPT: "+gpt.State+"; совпали 8/8 имён, адресов и размеров.\r\n");
             // Preserve a bounded pre-write snapshot. It is not a full backup and is not rollback material.
@@ -128,6 +138,7 @@ internal sealed partial class MainWindow
                 long ccBytes=0;uint done=0;
                 while(done<65536)
                 {
+                    if(readStopRequested)throw new OperationCanceledException("Остановка запрошена до записи; частичный бэкап сохранён.");
                     await CheckTarget();
                     uint n=Math.Min(session.ChunkSectors,65536-done);
                     byte[] data=await session.Read(done,n);
@@ -147,10 +158,12 @@ internal sealed partial class MainWindow
             {
                 while(verified<65536)
                 {
+                    if(readStopRequested)throw new OperationCanceledException("Остановка запрошена до записи; частичный бэкап сохранён.");
                     await CheckTarget();
                     uint n=Math.Min(session.ChunkSectors,65536-verified);
                     byte[] first=new byte[checked((int)n*512)];await input.ReadExactlyAsync(first);
                     byte[] second=await session.Read(verified,n);
+                    if(second.Length!=first.Length)throw new IOException("Неполное повторное чтение префикса.");
                     if(!first.AsSpan().SequenceEqual(second))prefixStable=false;
                     verified+=n;ReportRead(verified,65536,"секторов (повторная проверка)");
                 }
@@ -170,6 +183,7 @@ internal sealed partial class MainWindow
             int completed=0;
             foreach(var item in matched)
             {
+                if(readStopRequested)throw new OperationCanceledException("Остановка запрошена. Текущий раздел не начат; предыдущие записи остаются выполненными.");
                 await CheckTarget();
                 string name=Path.GetFileNameWithoutExtension(item.Image.File);
                 string image=Path.Combine(partsDir,item.Image.File);

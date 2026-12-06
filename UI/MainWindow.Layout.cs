@@ -256,8 +256,6 @@ internal sealed partial class MainWindow
             string key=NodeKey(nodes);
             if(nodeSnapshot!=key)
             {
-                if(loadedRamNode!=null&&!loadedRamNode.Equals(key,StringComparison.OrdinalIgnoreCase))
-                {loadedRamChoice=null;loadedRamNode=null;}
                 nodeSnapshot=key;autoProbedNode=null;lastAdvice=null;InvalidateUsb();confirmed.Checked=false;
             }
             usbState=RecoveryHints.Classify(nodes);
@@ -364,12 +362,6 @@ internal sealed partial class MainWindow
             if(preferLibUsb)afterNodes=await EnsureLibUsbDriver(afterNodes);
             await DetectUsbMode();
             afterNodes=await Task.Run(WindowsUsbInventory.ScanFast);
-            if(ramLoaderTransferConfirmed&&usbMode=="Loader"&&!cliUsbPlugCandidate)
-            {
-                loadedRamChoice=SelectedLoader().Choice;
-                loadedRamNode=NodeKey(afterNodes);
-            }
-            ramLoaderTransferConfirmed=false;
             var afterBackend=ReadTransportSelector.Select(afterNodes);
             if(afterBackend!=backend)
             {
@@ -550,7 +542,7 @@ internal sealed partial class MainWindow
         BuildTools();
         // No redundant arbitrary image input: writes use reviewed packages only.
         loaderSelect.SelectedIndexChanged+=(_,_)=>{confirmed.Checked=false;InvalidateUsb();UpdateLoaderStatus();};
-        modelSelect.SelectedIndexChanged+=(_,_)=>{loadedRamChoice=null;loadedRamNode=null;ramLoaderTransferConfirmed=false;autoProbedNode=null;lastAdvice=null;confirmed.Checked=false;capacity.Clear();start.Text="0x0";count.Clear();InvalidateUsb();loaderSelect.SelectedItem=LoaderCatalog.Recommended(modelSelect.SelectedItem as string,localForumLoader!=null);UpdateLoaderStatus();RefreshActionState();};
+        modelSelect.SelectedIndexChanged+=(_,_)=>{autoProbedNode=null;lastAdvice=null;confirmed.Checked=false;capacity.Clear();start.Text="0x0";count.Clear();InvalidateUsb();loaderSelect.SelectedItem=LoaderCatalog.Recommended(modelSelect.SelectedItem as string,localForumLoader!=null);UpdateLoaderStatus();RefreshActionState();};
         foreach(var t in new[]{start,capacity})t.TextChanged+=(_,_)=>confirmed.Checked=false;
         FormClosing+=(_,e)=>{if(busy){e.Cancel=true;MessageBox.Show("Дождитесь завершения операции. Не отключайте USB.");}};
         Shown+=async(_,_)=>{usbTimer.Start();await PollUsb();};

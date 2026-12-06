@@ -7,10 +7,6 @@ namespace PolarisFlashTool;
 
 internal sealed partial class MainWindow
 {
-    LoaderChoice? loadedRamChoice;
-    string? loadedRamNode;
-    bool ramLoaderTransferConfirmed;
-
     async Task InspectWindowsDriver()
     {
         var devices=await Task.Run(WindowsUsbInventory.Scan);
@@ -141,7 +137,6 @@ internal sealed partial class MainWindow
     }
     async Task LoadRam(bool confirmedReadPath=false)
     {
-        ramLoaderTransferConfirmed=false;
         var selected=SelectedLoader();
         var plan=await Task.Run(()=>{using var input=File.OpenRead(selected.Path);return LoaderCatalog.Validate(input,selected.Choice);});
         Append(plan.Summary()+"\r\n");
@@ -154,7 +149,6 @@ internal sealed partial class MainWindow
             confirmed.Checked=false;capacity.Clear();liveCapacity=0;
             string result;
             try{result=CliBootState.DownloadResult(await Run(Target("db",selected.Path)));}finally{InvalidateUsb();}
-            ramLoaderTransferConfirmed=result!="skip";
             Append(result=="skip"?"CLI пропустил передачу Loader (skip). Проверяем текущее состояние, повторной передачи нет.\r\n":"CLI подтвердил передачу Loader; доступ к Flash ещё не подтверждён.\r\n");
         }
     }
@@ -206,7 +200,6 @@ internal sealed partial class MainWindow
             using var usb=LibUsbTransport.OpenFor(backend,LibUsbPath,controlOnly:true);
             MaskromBoot.Download(usb,plan,s=>Append(s+"\r\n"));
         });
-        ramLoaderTransferConfirmed=true;
         Append("Передача RAM Loader завершена. Запуск и доступ к Flash ещё не подтверждены. Проверьте журнал подключения. Для повторной проверки без загрузки RAM используйте «Проверить USB plug (только чтение)» в диагностике устройства. При ошибке не повторяйте загрузку автоматически.\r\n");
     }
 }

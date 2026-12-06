@@ -111,8 +111,6 @@ internal sealed partial class MainWindow
         draftActions.Controls.Add(ForModel(Make("Редактор черновика",EditDraft)));
         draftActions.Controls.Add(ForModel(Make("Проверить пакет",InspectPackage)));
         draftActions.Controls.Add(DeviceButton("Сверить черновик с устройством",CheckDraft,ReadBackend.RockchipCli));
-        var donorFlash=Card(expert,"Экспериментальная прошивка PVCR 5001","PVCR 6001 → PVCR 5001. Восемь разделов по именам через встроенный rkdeveloptool wlx. Полной резервной копии сейчас нет; операция может сделать устройство незагружаемым.");
-        CardActions(donorFlash).Controls.Add(DeviceButton("Прошить 8 разделов (wlx)",FlashDonor6001To5001,ReadBackend.RockchipCli,recheck:false));
         var guarded=Card(expert,"Постоянный Loader","Требуется проверенный аппаратный профиль и явное подтверждение.");
         guarded.Controls.Add(confirmed);
         CardActions(guarded).Controls.Add(ForRecovery(DeviceButton("Записать постоянный Loader",InstallPermanentLoader,ReadBackend.RockchipCli,recheck:false)));
