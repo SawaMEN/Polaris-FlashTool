@@ -4,31 +4,47 @@ internal sealed partial class MainWindow
 {
     void BuildTools()
     {
-        var hub=Page("Файлы и инструменты","Выберите задачу. Инструменты с USB доступны после подключения; работа с файлами не требует пылесоса.");
-        void Link(string title,string description,int index)
-        {
-            var card=Card(hub,"");
-            card.Controls.Clear();
-            card.Padding=new Padding(10,4,10,4);card.Margin=new Padding(0,0,0,7);
-            var button=StyledButton(title);button.Font=new Font(Font,FontStyle.Bold);
-            button.MinimumSize=new Size(220,34);button.Margin=new Padding(0,2,0,2);
-            button.Click+=(_,_)=>{if(!busy)ShowPage(index);};
-            navigation.Add(button);toolLinks.Add(button);
-            card.Controls.Add(button);Hint(card,description);
-        }
-        Link("Резервные копии","Сохранить память устройства, проверить или сравнить существующую копию.",2);
-        Link("Восстановление","Проверить совместимость и подготовить безопасную запись проверенной прошивки.",3);
-        Link("Прошивки и плагины","Открыть файлы прошивок, скачать данные и сравнить модели.",4);
-        Link("Диагностика устройства","Сведения о USB и памяти, тест чтения, загрузчик и ручное чтение.",5);
-        Link("Анализ файлов","Определить формат, проверить дамп, извлечь разделы или распаковать образ.",6);
-        Link("Для специалистов","Физическая NAND, ECC, IDB, ручная разметка и подготовка пакетов.",7);
+        var setup=Page("Подключение","Обычное подключение выполняется автоматически; ручные параметры нужны только для диагностики.");
+        var driver=Card(setup,"USB-драйвер");
+        driverStage.Font=new Font("Segoe UI",11,FontStyle.Bold);driver.Controls.Add(driverStage);driver.Controls.Add(connection);driver.Controls.Add(usbStatus);
+        driverAction=Primary("Установить драйвер",InstallDriverStage);var driverRow=CardActions(driver);driverRow.Controls.Add(driverAction);
+        connectAction=ForModel(Primary("Подключиться",ConnectStage));driverRow.Controls.Add(connectAction);
+        driverRow.Controls.Add(Make("Управление драйверами",ManageUsbDrivers));
+        driverRow.Controls.Add(Make("Инструкция подключения",ConnectionHelp));
+        var loaderCard=Card(setup,"Временный Loader","Автоматический выбор рекомендуется. Изменение действует только при следующем входе в исходный MaskROM.");
+        loaderCard.Controls.Add(loaderStatus);
+        loaderSelect.Width=300;loaderSelect.Items.AddRange(LoaderCatalog.Choices.Cast<object>().ToArray());loaderSelect.SelectedIndex=0;
+        loaderCard.Controls.Add(autoLoaderSelect);loaderCard.Controls.Add(loaderSelect);
+        var usb=CardActions(loaderCard);
+        usb.Controls.Add(ForModel(Make("Подключить через libusb",AutoConnectLibUsb)));
+        usb.Controls.Add(Make("Импорт Loader 2.11.143",ImportForumLoader));
+        usb.Controls.Add(ForModel(Make("Сравнить другой Loader или драйвер",CompareLoaderHelp)));
+        usb.Controls.Add(Make("Анализ всех Loader",AnalyzeAllLoaders));
+        var connectionTests=CardActions(Card(setup,"Проверка компонентов"));
+        connectionTests.Controls.Add(Make("Отчёт USB-драйвера",InspectWindowsDriver));
+        connectionTests.Controls.Add(Make("Проверить режим USB plug",DetectUsbMode));
+        connectionTests.Controls.Add(Make("Проверить компоненты программы",CheckRuntime));
+        comLogAction=Make("Журнал контроллера USB",ExportComLog);connectionTests.Controls.Add(comLogAction);
 
         var backup=Page("Резервные копии","");
         var save=Card(backup,"Создать резервную копию","Два независимых чтения, SHA-256, извлечение разделов при согласованной GPT.");
-        CardActions(save).Controls.Add(DeviceButton("Создать копию",RunWizard,primary:true));
+        var automaticFolder=new CheckBox{Text="Сохранять автоматически в папку резервных копий",AutoSize=true,Checked=true};
+        automaticFolder.CheckedChanged+=(_,_)=>{useDefaultBackupFolder=automaticFolder.Checked;backupDestination.Text=useDefaultBackupFolder?"Папка: Документы / PolarisFlashTool / Backups":"Папка будет выбрана перед чтением.";};
+        save.Controls.Add(automaticFolder);backupDestination.Text="Папка: Документы / PolarisFlashTool / Backups";backupDestination.ForeColor=Muted;save.Controls.Add(backupDestination);
+        var backupActions=CardActions(save);
+        backupActions.Controls.Add(DeviceButton("Создать копию",RunWizard,primary:true));
+        backupActions.Controls.Add(Make("Открыть папку копий",OpenAutomaticBackups));
         Group(backup,"Уже сохранённые копии",("Найти копии в папке",ListBackups),("Проверить целостность",VerifyBackup),("Сравнить две копии",CompareBackups),("Извлечь разделы своей копии",PrepareOwnBackup));
 
-        var recovery=Page("Восстановление","");
+        var recovery=Page("Прошивка","Выберите проверенное восстановление или отдельный экспериментальный сценарий.");
+        var donorFlash=Card(recovery,"PVCR 6001 → PVCR 5001","Экспериментальная запись восьми разделов. Принудительный режим допускает известный сбой чтения 0xCC и отсутствующие дополнительные флаги. Совместимость и загрузка не гарантированы.");
+        donorFlash.Controls.Add(donorAvailability);
+        var donorActions=CardActions(donorFlash);
+        forceDonorAction=Destructive("Принудительно прошить 6001 (8 разделов)",ForceDonor6001To5001,ReadBackend.RockchipCli);
+        donorActions.Controls.Add(forceDonorAction);
+        pilotDonorAction=DeviceButton("Пробная запись misc (128 КиБ)",PilotDonor6001Misc,ReadBackend.RockchipCli,recheck:false);
+        donorActions.Controls.Add(pilotDonorAction);
+        donorActions.Controls.Add(DeviceButton("Обычная запись 8 разделов (wlx)",FlashDonor6001To5001,ReadBackend.RockchipCli,recheck:false));
         var review=Card(recovery,"1. Проверка совместимости","Сопоставить устройство с проверенными данными. Только чтение.");
         CardActions(review).Controls.Add(DeviceButton("Проверить совместимость",CheckCompatibility,primary:true));
         var donor=Card(recovery,"Кандидат PVCR 6001 → 5001","Сообщается об успешном восстановлении через rkdeveloptool. Сравнить проверенный ZIP с исходным RAW, определить адреса и отличия. Только анализ, без записи.");
@@ -38,7 +54,7 @@ internal sealed partial class MainWindow
         CardActions(restore).Controls.Add(ForRecovery(DeviceButton("Восстановить отдельный раздел",()=>RecoverCore(true,true),recheck:false)));
         restore.Controls.Add(modelStatus);
 
-        var firmware=Page("Прошивки","");
+        var firmware=Page("Библиотека прошивок","Проверенные файлы и плагины; наличие архива не означает совместимость с устройством.");
         var browser=Card(firmware,"Файлы прошивок","Просмотр и сравнение rootfs, home и userdata без сторонних утилит.");
         CardActions(browser).Controls.Add(Primary("Просмотреть файлы",BrowseFirmware));
         var configReview=Card(firmware,"Конфигурация оборудования","Сравнение параметров оборудования, драйверов и навигации PVCR 5004/6001. Сетевые данные и ключи не показываются.");
@@ -59,7 +75,7 @@ internal sealed partial class MainWindow
         pluginActions.Controls.Add(Make("Папка плагинов",OpenPluginsFolder));
 
 
-        var device=Page("Диагностика устройства","Сначала используйте общий отчёт. Отдельные тесты нужны только для уточнения проблемы.");
+        var device=Page("Диагностика","Начните с полного отчёта. Дополнительные тесты уточняют проблемы чтения и разметки.");
         var main=Card(device,"Основные проверки","Проверка соединения, памяти, разметки и загрузочной области.");
         var basic=CardActions(main);
         basic.Controls.Add(DeviceButton("Полный отчёт",DiagnoseDevice,primary:true));
@@ -73,30 +89,16 @@ internal sealed partial class MainWindow
         tests.Controls.Add(DeviceButton("Проверить чтение с прежним дампом",ProbeAgainstDump));
         tests.Controls.Add(DeviceButton("Проверить разметку устройства",InspectDeviceGpt));
         tests.Controls.Add(DeviceButton("Сохранить начало памяти",InspectBootUsb));
-        var setup=Card(device,"Подключение и временный Loader","Изменение Loader действует при следующем входе в исходный MaskROM.");
-        setup.Controls.Add(connection);setup.Controls.Add(usbStatus);setup.Controls.Add(loaderStatus);
-        loaderSelect.Width=300;loaderSelect.Items.AddRange(LoaderCatalog.Choices.Cast<object>().ToArray());loaderSelect.SelectedIndex=0;
-        setup.Controls.Add(autoLoaderSelect);
-        setup.Controls.Add(TextLabel("Временный Loader (ручной режим)",10,true));setup.Controls.Add(loaderSelect);
-        var usb=CardActions(setup);
-        usb.Controls.Add(Make("Отчёт о драйвере",InspectWindowsDriver));
-        usb.Controls.Add(Make("Проверить USB plug (только чтение)",DetectUsbMode));
-        usb.Controls.Add(Make("Драйверы USB",ManageUsbDrivers));
-        usb.Controls.Add(ForModel(Make("Автоподключение libusb",AutoConnectLibUsb)));
-        usb.Controls.Add(Make("Импорт Loader 2.11.143",ImportForumLoader));
-        usb.Controls.Add(ForModel(Make("Сравнить другой Loader или драйвер",CompareLoaderHelp)));
-        usb.Controls.Add(Make("Анализ всех встроенных Loader",AnalyzeAllLoaders));
-        usb.Controls.Add(Make("Проверить компоненты программы",CheckRuntime));
         var manual=Card(device,"Ручное чтение","Введите начальный адрес и количество секторов по 512 байт. Поддерживаются десятичные и шестнадцатеричные числа. Для полной копии используйте раздел резервных копий.");
         var rw=CardActions(manual);Field(rw,"Начальный LBA",start);Field(rw,"Секторов",count);Field(rw,"Ёмкость",capacity);capacity.ReadOnly=true;
         CardActions(manual).Controls.Add(DeviceButton("Сохранить диапазон",ReadSelectedRange));
 
-        var files=Page("Анализ файлов","Все операции на этой странице выполняются на компьютере, без записи в устройство.");
+        var files=Page("Файлы","Все операции выполняются на компьютере, без записи в устройство.");
         var auto=Card(files,"Открыть файл","Выберите IMG, BIN, RAW, Sparse или Parameter. Программа определит формат, покажет отчёт и предложит доступное действие: извлечение разделов, распаковку или преобразование.");
         CardActions(auto).Controls.Add(Primary("Открыть и проверить файл",AnalyzeFileAuto));
         Group(files,"Сравнение с каталогами",("Сравнить два RAW-дампа",CompareRawDiagnostics),("Сравнить полный дамп с каталогами",()=>CompareCapture(true)),("Сравнить извлечённые разделы",()=>CompareCapture(false)));
 
-        var expert=Page("Для специалистов","Низкоуровневые операции. Не все форматы поддерживаются каждым Loader. Подтверждение записи остаётся обязательным.");
+        var expert=Page("Расширенные инструменты","Низкоуровневые операции для специалистов. Подтверждение записи обязательно.");
         Group(expert,"Разметка Parameter и GPT",("Проверить текст Parameter",InspectOfflineParameter),("Найти Parameter в дампе",FindParameterInDump),("Извлечь разделы по Parameter",SplitParameterDump),("Создать файлы ремонта GPT",ExportGptRepair));
         var nand=Card(expert,"Физическая NAND и ECC","Для исходных физических файлов с известной геометрией. Логический дамп USB не содержит OOB.");
         var nandActions=CardActions(nand);
@@ -114,11 +116,6 @@ internal sealed partial class MainWindow
         draftActions.Controls.Add(ForModel(Make("Редактор черновика",EditDraft)));
         draftActions.Controls.Add(ForModel(Make("Проверить пакет",InspectPackage)));
         draftActions.Controls.Add(DeviceButton("Сверить черновик с устройством",CheckDraft,ReadBackend.RockchipCli));
-        var donorFlash=Card(expert,"Экспериментальная прошивка PVCR 5001","PVCR 6001 → PVCR 5001. Пробная запись только misc через Rockusb с подтверждённым RAM Loader 2.06.136 или 2.11.143. Обычная полная запись требует прежних строгих проверок. Отдельный принудительный режим допускает известное ограничение чтения 0xCC и отсутствующие дополнительные флаги. Полной резервной копии может не быть; операция может сделать устройство незагружаемым.");
-        var donorActions=CardActions(donorFlash);
-        donorActions.Controls.Add(DeviceButton("Пробная запись 6001: misc (128 КиБ)",PilotDonor6001Misc,ReadBackend.RockchipCli,recheck:false));
-        donorActions.Controls.Add(DeviceButton("Прошить 8 разделов (wlx)",FlashDonor6001To5001,ReadBackend.RockchipCli,recheck:false));
-        donorActions.Controls.Add(DeviceButton("Принудительно прошить 6001 (все 8 разделов)",ForceDonor6001To5001,ReadBackend.RockchipCli,recheck:false));
         var guarded=Card(expert,"Постоянный Loader","Требуется проверенный аппаратный профиль и явное подтверждение.");
         guarded.Controls.Add(confirmed);
         CardActions(guarded).Controls.Add(ForRecovery(DeviceButton("Записать постоянный Loader",InstallPermanentLoader,ReadBackend.RockchipCli,recheck:false)));

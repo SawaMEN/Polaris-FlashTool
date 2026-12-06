@@ -5,9 +5,23 @@ namespace PolarisFlashTool;
 
 internal sealed partial class MainWindow
 {
-    static readonly Color Canvas=Color.FromArgb(243,246,250), Ink=Color.FromArgb(29,40,56),
-        Muted=Color.FromArgb(90,105,124), Line=Color.FromArgb(218,225,234),
-        Accent=Color.FromArgb(32,89,176), Nav=Color.FromArgb(26,38,55);
+    static readonly Color Canvas=Color.FromArgb(244,247,251), Ink=Color.FromArgb(23,36,51),
+        Muted=Color.FromArgb(84,101,120), Line=Color.FromArgb(214,224,235),
+        Accent=Color.FromArgb(21,101,192), Nav=Color.FromArgb(19,31,47),
+        Danger=Color.FromArgb(163,48,48);
+    static readonly string[] SectionNames={"Обзор","Подключение","Резервные копии","Прошивка","Библиотека","Диагностика","Файлы","Расширенные"};
+    static readonly string[] SectionDescriptions={
+        "Устройство и основные действия","USB, драйвер и временный Loader","Дампы и проверка целостности",
+        "Восстановление и экспериментальная запись","Образы и плагины прошивок","Проверка памяти и отчёты",
+        "Анализ, сравнение и извлечение","Низкоуровневые операции"};
+    readonly Label headerDevice=new(){AutoSize=true};
+    readonly Label headerDescription=new(){AutoSize=true};
+    readonly Label transportSummary=new(){AutoSize=true};
+    readonly Label flashSummary=new(){AutoSize=true};
+    readonly Label backupDestination=new(){AutoSize=true};
+    readonly Label donorAvailability=new(){AutoSize=true};
+    Button? prepareAction,forceDonorAction,pilotDonorAction;
+    bool useDefaultBackupFolder=true;
     readonly Panel pageHost=new(){Dock=DockStyle.Fill,BackColor=Canvas};
     readonly List<FlowLayoutPanel> pages=new();
     readonly List<Button> navigation=new();
@@ -39,8 +53,7 @@ internal sealed partial class MainWindow
     bool? stagedDriver;
     readonly Label driverStage=new(){AutoSize=true}, deviceSummary=new(){AutoSize=true}, toolStage=new(){AutoSize=true};
     readonly Label stageProgress=new(){AutoSize=true};
-    Button? homeLink,serviceLink,driverAction,connectAction;
-    readonly List<Button> toolLinks=new();
+    Button? driverAction,connectAction;
     FlowLayoutPanel? deviceActions;
     readonly Dictionary<Button,ReadBackend?> deviceButtons=new();
     static bool CanConnect(bool model,RecoveryHints.UsbState usb)=>model&&usb==RecoveryHints.UsbState.Ready;
@@ -102,7 +115,7 @@ internal sealed partial class MainWindow
     static Button StyledButton(string title,bool primary=false)
     {
         var b=new Button{Text=title,AutoSize=true,AutoSizeMode=AutoSizeMode.GrowAndShrink,
-            MinimumSize=new Size(0,40),Padding=new Padding(12,3,12,3),Margin=new Padding(0,4,8,4),
+            MinimumSize=new Size(0,42),Padding=new Padding(13,4,13,4),Margin=new Padding(0,4,8,4),
             FlatStyle=FlatStyle.Flat,BackColor=primary?Accent:Color.White,ForeColor=primary?Color.White:Ink,
             Cursor=Cursors.Hand,UseVisualStyleBackColor=false,TextAlign=ContentAlignment.MiddleCenter};
         b.FlatAppearance.BorderColor=primary?Accent:Line;
@@ -115,10 +128,36 @@ internal sealed partial class MainWindow
         var b=Make(title,action);b.BackColor=Accent;b.ForeColor=Color.White;b.FlatAppearance.BorderColor=Accent;
         b.FlatAppearance.MouseOverBackColor=Color.FromArgb(24,72,147);b.FlatAppearance.MouseDownBackColor=Color.FromArgb(20,62,130);return b;
     }
+    Button SidebarButton(int index)
+    {
+        var b=new Button{Text=SectionNames[index],AccessibleName=SectionNames[index],Width=184,Height=43,
+            TextAlign=ContentAlignment.MiddleLeft,Padding=new Padding(15,0,4,0),Margin=new Padding(0,2,0,2),
+            FlatStyle=FlatStyle.Flat,BackColor=Nav,ForeColor=Color.FromArgb(218,228,240),
+            UseVisualStyleBackColor=false,Cursor=Cursors.Hand,Font=new Font("Segoe UI",10,FontStyle.Regular)};
+        b.FlatAppearance.BorderSize=0;
+        b.FlatAppearance.MouseOverBackColor=Color.FromArgb(39,57,79);
+        b.FlatAppearance.MouseDownBackColor=Color.FromArgb(47,69,96);
+        b.Click+=(_,_)=>{if(!busy)ShowPage(index);};
+        navigation.Add(b);return b;
+    }
+    Button Destructive(string title,Func<Task> action,ReadBackend? backend=null)
+    {
+        var b=DeviceButton(title,action,backend,primary:false,recheck:false);
+        b.ForeColor=Danger;b.FlatAppearance.BorderColor=Color.FromArgb(222,175,175);
+        b.FlatAppearance.MouseOverBackColor=Color.FromArgb(253,237,237);
+        b.FlatAppearance.MouseDownBackColor=Color.FromArgb(249,221,221);
+        return b;
+    }
+    Button Navigate(string title,int index)
+    {
+        var b=StyledButton(title);b.Click+=(_,_)=>{if(!busy)ShowPage(index);};
+        // Navigation shortcuts are also disabled while the device is busy.
+        buttons.Add(b);return b;
+    }
     FlowLayoutPanel Page(string title,string description)
     {
         var panel=new FlowLayoutPanel{Dock=DockStyle.Fill,FlowDirection=FlowDirection.TopDown,WrapContents=false,
-            AutoScroll=true,BackColor=Canvas,Padding=new Padding(24,16,24,16),Visible=false,Tag=title};
+            AutoScroll=true,BackColor=Canvas,Padding=new Padding(26,20,26,20),Visible=false,Tag=title};
         pages.Add(panel);pageHost.Controls.Add(panel);
         if(description.Length>0)Hint(panel,description);
         panel.SizeChanged+=(_,_)=>FitCards(panel);
@@ -126,7 +165,7 @@ internal sealed partial class MainWindow
     }
     static void FitCards(FlowLayoutPanel parent)
     {
-        int width=Math.Max(320,parent.ClientSize.Width-parent.Padding.Horizontal-SystemInformation.VerticalScrollBarWidth-8);
+        int width=Math.Max(280,parent.ClientSize.Width-parent.Padding.Horizontal-SystemInformation.VerticalScrollBarWidth-8);
         parent.SuspendLayout();
         try
         {
@@ -161,8 +200,8 @@ internal sealed partial class MainWindow
     static FlowLayoutPanel Card(FlowLayoutPanel parent,string title,string? description=null)
     {
         var card=new FlowLayoutPanel{Tag="card",FlowDirection=FlowDirection.TopDown,WrapContents=false,AutoSize=true,
-            AutoSizeMode=AutoSizeMode.GrowAndShrink,BackColor=Color.White,Padding=new Padding(16),Margin=new Padding(0,0,0,14),Width=620,MaximumSize=new Size(620,0)};
-        card.Controls.Add(TextLabel(title,13,true));
+            AutoSizeMode=AutoSizeMode.GrowAndShrink,BackColor=Color.White,Padding=new Padding(18,14,18,16),Margin=new Padding(0,0,0,12),Width=620,MaximumSize=new Size(620,0)};
+        if(!string.IsNullOrWhiteSpace(title))card.Controls.Add(TextLabel(title,13,true));
         if(description!=null)Hint(card,description);
         parent.Controls.Add(card);return card;
     }
@@ -216,9 +255,15 @@ internal sealed partial class MainWindow
             for(int i=0;i<pages.Count;i++)pages[i].Visible=i==index;
             pages[index].BringToFront();pageTitle.Text=(string)pages[index].Tag!;
             FitCards(pages[index]);
+            headerDescription.Text=SectionDescriptions[index];
+            for(int i=0;i<navigation.Count;i++)
+            {
+                bool active=i==index;
+                navigation[i].BackColor=active?Accent:Nav;
+                navigation[i].ForeColor=active?Color.White:Color.FromArgb(218,228,240);
+                navigation[i].FlatAppearance.MouseOverBackColor=active?Accent:Color.FromArgb(39,57,79);
+            }
             if(index==4)RefreshPluginList();
-            if(homeLink!=null)homeLink.Visible=index!=0;
-            if(serviceLink!=null)serviceLink.Visible=index!=1;
         }
         finally{pageHost.ResumeLayout();}
     }
@@ -266,6 +311,28 @@ internal sealed partial class MainWindow
         if(deviceActions!=null)deviceActions.Visible=canOperate;
         confirmed.Enabled=!busy&&canOperate&&activeBackend!=ReadBackend.LibUsb&&has&&!suspectMemory&&!cliUsbPlugCandidate&&preparedIdentity!=null&&DeviceDiagnostic.HasFullAddressing(preparedIdentity);
         if(comLogAction!=null)comLogAction.Enabled=!busy&&modelSelected&&driverReady&&activeBackend==ReadBackend.RockchipCli&&CliBootState.CanRead(usbMode,cliUsbPlugCandidate);
+        headerDevice.Text=canOperate?"USB: подключено":driverReady?"USB: найдено":"USB: не готово";
+        headerDevice.ForeColor=canOperate?Color.FromArgb(20,117,84):Muted;
+        transportSummary.Text=activeBackend.HasValue?"Транспорт: "+activeBackend.Value:"Транспорт: не определён";
+        flashSummary.Text=preparedIdentity!=null?$"Память: {(double)preparedIdentity.Capacity*512/1048576:F0} МиБ • Flash ID {preparedIdentity.FlashId}":"Память: ожидается подключение";
+        if(prepareAction!=null)
+        {
+            prepareAction.Enabled=!busy&&modelSelected&&usbState is not (RecoveryHints.UsbState.Multiple or RecoveryHints.UsbState.Unknown);
+            prepareAction.Text=canOperate?"Проверить устройство":driverReady?"Подключить устройство":"Подготовить устройство";
+        }
+        // Do not present donor actions for another model or after a RAM patch.
+        bool donorReady=!busy&&canOperate&&model=="PVCR 5001"&&activeBackend==ReadBackend.RockchipCli&&
+            !ramRepairWriteLock&&!donorWriteAttempted&&loadedRamNode==nodeSnapshot&&loadedRamChoice!=null&&
+            preparedIdentity!=null&&CliBootState.CanForceDonor6001(true,ReadBackend.RockchipCli,usbMode,cliUsbPlugCandidate,ramRepairWriteLock,loadedRamChoice,preparedIdentity);
+        if(forceDonorAction!=null)forceDonorAction.Enabled=donorReady;
+        if(pilotDonorAction!=null)pilotDonorAction.Enabled=donorReady&&preparedIdentity!=null&&loadedRamChoice!=null&&
+            CliBootState.CanPilotDonorMisc(true,ReadBackend.RockchipCli,usbMode,cliUsbPlugCandidate,ramRepairWriteLock,loadedRamChoice,preparedIdentity);
+        donorAvailability.Text=donorReady?"Готово к проверке комплекта 6001 и подтверждению эксперимента.":
+            model!="PVCR 5001"?"Эксперимент доступен только для PVCR 5001.":
+            ramRepairWriteLock?"Нужен новый сеанс после полного обесточивания и перезапуска программы.":
+            donorWriteAttempted?"Запись уже запускалась. Проверьте operation.txt.":
+            "Нужен Rockusb и подтверждённый RAM Loader в текущем сеансе.";
+        donorAvailability.ForeColor=donorReady?Color.FromArgb(20,117,84):Muted;
         int completed=canOperate?2:driverReady||usbState==RecoveryHints.UsbState.Missing&&stagedDriver==true?1:0;
         stageProgress.Text=$"Подготовка: {completed}/2 • осталось {2-completed}";
         stageProgress.ForeColor=Muted;
@@ -354,6 +421,30 @@ internal sealed partial class MainWindow
             await ConnectStage();return;
         }
         SetOutcome(usbState==RecoveryHints.UsbState.Ready?"Драйвер готов. Выберите модель.":stagedDriver==true?"Пакет установлен. Подключите пылесос.":installed?"Установка завершена; подключение не подтверждено.":"Драйвер не подтверждён. Проверьте журнал.");
+    }
+    async Task PrepareDeviceAutomatically()
+    {
+        _=SelectedModel();
+        var nodes=await Task.Run(WindowsUsbInventory.Scan);
+        usbState=RecoveryHints.Classify(nodes);
+        if(usbState==RecoveryHints.UsbState.Ready)
+        {
+            await ConnectStage();return;
+        }
+        if(usbState==RecoveryHints.UsbState.DriverMissing||
+            usbState==RecoveryHints.UsbState.Missing&&stagedDriver!=true)
+        {
+            await InstallDriverStage();return;
+        }
+        if(usbState==RecoveryHints.UsbState.Missing)
+        {SetOutcome("Подключите один пылесос через USB. Драйвер уже подготовлен.");return;}
+        if(usbState is RecoveryHints.UsbState.Unsupported or RecoveryHints.UsbState.DriverError)
+        {
+            ShowPage(1);
+            SetOutcome("Требуется исправление USB-драйвера. Открыт раздел подключения.");
+            return;
+        }
+        throw new IOException("Подключите ровно одно устройство RK3308.");
     }
     async Task ConnectStage()
     {
@@ -590,68 +681,71 @@ internal sealed partial class MainWindow
     void BuildInterface()
     {
         Text=$"Polaris Flash Tool — v{typeof(MainWindow).Assembly.GetName().Version?.ToString(3)}";
-        MinimumSize=new Size(620,520);Size=new Size(760,640);StartPosition=FormStartPosition.CenterScreen;
+        MinimumSize=new Size(820,580);Size=new Size(1080,760);StartPosition=FormStartPosition.CenterScreen;
         Font=new Font("Segoe UI",10);AutoScaleMode=AutoScaleMode.Dpi;BackColor=Canvas;ForeColor=Ink;
-        var shell=new TableLayoutPanel{Dock=DockStyle.Fill,ColumnCount=1,RowCount=3,Margin=new Padding(0)};
-        shell.RowStyles.Add(new RowStyle(SizeType.AutoSize));shell.RowStyles.Add(new RowStyle(SizeType.Percent,100));shell.RowStyles.Add(new RowStyle(SizeType.AutoSize));
-        Controls.Add(shell);
-        var header=new TableLayoutPanel{Dock=DockStyle.Fill,AutoSize=true,ColumnCount=2,RowCount=2,Padding=new Padding(20,12,16,8),BackColor=Color.White,Margin=new Padding(0)};
+        var shell=new TableLayoutPanel{Dock=DockStyle.Fill,ColumnCount=2,RowCount=1,Margin=new Padding(0),Padding=new Padding(0)};
+        shell.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute,208));shell.ColumnStyles.Add(new ColumnStyle(SizeType.Percent,100));
+        shell.RowStyles.Add(new RowStyle(SizeType.Percent,100));Controls.Add(shell);
+        var sidebar=new TableLayoutPanel{Dock=DockStyle.Fill,ColumnCount=1,RowCount=3,Margin=new Padding(0),Padding=new Padding(12,16,12,12),BackColor=Nav};
+        sidebar.RowStyles.Add(new RowStyle(SizeType.AutoSize));sidebar.RowStyles.Add(new RowStyle(SizeType.Percent,100));sidebar.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+        var brand=new FlowLayoutPanel{AutoSize=true,FlowDirection=FlowDirection.TopDown,WrapContents=false,Margin=new Padding(4,0,0,18)};
+        brand.Controls.Add(TextLabel("POLARIS",20,true,Color.White));brand.Controls.Add(TextLabel("FLASH TOOL",10,true,Color.FromArgb(148,185,235)));
+        sidebar.Controls.Add(brand,0,0);
+        var navList=new FlowLayoutPanel{Dock=DockStyle.Fill,FlowDirection=FlowDirection.TopDown,WrapContents=false,AutoScroll=true,Margin=new Padding(0)};
+        for(int i=0;i<SectionNames.Length;i++)navList.Controls.Add(SidebarButton(i));
+        sidebar.Controls.Add(navList,0,1);
+        sidebar.Controls.Add(TextLabel("RK3308  /  v"+typeof(MainWindow).Assembly.GetName().Version?.ToString(3),9,false,Color.FromArgb(148,167,190)),0,2);
+        shell.Controls.Add(sidebar,0,0);
+        var content=new TableLayoutPanel{Dock=DockStyle.Fill,ColumnCount=1,RowCount=3,Margin=new Padding(0),Padding=new Padding(0)};
+        content.RowStyles.Add(new RowStyle(SizeType.AutoSize));content.RowStyles.Add(new RowStyle(SizeType.Percent,100));content.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+        shell.Controls.Add(content,1,0);
+        var header=new TableLayoutPanel{Dock=DockStyle.Fill,AutoSize=true,ColumnCount=2,RowCount=2,Padding=new Padding(24,12,20,10),BackColor=Color.White,Margin=new Padding(0)};
         header.ColumnStyles.Add(new ColumnStyle(SizeType.Percent,100));header.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
-        pageTitle.Font=new Font("Segoe UI",19,FontStyle.Bold);pageTitle.Margin=new Padding(0,4,0,4);
-        header.Controls.Add(pageTitle,0,0);
-        var links=Flow();links.Padding=new Padding(0);links.Dock=DockStyle.None;
-        homeLink=StyledButton("На главную");homeLink.Click+=(_,_)=>{if(!busy)ShowPage(0);};
-        serviceLink=StyledButton("Файлы и инструменты");serviceLink.Click+=(_,_)=>{if(!busy)ShowPage(1);};
-        navigation.Add(homeLink);navigation.Add(serviceLink);links.Controls.Add(homeLink);links.Controls.Add(serviceLink);
-        header.Controls.Add(links,1,0);
-        var modelRow=Flow();modelRow.Dock=DockStyle.None;modelRow.Padding=new Padding(0);
-        modelRow.Controls.Add(TextLabel("Модель пылесоса",10,true));
-        modelSelect.Width=180;modelSelect.Items.AddRange(Models.Supported.Cast<object>().ToArray());modelRow.Controls.Add(modelSelect);
-        header.Controls.Add(modelRow,0,1);header.SetColumnSpan(modelRow,2);
-        shell.Controls.Add(header,0,0);
+        pageTitle.Font=new Font("Segoe UI",22,FontStyle.Bold);pageTitle.Margin=new Padding(0,0,0,3);
+        headerDescription.ForeColor=Muted;headerDescription.Margin=new Padding(0,0,0,2);header.Controls.Add(pageTitle,0,0);header.Controls.Add(headerDescription,0,1);
+        var modelRow=new FlowLayoutPanel{AutoSize=true,FlowDirection=FlowDirection.TopDown,WrapContents=false,Margin=new Padding(0),Padding=new Padding(0)};
+        modelRow.Controls.Add(TextLabel("Модель устройства",9,true,Muted));
+        modelSelect.Width=160;modelSelect.Items.AddRange(Models.Supported.Cast<object>().ToArray());modelRow.Controls.Add(modelSelect);
+        headerDevice.ForeColor=Muted;modelRow.Controls.Add(headerDevice);header.Controls.Add(modelRow,1,0);header.SetRowSpan(modelRow,2);
+        content.Controls.Add(header,0,0);
         workspace=new SplitContainer{Dock=DockStyle.Fill,Orientation=Orientation.Horizontal,Size=new Size(650,380),SplitterWidth=6,SplitterDistance=240,Panel1MinSize=110,Panel2MinSize=90,Margin=new Padding(0)};
-        workspace.Panel1.Controls.Add(pageHost);shell.Controls.Add(workspace,0,1);
+        workspace.Panel1.Controls.Add(pageHost);content.Controls.Add(workspace,0,1);
         var journal=new TableLayoutPanel{Dock=DockStyle.Fill,ColumnCount=1,RowCount=2,BackColor=Color.White,Padding=new Padding(12,4,12,8)};
         journal.RowStyles.Add(new RowStyle(SizeType.AutoSize));journal.RowStyles.Add(new RowStyle(SizeType.Percent,100));
-        var tools=Flow();tools.Controls.Add(TextLabel("Подробности операции",11,true));tools.Controls.Add(Make("Сохранить",SaveLog));
+        var tools=Flow();tools.Controls.Add(TextLabel("Журнал операций",11,true));tools.Controls.Add(Make("Сохранить",SaveLog));
         tools.Controls.Add(Make("Копировать",()=>{if(log.TextLength>0)Clipboard.SetText(log.Text);return Task.CompletedTask;}));
         tools.Controls.Add(Make("Очистить",()=>{if(Ask("Очистить журнал?"))log.Clear();return Task.CompletedTask;}));
-        journal.Controls.Add(tools,0,0);log.BorderStyle=BorderStyle.FixedSingle;log.BackColor=Color.White;journal.Controls.Add(log,0,1);workspace.Panel2.Controls.Add(journal);
-        var footer=new TableLayoutPanel{Dock=DockStyle.Fill,AutoSize=true,ColumnCount=1,RowCount=3,BackColor=Color.White,Margin=new Padding(0),Padding=new Padding(20,4,20,8)};
+        journal.Controls.Add(tools,0,0);log.BorderStyle=BorderStyle.None;log.BackColor=Color.FromArgb(23,34,49);log.ForeColor=Color.FromArgb(224,234,244);journal.Controls.Add(log,0,1);workspace.Panel2.Controls.Add(journal);
+        var footer=new TableLayoutPanel{Dock=DockStyle.Fill,AutoSize=true,ColumnCount=1,RowCount=3,BackColor=Color.White,Margin=new Padding(0),Padding=new Padding(24,5,20,8)};
         var footerActions=Flow();footerActions.Padding=new Padding(0);
         journalToggle=StyledButton("Журнал");journalToggle.Click+=(_,_)=>ShowJournal(workspace.Panel2Collapsed);
         footerActions.Controls.Add(journalToggle);footerActions.Controls.Add(stopRead);stopRead.Visible=false;
+        stopRead.Text="Остановить";stopRead.FlatStyle=FlatStyle.Flat;stopRead.FlatAppearance.BorderColor=Line;stopRead.BackColor=Color.White;stopRead.ForeColor=Danger;stopRead.MinimumSize=new Size(0,36);
         stopRead.EnabledChanged+=(_,_)=>stopRead.Visible=stopRead.Enabled;
-        status.ForeColor=Muted;status.MaximumSize=new Size(650,0);status.Margin=new Padding(0,4,0,4);
+        status.ForeColor=Ink;status.MaximumSize=new Size(620,0);status.Margin=new Padding(0,4,0,4);
         operationProgress.Dock=DockStyle.Top;operationProgress.Margin=new Padding(0,3,0,3);
-        footer.Controls.Add(status,0,0);footer.Controls.Add(operationProgress,0,1);footer.Controls.Add(footerActions,0,2);shell.Controls.Add(footer,0,2);
-        stopRead.Click+=(_,_)=>{readStopRequested=true;stopRead.Enabled=false;status.Text="Остановка после текущего диапазона…";};
+        footer.Controls.Add(status,0,0);footer.Controls.Add(operationProgress,0,1);footer.Controls.Add(footerActions,0,2);content.Controls.Add(footer,0,2);
+        footer.SizeChanged+=(_,_)=>status.MaximumSize=new Size(Math.Max(240,footer.ClientSize.Width-footer.Padding.Horizontal),0);
+        stopRead.Click+=(_,_)=>{readStopRequested=true;stopRead.Enabled=false;status.Text="Остановка после текущей операции…";};
 
-        var home=Page("Polaris Flash Tool","");
-        home.Controls.Add(stageProgress);
-        var driver=Card(home,"1. Драйвер USB");
-        driverStage.Font=new Font("Segoe UI",11,FontStyle.Bold);driver.Controls.Add(driverStage);
-        driverAction=Primary("Установить драйвер",InstallDriverStage);CardActions(driver).Controls.Add(driverAction);
-        var connect=Card(home,"2. Подключение устройства");
-        deviceSummary.Font=new Font("Segoe UI",11,FontStyle.Bold);connect.Controls.Add(deviceSummary);
-        nextStep.ForeColor=Muted;connect.Controls.Add(nextStep);
+        var home=Page("Обзор","Выберите модель в верхней панели, подключите устройство и запустите необходимую операцию.");
+        var connect=Card(home,"Состояние устройства");
+        deviceSummary.Font=new Font("Segoe UI",15,FontStyle.Bold);connect.Controls.Add(deviceSummary);
+        transportSummary.ForeColor=Muted;flashSummary.ForeColor=Muted;connect.Controls.Add(transportSummary);connect.Controls.Add(flashSummary);
+        nextStep.ForeColor=Muted;connect.Controls.Add(nextStep);connect.Controls.Add(stageProgress);
         var connectRow=CardActions(connect);
-        connectAction=ForModel(Primary("Подключиться",ConnectStage));connectRow.Controls.Add(connectAction);
-        connectRow.Controls.Add(ForModel(Make("Автоподключение libusb",AutoConnectLibUsb)));
-        connectRow.Controls.Add(Make("Драйверы USB",ManageUsbDrivers));
-        connectRow.Controls.Add(Make("Как подключить",ConnectionHelp));
-        comLogAction=Make("Журнал контроллера USB",ExportComLog);connectRow.Controls.Add(comLogAction);
-        Hint(connect,"После выбора модели проверка подключения выполняется автоматически. Журнал USB доступен и при проблемах чтения.");
-        var operation=Card(home,"3. Инструменты устройства");
+        prepareAction=ForModel(Primary("Подготовить устройство",PrepareDeviceAutomatically));connectRow.Controls.Add(prepareAction);
+        connectRow.Controls.Add(Navigate("Подключение и драйверы",1));connectRow.Controls.Add(Make("Как подключить",ConnectionHelp));
+        var operation=Card(home,"Основные действия","Резервное копирование, прошивка или диагностика. Запись всегда требует отдельного подтверждения.");
         toolStage.ForeColor=Muted;operation.Controls.Add(toolStage);
         deviceActions=CardActions(operation);
-        deviceActions.Controls.Add(DeviceButton("Диагностика",DiagnoseDevice,primary:true));
-        deviceActions.Controls.Add(DeviceButton("Резервная копия",RunWizard));
-        deviceActions.Controls.Add(DeviceButton("Совместимость",CheckCompatibility));
-        deviceActions.Controls.Add(DeviceButton("Проверка памяти",ScanLogicalMemory));
-        deviceActions.Controls.Add(DeviceButton("Проверить чтение",ProbeReadSizes));
-        deviceActions.Controls.Add(ForRecovery(DeviceButton("Восстановление",()=>RecoverCore(true),recheck:false)));
-        Hint(operation,"Работа с сохранёнными файлами доступна независимо от подключения — «Файлы и инструменты».");
+        deviceActions.Controls.Add(DeviceButton("Создать резервную копию",RunWizard,primary:true));
+        deviceActions.Controls.Add(DeviceButton("Диагностика",DiagnoseDevice));
+        deviceActions.Controls.Add(DeviceButton("Проверить всю память",ScanLogicalMemory));
+        var next=CardActions(operation);next.Controls.Add(Navigate("Перейти к прошивке",3));next.Controls.Add(Navigate("Открыть библиотеку",4));
+        var local=Card(home,"Файлы на компьютере","Работают независимо от USB.");
+        var localActions=CardActions(local);
+        localActions.Controls.Add(Make("Открыть образ",AnalyzeFileAuto));localActions.Controls.Add(Navigate("Резервные копии",2));localActions.Controls.Add(Navigate("Все инструменты",7));
 
         BuildTools();
         // No redundant arbitrary image input: writes use reviewed packages only.
@@ -692,7 +786,7 @@ internal sealed partial class MainWindow
     }
     internal void VerifyConstructedUi()
     {
-        if(pages.Count!=8||navigation.Count!=8||toolLinks.Count!=6||modelSelect.Items.Count!=Models.Supported.Count||loaderSelect.Items.Count!=(localForumLoader==null?LoaderCatalog.Choices.Count:LoaderCatalog.Choices.Count+1)||
+        if(pages.Count!=8||navigation.Count!=8||modelSelect.Items.Count!=Models.Supported.Count||loaderSelect.Items.Count!=(localForumLoader==null?LoaderCatalog.Choices.Count:LoaderCatalog.Choices.Count+1)||
             !autoLoaderSelect.Checked||loaderSelect.Enabled||pageIndex!=0||workspace==null||!workspace.Panel2Collapsed)throw new Exception("Unexpected runtime UI.");
     }
     internal static void UiSelfTest()
@@ -705,7 +799,12 @@ internal sealed partial class MainWindow
         window.ShowPage(4);window.ShowJournal(true);
         if(window.pageIndex!=4||window.workspace!.Panel2Collapsed)throw new Exception("Navigation/journal.");
         window.ShowJournal(false);
-        for(int i=0;i<window.toolLinks.Count;i++){window.ShowPage(i+2);if(window.pageIndex!=i+2)throw new Exception("Tool navigation.");}
+        for(int i=0;i<SectionNames.Length;i++)
+        {
+            window.ShowPage(i);
+            if(window.pageIndex!=i||window.navigation[i].BackColor!=Accent||window.pages[i].Tag is not string)
+                throw new Exception("Sidebar navigation.");
+        }
         window.ShowPage(0);
         window.modelSelect.SelectedIndex=0;window.location="test";window.liveCapacity=10;window.confirmed.Checked=true;
         window.modelSelect.SelectedIndex=1;
@@ -722,7 +821,7 @@ internal sealed partial class MainWindow
            window.deviceButtons.Where(x=>x.Value==ReadBackend.RockchipCli).Any(x=>x.Key.Enabled)||window.recoveryButtons.Any(b=>b.Enabled))
             throw new Exception("Device/transport/recovery gating.");
         window.EnableInputs(false);
-        if(window.buttons.Any(b=>b.Enabled)||window.navigation.Any(b=>b.Enabled)||window.modelSelect.Enabled||window.loaderSelect.Enabled||window.confirmed.Enabled||window.toolLinks.Any(b=>b.Enabled))
+        if(window.buttons.Any(b=>b.Enabled)||window.navigation.Any(b=>b.Enabled)||window.modelSelect.Enabled||window.loaderSelect.Enabled||window.confirmed.Enabled||window.prepareAction!.Enabled)
             throw new Exception("Busy operation input guard.");
         window.EnableInputs(true);
         window.InvalidateUsb();

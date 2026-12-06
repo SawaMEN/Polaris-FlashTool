@@ -125,12 +125,24 @@ internal sealed partial class MainWindow
         }
     }
 
+    Task OpenAutomaticBackups()
+    {
+        string root=AutomaticBackupRoot();Directory.CreateDirectory(root);
+        Process.Start(new ProcessStartInfo(root){UseShellExecute=true});
+        SetOutcome("Папка резервных копий открыта.");return Task.CompletedTask;
+    }
     async Task CaptureUnified(RecoveryIdentity expected)
     {
-        string model=SelectedModel();
-        using var folder=new FolderBrowserDialog{Description="Локальная папка для логического дампа"};
-        if(folder.ShowDialog(this)!=DialogResult.OK){SetOutcome("Сохранение отменено.");return;}
-        string dir=Path.Combine(folder.SelectedPath,Models.DirectoryName(model)+"-verified-capture-"+Guid.NewGuid().ToString("N"));
+        string model=SelectedModel(),root;
+        if(useDefaultBackupFolder){root=AutomaticBackupRoot();Directory.CreateDirectory(root);}
+        else
+        {
+            using var folder=new FolderBrowserDialog{Description="Локальная папка для логического дампа"};
+            if(folder.ShowDialog(this)!=DialogResult.OK){SetOutcome("Сохранение отменено.");return;}
+            root=folder.SelectedPath;
+        }
+        string dir=Path.Combine(root,Models.DirectoryName(model)+"-verified-capture-"+Guid.NewGuid().ToString("N"));
+        Append("Папка резервной копии: "+dir+"\r\n");
         string temp=Path.Combine(dir,"transport-temp");
         Directory.CreateDirectory(temp);
         string journal=Path.Combine(dir,"capture.txt");

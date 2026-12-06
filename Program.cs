@@ -196,7 +196,15 @@ internal sealed partial class MainWindow : Form
             finally{busy=false;stopRead.Enabled=false;stopRead.Visible=false;operationProgress.Visible=false;EnableInputs(true);}
         };return b;
     }
-    void EnableInputs(bool v){foreach(var b in buttons)b.Enabled=v;foreach(var t in new[]{start,count,capacity})t.ReadOnly=!v;confirmed.Enabled=v;modelSelect.Enabled=v;autoLoaderSelect.Enabled=v;loaderSelect.Enabled=v&&!autoLoaderSelect.Checked;foreach(var b in navigation)b.Enabled=v;capacity.ReadOnly=true;if(v)RefreshActionState();}
+    void EnableInputs(bool v)
+    {
+        foreach(var b in buttons)b.Enabled=v;
+        foreach(var t in new[]{start,count,capacity})t.ReadOnly=!v;
+        confirmed.Enabled=v;modelSelect.Enabled=v;autoLoaderSelect.Enabled=v;loaderSelect.Enabled=v&&!autoLoaderSelect.Checked;
+        foreach(var b in navigation)b.Enabled=v;
+        capacity.ReadOnly=true;
+        if(v)RefreshActionState();
+    }
     const int LogLimit=1024*1024;
     void Append(string text)
     {
