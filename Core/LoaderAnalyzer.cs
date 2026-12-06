@@ -36,7 +36,7 @@ internal static class LoaderAnalyzer
                 var components=container.Parts.Select(p=>$"{p.Kind}: {p.Name}, {p.Length:N0} байт").ToArray();
                 result.Add(new(choice,path,plan.Sha256,container.Metadata,components,rawSignatures,compatibility,null));
             }
-            catch(Exception e) when(e is IOException or UnauthorizedAccessException or CryptographicException)
+            catch(Exception e)
             {
                 result.Add(new(choice,path,"","",Array.Empty<string>(),false,"Отклонён: контейнер или контрольная сумма не прошли проверку.",e.Message));
             }
