@@ -57,8 +57,39 @@ internal sealed partial class MainWindow
                         "0x"+probe.Profile.Check1Address.ToString("X8")+": "+Convert.ToHexString(probe.Check1)+"; "+
                         "0x"+probe.Profile.Check2Address.ToString("X8")+": "+Convert.ToHexString(probe.Check2)+"; "+
                         "0x"+probe.Profile.LimitAddress.ToString("X8")+": 0x"+probe.CurrentLimit.ToString("X8")+"\r\n");
-                Append("Другой Loader автоматически не патчится. Для него нужен отдельный проверенный runtime-профиль.\r\n");
-                SetOutcome("Поддерживаемый RAM-профиль не подтверждён; изменений нет.");
+                var probeRange=new ReadProbe(RamReadLimitProfiles.Boundary,64);
+                byte[] imageA=await methods.Read(probeRange.Lba,probeRange.Sectors,0);
+                byte[] imageB=await methods.Read(probeRange.Lba,probeRange.Sectors,0);
+                byte[] lbaA=await methods.Read(probeRange.Lba,probeRange.Sectors,1);
+                byte[] lbaB=await methods.Read(probeRange.Lba,probeRange.Sectors,1);
+                bool repeatStable=imageA.AsSpan().SequenceEqual(imageB)&&lbaA.AsSpan().SequenceEqual(lbaB);
+                bool methodsAgree=imageA.AsSpan().SequenceEqual(lbaA);
+                bool ccAtBoundary=ReadComparison.CcSectors(imageA)==probeRange.Sectors&&
+                    ReadComparison.CcSectors(lbaA)==probeRange.Sectors;
+                if(ccAtBoundary)suspectMemory=true;
+                if(!DeviceDiagnostic.Same(identity,await session.Identity()))
+                    throw new IOException("USB-цель изменилась во время проверки неизвестного Loader.");
+                if(ccAtBoundary&&repeatStable&&methodsAgree)
+                {
+                    Append("Неизвестный профиль, но 0xCC на границе 32 МиБ подтверждён обоими методами и повторными чтениями.\r\n");
+                    if(autoLoaderSelect.Checked&&loadedRamChoice!=null&&loadedRamNode==nodeSnapshot)
+                    {
+                        rejectedAutomaticLoaders.Add(loadedRamChoice.File);
+                        var next=AutomaticLoaderChoice();
+                        UpdateLoaderStatus();
+                        Append(next==null
+                            ?"Текущий Loader исключён из автоматической очереди. Подтверждённых кандидатов больше нет; ручной режим доступен отдельно.\r\n"
+                            :"Текущий Loader исключён из автоматической очереди. Следующий кандидат: "+next.Label+". Он будет предложен автоматически после нового входа в MaskROM.\r\n");
+                        SetOutcome(next==null?"Автоматические кандидаты исчерпаны; RAM не изменялась.":"Следующий Loader выбран автоматически; требуется новый вход в MaskROM.");
+                    }
+                    else SetOutcome("0xCC подтверждён, но автоматический Loader не переключён: нет подтверждённой связи с текущим кандидатом.");
+                }
+                else
+                {
+                    Append($"Проверка неизвестного Loader: CC={ccAtBoundary}; повторяемость={repeatStable}; IMAGE/LBA={methodsAgree}.\r\n");
+                    SetOutcome("Поддерживаемый RAM-профиль не подтверждён; изменений нет.");
+                }
+                Append("Неизвестный Loader автоматически не патчится. Для него нужен отдельный проверенный runtime-профиль.\r\n");
                 ShowJournal(true);return;
             }
             Append("Найден точный runtime-профиль:\r\n"+RamReadLimitProfiles.Summary(match)+"\r\n");
