@@ -420,6 +420,7 @@ internal sealed partial class MainWindow
                 if(ramTransferCompleted&&attemptedAutomaticLoader!=null)
                 {
                     rejectedAutomaticLoaders.Add(attemptedAutomaticLoader.File);
+                    if(nodes.Count==1)rejectedAutomaticInstance=nodes[0].Instance;
                     var next=AutomaticLoaderChoice();
                     lastAdvice=next==null
                         ?"Подтверждённые автоматические Loader исчерпаны. Для дальнейшего эксперимента включите ручной режим."
