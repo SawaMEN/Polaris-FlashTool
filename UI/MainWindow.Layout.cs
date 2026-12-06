@@ -25,7 +25,10 @@ internal sealed partial class MainWindow
     bool pollRunning,uiReady;
     string? autoProbedNode;
     bool autoRamAttempted; // reset only after observed physical absence; no unattended loader retries
-    bool KnownRamReadPath()=>localForumLoader!=null&&LoaderCatalog.KnownRamReadPath(modelSelect.SelectedItem as string,loaderSelect.SelectedItem as LoaderChoice,activeBackend);
+    bool KnownRamReadPath()=>localForumLoader!=null&&LoaderCatalog.KnownRamReadPath(
+        modelSelect.SelectedItem as string,
+        autoLoaderSelect.Checked?LoaderCatalog.Recommended(modelSelect.SelectedItem as string,localForumLoader!=null):loaderSelect.SelectedItem as LoaderChoice,
+        activeBackend);
     bool operationOutcomeSet;
     bool? stagedDriver;
     readonly Label driverStage=new(){AutoSize=true}, deviceSummary=new(){AutoSize=true}, toolStage=new(){AutoSize=true};
@@ -41,10 +44,15 @@ internal sealed partial class MainWindow
     readonly Label loaderStatus=new(){AutoSize=true,MaximumSize=new Size(650,0)};
     void UpdateLoaderStatus()
     {
-        var choice=loaderSelect.SelectedItem as LoaderChoice;
-        loaderStatus.Text=choice==LoaderCatalog.ForumCandidate?((modelSelect.SelectedItem as string)=="PVCR 5001"?"RAM Loader: 2.11.143 • проверен для подключения и выборочного чтения":"RAM Loader: 2.11.143 • кандидат") :
-            (modelSelect.SelectedItem as string)=="PVCR 5001"&&localForumLoader==null?"RAM Loader: стандартный; 2.11.143 отсутствует в комплекте":
-            "RAM Loader: "+(choice?.Label??"автоматический выбор");
+        string? model=modelSelect.SelectedItem as string;
+        var choice=autoLoaderSelect.Checked?LoaderCatalog.Recommended(model,localForumLoader!=null):loaderSelect.SelectedItem as LoaderChoice;
+        loaderSelect.Enabled=!autoLoaderSelect.Checked&&!busy;
+        string detail=choice==LoaderCatalog.ForumCandidate
+            ?(model=="PVCR 5001"?"2.11.143 • проверены подключение и выборочное чтение":"2.11.143 • кандидат, не подтверждён для этой модели")
+            :model=="PVCR 5001"&&localForumLoader==null
+                ?"2.11.143 отсутствует; выбран 2.06.136"
+                :choice?.Label??"Loader не выбран";
+        loaderStatus.Text=(autoLoaderSelect.Checked?"Автовыбор: ":"Ручной выбор: ")+detail;
     }
     void DiscoverForumLoader()
     {
@@ -572,6 +580,7 @@ internal sealed partial class MainWindow
         deviceActions.Controls.Add(DeviceButton("Резервная копия",RunWizard));
         deviceActions.Controls.Add(DeviceButton("Совместимость",CheckCompatibility));
         deviceActions.Controls.Add(DeviceButton("Проверка памяти",ScanLogicalMemory));
+        deviceActions.Controls.Add(DeviceButton("Автоисправление 0xCC (только RAM)",RepairReadLimitAutomatically));
         deviceActions.Controls.Add(DeviceButton("Проверить чтение",ProbeReadSizes));
         deviceActions.Controls.Add(ForRecovery(DeviceButton("Восстановление",()=>RecoverCore(true),recheck:false)));
         Hint(operation,"Работа с сохранёнными файлами доступна независимо от подключения — «Файлы и инструменты».");
@@ -579,7 +588,17 @@ internal sealed partial class MainWindow
         BuildTools();
         // No redundant arbitrary image input: writes use reviewed packages only.
         loaderSelect.SelectedIndexChanged+=(_,_)=>{confirmed.Checked=false;InvalidateUsb();UpdateLoaderStatus();};
-        modelSelect.SelectedIndexChanged+=(_,_)=>{loadedRamChoice=null;loadedRamNode=null;loadedRamUsbPlug=false;ramLoaderTransferConfirmed=false;autoProbedNode=null;lastAdvice=null;confirmed.Checked=false;capacity.Clear();start.Text="0x0";count.Clear();InvalidateUsb();loaderSelect.SelectedItem=LoaderCatalog.Recommended(modelSelect.SelectedItem as string,localForumLoader!=null);UpdateLoaderStatus();RefreshActionState();};
+        autoLoaderSelect.CheckedChanged+=(_,_)=>{
+            if(autoLoaderSelect.Checked)loaderSelect.SelectedItem=LoaderCatalog.Recommended(modelSelect.SelectedItem as string,localForumLoader!=null);
+            loaderSelect.Enabled=!autoLoaderSelect.Checked&&!busy;InvalidateUsb();UpdateLoaderStatus();RefreshActionState();
+        };
+        modelSelect.SelectedIndexChanged+=(_,_)=>{
+            loadedRamChoice=null;loadedRamNode=null;loadedRamUsbPlug=false;ramLoaderTransferConfirmed=false;autoProbedNode=null;lastAdvice=null;
+            confirmed.Checked=false;capacity.Clear();start.Text="0x0";count.Clear();InvalidateUsb();
+            if(autoLoaderSelect.Checked||(loaderSelect.SelectedItem as LoaderChoice)?.RejectedOn5003==true&&modelSelect.SelectedItem as string=="PVCR 5003")
+                loaderSelect.SelectedItem=LoaderCatalog.Recommended(modelSelect.SelectedItem as string,localForumLoader!=null);
+            UpdateLoaderStatus();RefreshActionState();
+        };
         foreach(var t in new[]{start,capacity})t.TextChanged+=(_,_)=>confirmed.Checked=false;
         FormClosing+=(_,e)=>{if(busy){e.Cancel=true;MessageBox.Show("Дождитесь завершения операции. Не отключайте USB.");}};
         Shown+=async(_,_)=>{usbTimer.Start();await PollUsb();};
@@ -587,12 +606,13 @@ internal sealed partial class MainWindow
         FormClosed+=(_,_)=>{usbTimer.Stop();usbTimer.Dispose();};
         DiscoverForumLoader();UpdateLoaderStatus();
         uiReady=true;RefreshActionState();ShowPage(0);ShowJournal(false);
-        Append("Подключите один RK3308. Модель выбирается вручную. Автоматической записи нет.\r\n");
+        Append("Подключите один RK3308. Выбор Loader автоматический; ручной режим доступен отдельно. NAND автоматически не записывается.\r\n");
+        Append(LoaderAnalyzer.Render(LoaderAnalyzer.AnalyzeAll(assets.Loader,localForumLoader),modelSelect.SelectedItem as string,localForumLoader!=null)+"\r\n");
     }
     internal void VerifyConstructedUi()
     {
         if(pages.Count!=8||navigation.Count!=8||toolLinks.Count!=6||modelSelect.Items.Count!=Models.Supported.Count||loaderSelect.Items.Count!=(localForumLoader==null?LoaderCatalog.Choices.Count:LoaderCatalog.Choices.Count+1)||
-            pageIndex!=0||workspace==null||!workspace.Panel2Collapsed)throw new Exception("Unexpected runtime UI.");
+            !autoLoaderSelect.Checked||loaderSelect.Enabled||pageIndex!=0||workspace==null||!workspace.Panel2Collapsed)throw new Exception("Unexpected runtime UI.");
     }
     internal static void UiSelfTest()
     {
