@@ -54,8 +54,17 @@ jobs:
       - uses: actions/setup-dotnet@v4
         with:
           dotnet-version: '8.0.x'
+      - name: Prepare x64 native installer compiler
+        id: msys2
+        uses: msys2/setup-msys2@v2
+        with:
+          msystem: UCRT64
+          update: false
+          install: mingw-w64-ucrt-x86_64-gcc mingw-w64-ucrt-x86_64-binutils
       - name: Build and test Windows executable
         shell: powershell
+        env:
+          POLARIS_GCC_DIR: ${{ steps.msys2.outputs.msys2-location }}\ucrt64\bin
         run: ./build.ps1
       - name: Record executable checksum and build metadata
         shell: pwsh

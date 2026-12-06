@@ -14,9 +14,12 @@ internal sealed partial class MainWindow
     {
         if(nodes.Count!=1||!StagedUsbDriver.IsSupported(service))throw new IOException("Подключите ровно один RK3308 и выберите драйвер.");
         if(StagedUsbDriver.IsActive(nodes[0],service))return nodes;
+        bool existing=DriverInstaller.DriverType(service)<0||await Task.Run(()=>StagedUsbDriver.HasPackage(service));
+        if(!existing&&!Ask("Первая установка "+DriverLabel(service)+". libwdi создаёт пакет для RK3308 и может добавить локальный сертификат подписи пакета в хранилища доверенных сертификатов Windows (Root / TrustedPublisher). Это изменение доверия системы. Продолжить? Проверка подписей не отключается."))
+            throw new OperationCanceledException();
         Append("Смена драйвера "+nodes[0].Service+" → "+service+". Подтвердите UAC Windows.\r\n");
         InvalidateUsb();confirmed.Checked=false;
-        try{await StagedUsbDriver.Bind(nodes[0],service);}
+        try{await DriverInstaller.Install(assets,nodes[0],service,s=>Append(s+"\r\n"));}
         catch(System.ComponentModel.Win32Exception e) when(e.NativeErrorCode==1223){throw new OperationCanceledException("Установка отменена.");}
         var after=await StableUsbNodes();
         if(!StagedUsbDriver.IsActive(after[0],service))throw new IOException("Windows не подтвердила запуск "+service+". Дальнейшие операции остановлены.");
@@ -39,7 +42,7 @@ internal sealed partial class MainWindow
         list.Items.AddRange(services.Select(DriverLabel).Cast<object>().ToArray());
         list.SelectedIndex=Math.Max(0,Array.FindIndex(services,s=>s.Equals(nodes[0].Service,StringComparison.OrdinalIgnoreCase)));
         flow.Controls.Add(list);
-        var info=TextLabel("Выберите драйвер. Установка только для подключённого RK3308. Rockusb включён в EXE; остальные драйверы переключаются из хранилища Windows.",10,false,Muted);
+        var info=TextLabel("Выберите драйвер. Установка только для подключённого RK3308. Все четыре драйвера доступны из программы, включая установку на чистой Windows. При наличии пакета используется хранилище Windows.",10,false,Muted);
         info.MaximumSize=new Size(570,0);flow.Controls.Add(info);
         var actions=Flow();var install=StyledButton("Установить / переключить",true);install.DialogResult=DialogResult.OK;
         var close=StyledButton("Отмена");close.DialogResult=DialogResult.Cancel;actions.Controls.Add(install);actions.Controls.Add(close);flow.Controls.Add(actions);

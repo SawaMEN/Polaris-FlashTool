@@ -105,6 +105,7 @@ New-Item -ItemType Directory -Force $sourceExtract | Out-Null
 if ($LASTEXITCODE -ne 0) { throw 'libusb license extraction failed' }
 Copy-Item -LiteralPath (Join-Path $sourceExtract 'libusb-1.0.29/COPYING') -Destination (Join-Path $libStage 'COPYING.txt')
 'libusb 1.0.29; unmodified upstream x64 DLL; LGPL-2.1-or-later; source: https://github.com/libusb/libusb/releases/tag/v1.0.29' | Set-Content -LiteralPath (Join-Path $libStage 'NOTICE.txt')
+& (Join-Path $PSScriptRoot 'scripts/build-usb-driver-helper.ps1') -Destination (Join-Path $stage 'driver-helper')
 $payload = Join-Path $PSScriptRoot 'payload.zip'
 if (Test-Path $payload) { Remove-Item $payload -Force }
 Add-Type -AssemblyName System.IO.Compression.FileSystem
