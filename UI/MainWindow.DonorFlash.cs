@@ -121,14 +121,20 @@ internal sealed partial class MainWindow
             {
                 string image=Path.Combine(partsDir,item.Image.File);
                 using var f=File.OpenRead(image);
-                if(RawImageGuard.Check(f)!=item.Image.Sectors||
-                    !Convert.ToHexString(SHA256.HashData(f)).Equals(item.Image.Sha256,StringComparison.OrdinalIgnoreCase))
+                if(f.Length!=item.Image.Bytes||f.Length%512!=0||f.Length/512!=item.Image.Sectors)
+                    throw new IOException("Размер извлечённого IMG не совпадает с каталогом: "+item.Image.File);
+                // The donor archive is hash-verified. Do not apply the 0xCC-tail
+                // heuristic for device read dumps to trusted source images.
+                if(!Convert.ToHexString(SHA256.HashData(f)).Equals(item.Image.Sha256,StringComparison.OrdinalIgnoreCase))
                     throw new IOException("Извлечённый IMG изменился: "+item.Image.File);
                 f.Position=0;byte[] magic=new byte[4];int got=f.Read(magic,0,4);
-                if(got==4&&magic.AsSpan().SequenceEqual(new byte[]{0x55,0x42,0x49,0x23}))
-                    throw new IOException("UBI/UBIFS image detected; wlx может выполнить erase_ubi_block. Такой образ запрещён.");
-                if(got==4&&magic.AsSpan().SequenceEqual(new byte[]{0x3A,0xFF,0x26,0xED}))
-                    throw new IOException("Android sparse image detected; этот эксперимент допускает только RAW IMG.");
+                if(got==4&&(magic.AsSpan().SequenceEqual(new byte[]{0x55,0x42,0x49,0x23})||
+                    magic.AsSpan().SequenceEqual(new byte[]{0x3A,0xFF,0x26,0xED})||
+                    magic.AsSpan().SequenceEqual("RKFW"u8)||magic.AsSpan().SequenceEqual("RKAF"u8)||
+                    magic.AsSpan().SequenceEqual("BOOT"u8)||magic.AsSpan().SequenceEqual("LDR "u8)||
+                    magic.AsSpan().SequenceEqual(new byte[]{76,68,82,0})||
+                    (magic[0]==0x50&&magic[1]==0x4b)||(magic[0]==0x1f&&magic[1]==0x8b)))
+                    throw new IOException("Неподдерживаемый контейнер, sparse или UBI образ: "+item.Image.File);
             }
             Append("Цель и разметка подтверждены. GPT: "+gpt.State+"; совпали 8/8 имён, адресов и размеров.\r\n");
             // Preserve a bounded pre-write snapshot. It is not a full backup and is not rollback material.
@@ -173,7 +179,7 @@ internal sealed partial class MainWindow
             {SetOutcome("Запись отменена; частичный бэкап сохранён.");return;}
             string warning=
                 "Будут записаны ВСЕ 8 разделов PVCR 6001 в PVCR 5001 через wlx: uboot, trust, misc, boot, rootfs, recovery, userdata, home.\r\n"+
-                "Полной резервной копии нет: выше 32 МиБ чтение возвращает 0xCC. Частичный файл не позволяет восстановить всю NAND.\r\n"+
+                "Полной резервной копии нет: в предыдущих тестах выше 32 МиБ чтение возвращало 0xCC. Частичный файл не позволяет восстановить всю NAND.\r\n"+
                 "В исходном частичном дампе rootfs определялся как EXT, донорский rootfs — SquashFS; DTB boot также отличается. Вы ранее сообщали, что похожая запись через macOS wlx запускала PVCR 5001 с приветствием, но точный SHA256 использованного тогда ZIP не подтверждён.\r\n"+
                 "userdata и home будут заменены. Автоматического erase всей NAND и reboot нет. При обрыве питания устройство может перестать загружаться.";
             if(!Ask(warning+"\r\n\r\nПродолжить запись?"))
