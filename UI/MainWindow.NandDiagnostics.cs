@@ -14,16 +14,27 @@ internal sealed partial class MainWindow
             throw new IOException("Нужен работающий Loader/USB plug. В исходном MaskROM чтение RAM недоступно.");
         if(!Ask("Polaris проверит две сигнатуры работающего usbplug и переменную ограничения в RAM. Если совпадёт профиль RK3308 usbplug_v1.3, можно будет временно изменить только RAM. Профиль опубликован для Capsule-14 и не считается универсальным. Если сейчас используется Rockchip CLI, программа автоматически переключит драйвер на libusb; Windows может показать UAC. NAND, разделы и постоянный Loader не записываются. Продолжить?"))
         {SetOutcome("Автоматическая проверка отменена.");return;}
+        string? beforeInstance=null;
+        WindowsUsbDevice? reboundNode=null;
+        bool carryRamAssociation=false;
         if(activeBackend==ReadBackend.RockchipCli)
         {
             bool wasPlugCandidate=cliUsbPlugCandidate;
             Append("Для проверки живой RAM требуется нативный USB bulk. Переключаю только текущий RK3308 на встроенный libusb-драйвер; возможен запрос UAC.\r\n");
             var nodes=await Task.Run(WindowsUsbInventory.Scan);
+            if(ReadTransportSelector.Select(nodes)!=ReadBackend.RockchipCli||NodeKey(nodes)!=nodeSnapshot)
+                throw new IOException("Исходный PnP-узел изменился. Подключитесь заново.");
+            beforeInstance=nodes[0].Instance;
+            carryRamAssociation=loadedRamChoice!=null&&loadedRamNode==nodeSnapshot;
+            // Do not carry RAM provenance across a rebind until both the PnP
+            // instance and the freshly read Flash identity are verified.
+            loadedRamNode=null;loadedRamUsbPlug=false;
             nodes=await EnsureLibUsbDriver(nodes);
             activeBackend=ReadTransportSelector.Select(nodes);
-            if(activeBackend!=ReadBackend.LibUsb)throw new IOException("Windows не подтвердила libusb после смены драйвера.");
+            if(activeBackend!=ReadBackend.LibUsb||!beforeInstance.Equals(nodes[0].Instance,StringComparison.OrdinalIgnoreCase))
+                throw new IOException("После смены драйвера не подтверждён тот же PnP-узел libusb.");
+            reboundNode=nodes[0];
             nodeSnapshot=NodeKey(nodes);usbState=RecoveryHints.Classify(nodes);
-            if(loadedRamChoice!=null)loadedRamNode=nodeSnapshot;
             usbMode="Loader";cliUsbPlugCandidate=wasPlugCandidate;
             Append("libusb подтверждён. Продолжаю автоматическую проверку RAM без повторной загрузки Loader.\r\n");
         }
@@ -37,11 +48,24 @@ internal sealed partial class MainWindow
             Directory.CreateDirectory(temp);
             using var session=await OpenReadTransport(temp,activeBackend,false,true);
             var identity=await session.Identity();
-            if(!DeviceDiagnostic.Same(expected,identity)||!DeviceDiagnostic.CanRead(identity))
-                throw new IOException("USB-цель, Flash ID или Direct LBA не подтверждены.");
             var currentNodes=await Task.Run(WindowsUsbInventory.Scan);
             if(ReadTransportSelector.Select(currentNodes)!=session.Backend)throw new IOException("Драйвер изменился во время RAM-диагностики.");
+            bool same;
+            if(reboundNode!=null)
+            {
+                ReadTransportSelector.CheckNode(reboundNode,currentNodes);
+                same=DeviceDiagnostic.SameAfterDriverRebind(expected,identity,beforeInstance!,currentNodes[0].Instance);
+            }
+            else same=DeviceDiagnostic.Same(expected,identity);
+            if(!same||!DeviceDiagnostic.CanRead(identity))
+                throw new IOException("USB-цель, Flash ID или Direct LBA не подтверждены.");
             nodeSnapshot=NodeKey(currentNodes);activeBackend=session.Backend;usbState=RecoveryHints.Classify(currentNodes);
+            if(reboundNode!=null)
+            {
+                if(carryRamAssociation)loadedRamNode=nodeSnapshot;
+                else loadedRamChoice=null;
+                Append("PnP-узел и Flash identity совпали после смены транспорта.\r\n");
+            }
             preparedIdentity=identity;connectionReady=true;usbMode=session.Mode;
             usbStatus.Text="USB: RK3308 / "+session.Mode+" ("+session.Backend+")";
             if(session is not IReadMethodTransport methods||session is not IRamReadLimitAccess ram)
@@ -126,16 +150,16 @@ internal sealed partial class MainWindow
                 beforeCrossImage.AsSpan().SequenceEqual(beforeCrossLba);
             bool overlapBefore=ReadComparison.OverlapMatches(
                 new ReadProbeSample(boundary,beforeImage),new ReadProbeSample(crossing,beforeCrossImage));
+            if(!repeatStableBefore||!methodsAgreeBefore||!overlapBefore)
+            {
+                suspectMemory=true;
+                throw new IOException("До патча повторные чтения, методы IMAGE/LBA или перекрывающиеся диапазоны не согласованы. Изменение RAM запрещено.");
+            }
             if(!ccBefore)
             {
                 Append($"На границе 32 МиБ CC-секторы: IMAGE={ccBeforeImage}/{boundary.Sectors}, LBA={ccBeforeLba}/{boundary.Sectors}. RAM не изменялась.\r\n");
                 SetOutcome("Патч не применяется: исходная выборка не подтверждает полное заполнение 0xCC.");
                 ShowJournal(true);return;
-            }
-            if(!repeatStableBefore||!methodsAgreeBefore||!overlapBefore)
-            {
-                suspectMemory=true;
-                throw new IOException("До патча повторные чтения, методы IMAGE/LBA или перекрывающиеся диапазоны не согласованы. Изменение RAM запрещено.");
             }
             if(!DeviceDiagnostic.Same(identity,await session.Identity()))
                 throw new IOException("USB-цель изменилась перед RAM-патчем.");
