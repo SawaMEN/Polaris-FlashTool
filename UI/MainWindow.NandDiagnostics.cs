@@ -39,10 +39,10 @@ internal sealed partial class MainWindow
             var identity=await session.Identity();
             if(!DeviceDiagnostic.Same(expected,identity)||!DeviceDiagnostic.CanRead(identity))
                 throw new IOException("USB-цель, Flash ID или Direct LBA не подтверждены.");
-            preparedIdentity=identity;connectionReady=true;usbMode=session.Mode;
             var currentNodes=await Task.Run(WindowsUsbInventory.Scan);
             if(ReadTransportSelector.Select(currentNodes)!=session.Backend)throw new IOException("Драйвер изменился во время RAM-диагностики.");
             nodeSnapshot=NodeKey(currentNodes);activeBackend=session.Backend;usbState=RecoveryHints.Classify(currentNodes);
+            preparedIdentity=identity;connectionReady=true;usbMode=session.Mode;
             usbStatus.Text="USB: RK3308 / "+session.Mode+" ("+session.Backend+")";
             if(session is not IReadMethodTransport methods||session is not IRamReadLimitAccess ram)
                 throw new IOException("Транспорт не поддерживает изолированную RAM-диагностику.");
