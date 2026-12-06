@@ -63,7 +63,11 @@ internal static class FileAnalysis
             case InputKind.SquashFs:
                 format="SquashFS";text.AppendLine("Сигнатура hsqs обнаружена. Файловая система не проверена полностью.");break;
             case InputKind.Ext:
-                format="EXT (предположительно)";text.AppendLine("Обнаружена сигнатура суперблока EXT. Версия и целостность не подтверждены.");break;
+                format="EXT";
+                long cc=RawImageGuard.TrailingCc(stream);
+                long available=cc>=RawImageGuard.PaddingThreshold?stream.Length-cc:stream.Length;
+                text.AppendLine(ExtMetadata.Inspect(stream,0,available,stream.Length)??"Суперблок EXT не подтверждён.");
+                break;
             case InputKind.Zip:
                 format="ZIP";text.AppendLine("Архив не является RAW-образом. Донорские плагины подключаются через раздел «Прошивки и плагины».");break;
             case InputKind.Gzip:
@@ -83,7 +87,12 @@ internal static class FileAnalysis
                 {
                     var gpt=await PartitionLayout.AssessGpt(sectors,Read);text.AppendLine(gpt.Detail);
                     if(gpt.State==GptState.Agreed&&trailing<RawImageGuard.PaddingThreshold&&!path.EndsWith(".partial",StringComparison.OrdinalIgnoreCase))action=FileAction.SplitGpt;
-                    else if(gpt.State is GptState.Agreed or GptState.SingleCopy){action=FileAction.ExportDiagnostic;text.AppendLine(DiagnosticDump.Summary(await DiagnosticDump.Inspect(stream)));}
+                    else if(gpt.State is GptState.Agreed or GptState.SingleCopy)action=FileAction.ExportDiagnostic;
+                    if(gpt.State is GptState.Agreed or GptState.SingleCopy)
+                    {
+                        var layout=await DiagnosticDump.Inspect(stream);
+                        text.AppendLine(DiagnosticDump.Summary(layout)+DiagnosticDump.FilesystemSummary(stream,layout));
+                    }
                 }
                 stream.Position=0;
                 if(stream.Length>=2048)

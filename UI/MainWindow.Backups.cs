@@ -99,7 +99,7 @@ internal sealed partial class MainWindow
             suspectMemory=true;stopRead.Enabled=false;
             Append("Два прохода совпали, но обнаружен заполнитель CC. Сохраняем доступные части для диагностики.\r\n");
             try{Append(await Task.Run(()=>DiagnosticDump.Export(Path.Combine(dir,"full-dump.img.partial"),Path.Combine(dir,"diagnostic-parts"),s=>Append(s+"\r\n")))+"\r\n");}
-            catch(Exception e) when(e is IOException or UnauthorizedAccessException){Append("Диагностическое извлечение недоступно: "+e.Message+"\r\n");}
+            catch(Exception e) when(e is IOException or InvalidDataException or UnauthorizedAccessException){Append("Диагностическое извлечение недоступно: "+e.Message+"\r\n");}
             SetOutcome("Чтение завершено, дамп непригоден для записи. Сохранён .partial.");ShowJournal(true);return;
         }
         finally

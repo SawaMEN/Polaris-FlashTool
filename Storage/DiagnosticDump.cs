@@ -40,6 +40,16 @@ internal static class DiagnosticDump
         b.AppendLine("Диапазон до хвоста не означает проверенную файловую систему или пригодность для записи.");
         return b.ToString();
     }
+    internal static string FilesystemSummary(Stream input,DiagnosticLayout layout)
+    {
+        var b=new StringBuilder();
+        foreach(var p in layout.Parts)
+        {
+            string? detail=ExtMetadata.Inspect(input,p.Offset,p.Available,p.Declared);
+            if(detail!=null)b.AppendLine("\r\n"+p.Part.Name+": "+detail);
+        }
+        return b.ToString();
+    }
     internal static async Task<string> Export(string path,string output,Action<string>? progress=null)
     {
         using var input=new FileStream(path,FileMode.Open,FileAccess.Read,FileShare.Read,128*1024,FileOptions.SequentialScan);
@@ -75,9 +85,10 @@ internal static class DiagnosticDump
                 progress?.Invoke($"Диагностические разделы: {++index}/{layout.Parts.Count}; осталось {layout.Parts.Count-index}");
             }
             File.WriteAllText(Path.Combine(staging,"diagnostic-only.json"),JsonSerializer.Serialize(new{status="diagnostic-only-not-for-flash",source=Path.GetFileName(path),gpt=layout.State.ToString(),sourceBytes=layout.Length,prefixBytes=layout.Prefix,entries=records},new JsonSerializerOptions{WriteIndented=true}));
-            File.WriteAllText(Path.Combine(staging,"README.txt"),Summary(layout)+"\r\nНЕ ПРОШИВАТЬ. Части файла не дополняются нулями или CC. Это не recovery package, не backup-info и не capture-layout.");
+            string report=Summary(layout)+FilesystemSummary(input,layout);
+            File.WriteAllText(Path.Combine(staging,"README.txt"),report+"\r\nНЕ ПРОШИВАТЬ. Части файла не дополняются нулями или CC. Это не recovery package, не backup-info и не capture-layout.");
             Directory.Move(staging,output);
-            return Summary(layout)+"\r\nДиагностические файлы: "+output;
+            return report+"\r\nДиагностические файлы: "+output;
         }
         catch{try{Directory.Delete(staging,true);}catch(IOException){}catch(UnauthorizedAccessException){}throw;}
     }

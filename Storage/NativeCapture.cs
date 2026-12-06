@@ -147,6 +147,14 @@ internal static class NativeCapture
                 catch(OperationCanceledException){rejected=true;}
                 if(!rejected||File.Exists(Path.Combine(dir,"full-dump.img")))throw new Exception("Unverified capture published.");
             }
+            string padded=Dir("padded");
+            bool rejectedPadding=false;int reads=0;
+            try
+            {
+                Run(padded,4096,(a,n)=>{reads++;var data=Read(a,n);if(a>=2048)Array.Fill(data,(byte)0xcc);return data;},()=>{},()=>false,NoProgress,NoJournal);
+            }
+            catch(SuspectPaddingException){rejectedPadding=true;}
+            if(!rejectedPadding||reads!=64||File.Exists(Path.Combine(padded,"full-dump.img"))||new FileInfo(Path.Combine(padded,"full-dump.img.partial")).Length!=4096L*512)throw new Exception("Padded diagnostic capture");
             calls=0;
             Reject("mismatch",(a,n)=>{var b=Read(a,n);if(++calls==4)b[0]^=1;return b;},()=>{},()=>false);
             Reject("short",(a,n)=>new byte[1],()=>{},()=>false);
