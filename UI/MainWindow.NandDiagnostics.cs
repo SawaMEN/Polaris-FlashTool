@@ -100,32 +100,44 @@ internal sealed partial class MainWindow
             {
                 byte[] image=await methods.Read(boundary.Lba,boundary.Sectors,0);
                 byte[] lba=await methods.Read(boundary.Lba,boundary.Sectors,1);
-                if(!image.AsSpan().SequenceEqual(lba)||ReadComparison.CcSectors(image)>0)
+                if(!image.AsSpan().SequenceEqual(lba)||ReadComparison.CcSectors(image)>0||
+                    !DeviceDiagnostic.Same(identity,await session.Identity()))
                     throw new IOException("RAM limit уже равен ёмкости, но контрольное чтение за границей 32 МиБ не подтверждено.");
-                SetOutcome("RAM limit уже равен ёмкости; IMAGE/LBA подтвердили чтение на границе.");
+                SetOutcome("RAM limit уже равен ёмкости; IMAGE/LBA подтвердили чтение без CC на границе.");
                 ShowJournal(true);return;
             }
             byte[] beforeImage=await methods.Read(boundary.Lba,boundary.Sectors,0);
+            byte[] beforeImageRepeat=await methods.Read(boundary.Lba,boundary.Sectors,0);
             byte[] beforeLba=await methods.Read(boundary.Lba,boundary.Sectors,1);
+            byte[] beforeLbaRepeat=await methods.Read(boundary.Lba,boundary.Sectors,1);
             byte[] beforeCrossImage=await methods.Read(crossing.Lba,crossing.Sectors,0);
             byte[] beforeCrossLba=await methods.Read(crossing.Lba,crossing.Sectors,1);
-            if(beforeImage.Length!=boundary.Sectors*512L||beforeLba.Length!=beforeImage.Length||
+            if(beforeImage.Length!=boundary.Sectors*512L||beforeImageRepeat.Length!=beforeImage.Length||
+                beforeLba.Length!=beforeImage.Length||beforeLbaRepeat.Length!=beforeImage.Length||
                 beforeCrossImage.Length!=crossing.Sectors*512L||beforeCrossLba.Length!=beforeCrossImage.Length)
                 throw new IOException("Неполная контрольная выборка до RAM-патча.");
-            bool ccBefore=ReadComparison.CcSectors(beforeImage)==boundary.Sectors&&
-                ReadComparison.CcSectors(beforeLba)==boundary.Sectors;
+            uint ccBeforeImage=ReadComparison.CcSectors(beforeImage),ccBeforeLba=ReadComparison.CcSectors(beforeLba);
+            bool ccBefore=ccBeforeImage==boundary.Sectors&&ccBeforeLba==boundary.Sectors;
+            if(ccBeforeImage>0||ccBeforeLba>0)suspectMemory=true;
+            bool repeatStableBefore=beforeImage.AsSpan().SequenceEqual(beforeImageRepeat)&&
+                beforeLba.AsSpan().SequenceEqual(beforeLbaRepeat);
             bool methodsAgreeBefore=beforeImage.AsSpan().SequenceEqual(beforeLba)&&
                 beforeCrossImage.AsSpan().SequenceEqual(beforeCrossLba);
             bool overlapBefore=ReadComparison.OverlapMatches(
                 new ReadProbeSample(boundary,beforeImage),new ReadProbeSample(crossing,beforeCrossImage));
             if(!ccBefore)
             {
-                Append("На LBA 65536 сейчас нет полного заполнения CC. RAM не изменялась.\r\n");
-                SetOutcome("Патч не требуется: исходная выборка не подтверждает ограничение 32 МиБ.");
+                Append($"На границе 32 МиБ CC-секторы: IMAGE={ccBeforeImage}/{boundary.Sectors}, LBA={ccBeforeLba}/{boundary.Sectors}. RAM не изменялась.\r\n");
+                SetOutcome("Патч не применяется: исходная выборка не подтверждает полное заполнение 0xCC.");
                 ShowJournal(true);return;
             }
-            if(!methodsAgreeBefore||!overlapBefore)
-                throw new IOException("До патча методы IMAGE/LBA или перекрывающиеся диапазоны не согласованы. Изменение RAM запрещено.");
+            if(!repeatStableBefore||!methodsAgreeBefore||!overlapBefore)
+            {
+                suspectMemory=true;
+                throw new IOException("До патча повторные чтения, методы IMAGE/LBA или перекрывающиеся диапазоны не согласованы. Изменение RAM запрещено.");
+            }
+            if(!DeviceDiagnostic.Same(identity,await session.Identity()))
+                throw new IOException("USB-цель изменилась перед RAM-патчем.");
 
             Append("Исходная проверка: 0xCC на границе подтверждён обоими методами. Изменяю только RAM read-limit.\r\n");
             bool patchApplied=false;
