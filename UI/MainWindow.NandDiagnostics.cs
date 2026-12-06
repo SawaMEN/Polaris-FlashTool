@@ -17,9 +17,14 @@ internal sealed partial class MainWindow
 
         if(activeBackend==ReadBackend.RockchipCli)
         {
-            Append("Для проверки живой RAM требуется нативный USB bulk. Переключаю текущий RK3308 на встроенный libusb-драйвер; возможен запрос UAC.\r\n");
-            await PrepareConnectionCore(false,expected,preferLibUsb:true);
-            expected=preparedIdentity??throw new IOException("После смены драйвера подключение не подтверждено.");
+            Append("Для проверки живой RAM требуется нативный USB bulk. Переключаю только текущий RK3308 на встроенный libusb-драйвер; возможен запрос UAC.\r\n");
+            var nodes=await Task.Run(WindowsUsbInventory.Scan);
+            nodes=await EnsureLibUsbDriver(nodes);
+            activeBackend=ReadTransportSelector.Select(nodes);
+            if(activeBackend!=ReadBackend.LibUsb)throw new IOException("Windows не подтвердила libusb после смены драйвера.");
+            nodeSnapshot=NodeKey(nodes);usbState=RecoveryHints.Classify(nodes);
+            usbMode="Loader";cliUsbPlugCandidate=false;
+            Append("libusb подтверждён. Продолжаю автоматическую проверку RAM без повторной загрузки Loader.\r\n");
         }
         if(activeBackend is not (ReadBackend.WinUsb or ReadBackend.LibUsb))
             throw new IOException("Для RAM-диагностики нужен WinUSB или libusb. NAND CLI-запись не используется.");
@@ -32,6 +37,11 @@ internal sealed partial class MainWindow
             var identity=await session.Identity();
             if(!DeviceDiagnostic.Same(expected,identity)||!DeviceDiagnostic.CanRead(identity))
                 throw new IOException("USB-цель, Flash ID или Direct LBA не подтверждены.");
+            preparedIdentity=identity;connectionReady=true;usbMode=session.Mode;
+            var currentNodes=await Task.Run(WindowsUsbInventory.Scan);
+            if(ReadTransportSelector.Select(currentNodes)!=session.Backend)throw new IOException("Драйвер изменился во время RAM-диагностики.");
+            nodeSnapshot=NodeKey(currentNodes);activeBackend=session.Backend;usbState=RecoveryHints.Classify(currentNodes);
+            usbStatus.Text="USB: RK3308 / "+session.Mode+" ("+session.Backend+")";
             if(session is not IReadMethodTransport methods||session is not IRamReadLimitAccess ram)
                 throw new IOException("Транспорт не поддерживает изолированную RAM-диагностику.");
 
