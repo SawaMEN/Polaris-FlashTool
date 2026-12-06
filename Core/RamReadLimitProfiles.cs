@@ -1,3 +1,5 @@
+using System.Buffers.Binary;
+
 namespace PolarisFlashTool;
 
 internal sealed record RamReadLimitProfile(
@@ -64,6 +66,24 @@ internal static class RamReadLimitProfiles
         (match.AlreadyExpanded?"; лимит уже соответствует ёмкости.":$"; требуется расширение 0x{match.CurrentLimit:X8} → 0x{match.Capacity:X8}.")+
         "\r\nИсточник: "+match.Profile.Source+"\r\n"+match.Profile.Scope;
 
+    sealed class FakeRam(RamReadLimitProfile profile):IRamReadLimitAccess
+    {
+        public Task<byte[]> ReadRam(uint address,int length)
+        {
+            byte[] data=address switch
+            {
+                var a when a==profile.Check1Address=>(byte[])profile.Check1.Clone(),
+                var a when a==profile.Check2Address=>(byte[])profile.Check2.Clone(),
+                var a when a==profile.LimitAddress=>UInt32(profile.OriginalLimit),
+                _=>throw new IOException("Unexpected RAM profile probe address.")
+            };
+            if(data.Length!=length)throw new IOException("Unexpected RAM profile probe length.");
+            return Task.FromResult(data);
+        }
+        public Task PatchReadLimit(uint expected,uint replacement)=>throw new IOException("Self-test must not patch RAM.");
+        static byte[] UInt32(uint value){byte[] b=new byte[4];BinaryPrimitives.WriteUInt32LittleEndian(b,value);return b;}
+    }
+
     internal static void SelfTest()
     {
         var p=Rk3308UsbPlugV13;
@@ -74,5 +94,8 @@ internal static class RamReadLimitProfiles
             throw new Exception("RAM read-limit fingerprint policy");
         byte[] changed=(byte[])p.Check2.Clone();changed[0]^=1;
         if(Detect(p.Check1,changed,Boundary,950272)!=null)throw new Exception("RAM profile accepted mismatched code");
+        var probed=Probe(new FakeRam(p),950272).GetAwaiter().GetResult();
+        if(probed.Match==null||probed.Probes.Count!=1||probed.Probes[0].CurrentLimit!=Boundary)
+            throw new Exception("Dynamic RAM profile registry probe");
     }
 }
