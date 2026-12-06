@@ -29,6 +29,8 @@ internal sealed partial class MainWindow
         nodeSnapshot=NodeKey(after);autoProbedNode=nodeSnapshot;
         usbState=RecoveryHints.Classify(after);
         activeBackend=usbState==RecoveryHints.UsbState.Ready?ReadTransportSelector.Select(after):null;
+        activeDriverService=after[0].Service;
+        if(displayedRamNode!=nodeSnapshot){displayedRamChoice=null;displayedRamNode=null;}
         return after;
     }
     async Task ManageUsbDrivers()

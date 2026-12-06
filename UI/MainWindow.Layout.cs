@@ -28,7 +28,7 @@ internal sealed partial class MainWindow
     readonly CheckBox automaticConnection=new(){Text="Подключаться автоматически",AutoSize=true,Checked=true};
     readonly Label actualDriver=new(){AutoSize=true},actualLoader=new(){AutoSize=true},modelDetection=new(){AutoSize=true};
     readonly List<ComboBox> taskSelectors=new();
-    string? autoDriverAttemptedInstance,modelProbeInstance;
+    string? autoDriverAttemptedInstance,modelProbeInstance,autoDetectedModel;
     string? activeDriverService;
     LoaderChoice? displayedRamChoice;
     string? displayedRamNode;
@@ -54,8 +54,7 @@ internal sealed partial class MainWindow
     string? autoProbedNode;
     bool autoRamAttempted; // reset only after observed physical absence; no unattended loader retries
     bool boundaryReadLimitDetected;
-    bool autoRepairOffered;
-    // Keep write operations blocked after any attempted volatile patch for
+     // Keep write operations blocked after any attempted volatile patch for
     // the lifetime of the program. A new short probe cannot prove full NAND.
     bool ramRepairWriteLock;
     LoaderChoice? AutomaticLoaderChoice()=>operationLoaderOverride??LoaderCatalog.NextAutomatic(modelSelect.SelectedItem as string,localForumLoader!=null,rejectedAutomaticLoaders);
@@ -336,6 +335,7 @@ internal sealed partial class MainWindow
             "Активный Loader: не подтверждён";
         if(connectedTasks!=null)connectedTasks.Visible=canOperate;
         modelDetection.Text=modelSelected?"Модель: "+model:"Модель: выберите по наклейке, если USB не сообщает название.";
+        if(modelSelected&&autoDetectedModel==model)modelDetection.Text+=" (по имени USB, проверьте наклейку)";
         deviceSummary.Text=canOperate?(suspectMemory?"Подключено • подозрительные данные NAND":"Подключено • пробное чтение успешно"):
             driverReady?(cliUsbPlugCandidate?"USB plug обнаружен":usbMode=="MaskROM"?"Устройство найдено • требуется временный Loader":"Устройство найдено • проверка подключения"):
             usbState==RecoveryHints.UsbState.Multiple?"Отключите лишние устройства":"Подключите пылесос через USB";
@@ -407,7 +407,11 @@ internal sealed partial class MainWindow
             }
             usbState=RecoveryHints.Classify(nodes);
             if(usbState==RecoveryHints.UsbState.Missing)
-            {autoRamAttempted=false;autoRepairOffered=false;autoDriverAttemptedInstance=null;modelProbeInstance=null;}
+            {
+                autoRamAttempted=false;autoDriverAttemptedInstance=null;modelProbeInstance=null;
+                if(autoDetectedModel!=null&&modelSelect.SelectedItem as string==autoDetectedModel)
+                {autoDetectedModel=null;modelSelect.SelectedIndex=-1;}
+            }
             activeDriverService=nodes.Count==1?nodes[0].Service:null;
             activeBackend=usbState==RecoveryHints.UsbState.Ready?ReadTransportSelector.Select(nodes):null;
             // A model name explicitly exposed by the USB device is a hint, not
@@ -419,7 +423,7 @@ internal sealed partial class MainWindow
                 if(!busy&&detailed.Count==1&&NodeKey(detailed)==key&&modelSelect.SelectedIndex<0)
                 {
                     string? detected=Models.FromExplicitUsbName(detailed[0].Description);
-                    if(detected!=null){modelSelect.SelectedItem=detected;Append("Модель по явному имени USB: "+detected+". Проверьте наклейку корпуса перед записью.\r\n");}
+                    if(detected!=null){modelSelect.SelectedItem=detected;autoDetectedModel=detected;Append("Модель по явному имени USB: "+detected+". Проверьте наклейку корпуса перед записью.\r\n");}
                 }
             }
             if(stagedDriver==null&&usbState==RecoveryHints.UsbState.Missing)
@@ -862,6 +866,7 @@ internal sealed partial class MainWindow
         transportSummary.ForeColor=Muted;flashSummary.ForeColor=Muted;connect.Controls.Add(transportSummary);connect.Controls.Add(flashSummary);
         nextStep.ForeColor=Muted;connect.Controls.Add(nextStep);connect.Controls.Add(stageProgress);
         actualDriver.ForeColor=Muted;actualLoader.ForeColor=Muted;modelDetection.ForeColor=Muted;
+        driverStage.ForeColor=Muted;connect.Controls.Add(driverStage);
         connect.Controls.Add(modelDetection);connect.Controls.Add(actualDriver);connect.Controls.Add(actualLoader);
         var settings=Card(home,"Подключение","Автоматический режим сохраняет работающий драйвер и подбирает Loader для выбранной модели. Ручной выбор применяется по кнопке; для смены Loader нужен исходный MaskROM.");
         settings.Controls.Add(automaticConnection);
@@ -904,8 +909,9 @@ internal sealed partial class MainWindow
             loaderSelect.Enabled=!autoLoaderSelect.Checked&&!busy;autoProbedNode=null;InvalidateUsb();UpdateLoaderStatus();RefreshActionState();
         };
         modelSelect.SelectedIndexChanged+=(_,_)=>{
+            autoDetectedModel=null;
             loadedRamChoice=null;loadedRamNode=null;loadedRamUsbPlug=false;displayedRamChoice=null;displayedRamNode=null;ramLoaderTransferConfirmed=false;autoProbedNode=null;lastAdvice=null;
-            rejectedAutomaticLoaders.Clear();rejectedAutomaticInstance=null;autoRepairOffered=false;boundaryReadLimitDetected=false;
+            rejectedAutomaticLoaders.Clear();rejectedAutomaticInstance=null;boundaryReadLimitDetected=false;
             confirmed.Checked=false;capacity.Clear();start.Text="0x0";count.Clear();InvalidateUsb();
             if(autoLoaderSelect.Checked||((loaderSelect.SelectedItem as LoaderChoice)?.RejectedOn5003==true&&(modelSelect.SelectedItem as string)=="PVCR 5003"))
             {
