@@ -25,9 +25,10 @@ internal sealed partial class MainWindow
     bool pollRunning,uiReady;
     string? autoProbedNode;
     bool autoRamAttempted; // reset only after observed physical absence; no unattended loader retries
+    LoaderChoice? AutomaticLoaderChoice()=>LoaderCatalog.NextAutomatic(modelSelect.SelectedItem as string,localForumLoader!=null,failedAutomaticLoaders);
     bool KnownRamReadPath()=>localForumLoader!=null&&LoaderCatalog.KnownRamReadPath(
         modelSelect.SelectedItem as string,
-        autoLoaderSelect.Checked?LoaderCatalog.Recommended(modelSelect.SelectedItem as string,localForumLoader!=null):loaderSelect.SelectedItem as LoaderChoice,
+        autoLoaderSelect.Checked?AutomaticLoaderChoice():loaderSelect.SelectedItem as LoaderChoice,
         activeBackend);
     bool operationOutcomeSet;
     bool? stagedDriver;
@@ -45,13 +46,15 @@ internal sealed partial class MainWindow
     void UpdateLoaderStatus()
     {
         string? model=modelSelect.SelectedItem as string;
-        var choice=autoLoaderSelect.Checked?LoaderCatalog.Recommended(model,localForumLoader!=null):loaderSelect.SelectedItem as LoaderChoice;
+        var choice=autoLoaderSelect.Checked?AutomaticLoaderChoice():loaderSelect.SelectedItem as LoaderChoice;
         loaderSelect.Enabled=!autoLoaderSelect.Checked&&!busy;
-        string detail=choice==LoaderCatalog.ForumCandidate
-            ?(model=="PVCR 5001"?"2.11.143 • проверены подключение и выборочное чтение":"2.11.143 • кандидат, не подтверждён для этой модели")
-            :model=="PVCR 5001"&&localForumLoader==null
-                ?"2.11.143 отсутствует; выбран 2.06.136"
-                :choice?.Label??"Loader не выбран";
+        string detail=choice==null
+            ?"все подтверждённые кандидаты уже проверены и отклонены; для эксперимента включите ручной режим"
+            :choice==LoaderCatalog.ForumCandidate
+                ?"2.11.143 • проверены подключение и выборочное чтение; после отказа будет выбран следующий кандидат"
+                :model=="PVCR 5001"&&localForumLoader==null
+                    ?"2.11.143 отсутствует; выбран 2.06.136"
+                    :choice.Label;
         loaderStatus.Text=(autoLoaderSelect.Checked?"Автовыбор: ":"Ручной выбор: ")+detail;
     }
     void DiscoverForumLoader()
@@ -287,8 +290,8 @@ internal sealed partial class MainWindow
             };
             connection.ForeColor=usbState==RecoveryHints.UsbState.Ready?Color.FromArgb(20,117,84):Muted;
             // Once per observed USB snapshot: auto-prepare an existing read-capable plug,
-            // or the exact previously exercised PVCR 5001 RAM/CLI path. No driver install,
-            // alternate-loader retry, permanent write or automatic capture.
+            // the known PVCR 5001 path, or a next model-approved candidate after a fresh
+            // MaskROM re-entry. Unverified fallbacks still require confirmation.
             if(!connectionReady&&usbState==RecoveryHints.UsbState.Ready&&autoProbedNode!=key&&!cliQuarantined&&!readStopRequested)
             {
                 autoProbedNode=key;busy=true;EnableInputs(false);
@@ -298,7 +301,8 @@ internal sealed partial class MainWindow
                     if(modelSelect.SelectedItem is string)
                     {
                         bool existing=CliBootState.CanRead(usbMode,cliUsbPlugCandidate);
-                        bool knownRam=usbMode=="MaskROM"&&!cliUsbPlugCandidate&&!autoRamAttempted&&KnownRamReadPath();
+                        bool fallbackPending=autoLoaderSelect.Checked&&AutomaticLoaderChoice()!=null&&failedAutomaticLoaders.Count>0;
+                        bool knownRam=usbMode=="MaskROM"&&!cliUsbPlugCandidate&&!autoRamAttempted&&(KnownRamReadPath()||fallbackPending);
                         if(existing||knownRam)
                         {
                             if(knownRam)autoRamAttempted=true;
@@ -589,14 +593,15 @@ internal sealed partial class MainWindow
         // No redundant arbitrary image input: writes use reviewed packages only.
         loaderSelect.SelectedIndexChanged+=(_,_)=>{confirmed.Checked=false;InvalidateUsb();UpdateLoaderStatus();};
         autoLoaderSelect.CheckedChanged+=(_,_)=>{
-            if(autoLoaderSelect.Checked)loaderSelect.SelectedItem=LoaderCatalog.Recommended(modelSelect.SelectedItem as string,localForumLoader!=null);
+            if(autoLoaderSelect.Checked)loaderSelect.SelectedItem=AutomaticLoaderChoice();
             loaderSelect.Enabled=!autoLoaderSelect.Checked&&!busy;InvalidateUsb();UpdateLoaderStatus();RefreshActionState();
         };
         modelSelect.SelectedIndexChanged+=(_,_)=>{
             loadedRamChoice=null;loadedRamNode=null;loadedRamUsbPlug=false;ramLoaderTransferConfirmed=false;autoProbedNode=null;lastAdvice=null;
+            failedAutomaticLoaders.Clear();
             confirmed.Checked=false;capacity.Clear();start.Text="0x0";count.Clear();InvalidateUsb();
-            if(autoLoaderSelect.Checked||(loaderSelect.SelectedItem as LoaderChoice)?.RejectedOn5003==true&&modelSelect.SelectedItem as string=="PVCR 5003")
-                loaderSelect.SelectedItem=LoaderCatalog.Recommended(modelSelect.SelectedItem as string,localForumLoader!=null);
+            if(autoLoaderSelect.Checked||((loaderSelect.SelectedItem as LoaderChoice)?.RejectedOn5003==true&&(modelSelect.SelectedItem as string)=="PVCR 5003"))
+                loaderSelect.SelectedItem=AutomaticLoaderChoice();
             UpdateLoaderStatus();RefreshActionState();
         };
         foreach(var t in new[]{start,capacity})t.TextChanged+=(_,_)=>confirmed.Checked=false;
