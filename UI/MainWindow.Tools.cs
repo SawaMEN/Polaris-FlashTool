@@ -4,18 +4,10 @@ internal sealed partial class MainWindow
 {
     void BuildTools()
     {
-        var setup=Page("Подключение","Обычное подключение выполняется автоматически; ручные параметры нужны только для диагностики.");
-        var driver=Card(setup,"USB-драйвер");
-        driverStage.Font=new Font("Segoe UI",11,FontStyle.Bold);driver.Controls.Add(driverStage);driver.Controls.Add(connection);driver.Controls.Add(usbStatus);
-        driverAction=Primary("Установить драйвер",InstallDriverStage);var driverRow=CardActions(driver);driverRow.Controls.Add(driverAction);
-        connectAction=ForModel(Primary("Подключиться",ConnectStage));driverRow.Controls.Add(connectAction);
-        driverRow.Controls.Add(Make("Управление драйверами",ManageUsbDrivers));
-        driverRow.Controls.Add(Make("Инструкция подключения",ConnectionHelp));
-        var loaderCard=Card(setup,"Временный Loader","Автоматический выбор рекомендуется. Изменение действует только при следующем входе в исходный MaskROM.");
-        loaderCard.Controls.Add(loaderStatus);
-        loaderSelect.Width=300;loaderSelect.Items.AddRange(LoaderCatalog.Choices.Cast<object>().ToArray());loaderSelect.SelectedIndex=0;
-        loaderCard.Controls.Add(autoLoaderSelect);loaderCard.Controls.Add(loaderSelect);
-        var usb=CardActions(loaderCard);
+        var setup=Page("Подключение","Основные параметры драйвера и Loader находятся на главной. Здесь — обслуживание и расширенная диагностика USB.");
+        var main=Card(setup,"Настройки подключения","Изменить драйвер, автоматический режим или Loader можно без переходов в другие диалоги.");
+        CardActions(main).Controls.Add(Navigate("Открыть главную",0));
+        var usb=CardActions(Card(setup,"Обслуживание Loader"));
         usb.Controls.Add(ForModel(Make("Подключить через libusb",AutoConnectLibUsb)));
         usb.Controls.Add(Make("Импорт Loader 2.11.143",ImportForumLoader));
         usb.Controls.Add(ForModel(Make("Сравнить другой Loader или драйвер",CompareLoaderHelp)));
@@ -25,6 +17,7 @@ internal sealed partial class MainWindow
         connectionTests.Controls.Add(Make("Проверить режим USB plug",DetectUsbMode));
         connectionTests.Controls.Add(Make("Проверить компоненты программы",CheckRuntime));
         comLogAction=Make("Журнал контроллера USB",ExportComLog);connectionTests.Controls.Add(comLogAction);
+        CardActions(Card(setup,"Помощь")).Controls.Add(Make("Инструкция подключения",ConnectionHelp));
 
         var backup=Page("Резервные копии","");
         var save=Card(backup,"Создать резервную копию","Два независимых чтения, SHA-256, извлечение разделов при согласованной GPT.");
@@ -41,9 +34,10 @@ internal sealed partial class MainWindow
         var donorActions=CardActions(donorFlash);
         forceDonorAction=Destructive("Подготовить и прошить 6001 (8 разделов)",PrepareAndForceDonor6001);
         donorActions.Controls.Add(forceDonorAction);
+        var optionalDonor=CardActions(Card(recovery,"Другие способы записи","Пробная запись одного раздела или обычный строгий режим."));
         pilotDonorAction=DeviceButton("Пробная запись misc (128 КиБ)",PilotDonor6001Misc,ReadBackend.RockchipCli,recheck:false);
-        donorActions.Controls.Add(pilotDonorAction);
-        donorActions.Controls.Add(DeviceButton("Обычная запись 8 разделов (wlx)",FlashDonor6001To5001,ReadBackend.RockchipCli,recheck:false));
+        optionalDonor.Controls.Add(pilotDonorAction);
+        optionalDonor.Controls.Add(DeviceButton("Обычная запись 8 разделов (wlx)",FlashDonor6001To5001,ReadBackend.RockchipCli,recheck:false));
         var review=Card(recovery,"1. Проверка совместимости","Сопоставить устройство с проверенными данными. Только чтение.");
         CardActions(review).Controls.Add(DeviceButton("Проверить совместимость",CheckCompatibility,primary:true));
         var donor=Card(recovery,"Кандидат PVCR 6001 → 5001","Сообщается об успешном восстановлении через rkdeveloptool. Сравнить проверенный ZIP с исходным RAW, определить адреса и отличия. Только анализ, без записи.");

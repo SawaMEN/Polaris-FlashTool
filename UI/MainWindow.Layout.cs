@@ -24,6 +24,18 @@ internal sealed partial class MainWindow
     bool useDefaultBackupFolder=true;
     readonly CheckBox automaticFolder=new(){Text="Сохранять автоматически в папку резервных копий",AutoSize=true,Checked=true};
     LoaderChoice? operationLoaderOverride;
+    readonly ComboBox driverSelect=new(){DropDownStyle=ComboBoxStyle.DropDownList,Width=245};
+    readonly CheckBox automaticConnection=new(){Text="Подключаться автоматически",AutoSize=true,Checked=true};
+    readonly Label actualDriver=new(){AutoSize=true},actualLoader=new(){AutoSize=true},modelDetection=new(){AutoSize=true};
+    readonly List<ComboBox> taskSelectors=new();
+    string? autoDriverAttemptedInstance,modelProbeInstance;
+    string? activeDriverService;
+    LoaderChoice? displayedRamChoice;
+    string? displayedRamNode;
+    FlowLayoutPanel? connectedTasks;
+    string? RequestedDriver=>driverSelect.SelectedIndex>0?StagedUsbDriver.Services[driverSelect.SelectedIndex-1]:null;
+    static string ChooseDriver(WindowsUsbDevice node,string? requested)=>
+        requested??(node.Ready&&StagedUsbDriver.IsSupported(node.Service)?node.Service:"Rockusb");
      readonly Panel pageHost=new(){Dock=DockStyle.Fill,BackColor=Canvas};
     readonly List<FlowLayoutPanel> pages=new();
     readonly List<Button> navigation=new();
@@ -55,7 +67,7 @@ internal sealed partial class MainWindow
     bool? stagedDriver;
     readonly Label driverStage=new(){AutoSize=true}, deviceSummary=new(){AutoSize=true}, toolStage=new(){AutoSize=true};
     readonly Label stageProgress=new(){AutoSize=true};
-    Button? driverAction,connectAction;
+    Button? connectAction;
     FlowLayoutPanel? deviceActions;
     readonly Dictionary<Button,ReadBackend?> deviceButtons=new();
     static bool CanConnect(bool model,RecoveryHints.UsbState usb)=>model&&usb==RecoveryHints.UsbState.Ready;
@@ -214,6 +226,25 @@ internal sealed partial class MainWindow
         card.SizeChanged+=(_,_)=>row.MaximumSize=new Size(Math.Max(270,card.Width-32),0);
         card.Controls.Add(row);return row;
     }
+    // Keep the existing guarded action buttons, but show one chosen action
+    // per category. Disabled buttons remain disabled; no proxy bypasses Make/UseDevice.
+    void CompactActionRows(FlowLayoutPanel page)
+    {
+        foreach(var card in page.Controls.OfType<FlowLayoutPanel>().Where(x=>Equals(x.Tag,"card")))
+        foreach(var row in card.Controls.OfType<FlowLayoutPanel>())
+        {
+            var actions=row.Controls.OfType<Button>().ToArray();
+            if(actions.Length<3||actions.Length!=row.Controls.Count)continue;
+            var select=new ComboBox{DropDownStyle=ComboBoxStyle.DropDownList,Width=280,Margin=new Padding(0,8,8,4),
+                AccessibleName="Действие категории"};
+            select.Items.AddRange(actions.Select(x=>(object)x.Text).ToArray());
+            void Apply(){for(int i=0;i<actions.Length;i++)actions[i].Visible=i==select.SelectedIndex;}
+            select.SelectedIndexChanged+=(_,_)=>Apply();
+            row.Controls.Add(select);row.Controls.SetChildIndex(select,0);
+            taskSelectors.Add(select);select.SelectedIndex=0;
+            row.SizeChanged+=(_,_)=>select.Width=Math.Max(180,Math.Min(360,row.MaximumSize.Width-10));
+        }
+    }
     void Group(FlowLayoutPanel parent,string heading,params (string Title,Func<Task> Action)[] actions)
     {
         var row=CardActions(Card(parent,heading));
@@ -296,19 +327,26 @@ internal sealed partial class MainWindow
             usbState is RecoveryHints.UsbState.DriverError or RecoveryHints.UsbState.Unsupported?"Ошибка или неподдерживаемый драйвер":
             stagedDriver==true?"Пакет Rockusb найден • проверка после подключения":stagedDriver==false?"Пакет Rockusb не обнаружен":"Проверка драйвера…";
         driverStage.ForeColor=driverReady||usbState==RecoveryHints.UsbState.Missing&&stagedDriver==true?Color.FromArgb(20,117,84):Muted;
-        if(driverAction!=null)
-        {
-            driverAction.Visible=!driverReady;
-            driverAction.Enabled=!busy&&(usbState==RecoveryHints.UsbState.DriverMissing||usbState==RecoveryHints.UsbState.Missing&&stagedDriver!=true);
-            driverAction.Text="Установить драйвер";
-        }
+        actualDriver.Text=string.IsNullOrWhiteSpace(activeDriverService)?"Активный драйвер: не определён":
+            "Активный драйвер: "+DriverLabel(activeDriverService)+(driverReady?"":" (не готов)");
+        actualLoader.Text=displayedRamChoice!=null&&displayedRamNode==nodeSnapshot
+            ?"Активный Loader: "+displayedRamChoice.Label:
+            loadedRamChoice!=null&&loadedRamNode==nodeSnapshot?"Активный Loader: "+loadedRamChoice.Label:
+            CliBootState.CanRead(usbMode,cliUsbPlugCandidate)?"Активный Loader: уже запущен, версия не определена":
+            "Активный Loader: не подтверждён";
+        if(connectedTasks!=null)connectedTasks.Visible=canOperate;
+        modelDetection.Text=modelSelected?"Модель: "+model:"Модель: выберите по наклейке, если USB не сообщает название.";
         deviceSummary.Text=canOperate?(suspectMemory?"Подключено • подозрительные данные NAND":"Подключено • пробное чтение успешно"):
             driverReady?(cliUsbPlugCandidate?"USB plug обнаружен":usbMode=="MaskROM"?"Устройство найдено • требуется временный Loader":"Устройство найдено • проверка подключения"):
             usbState==RecoveryHints.UsbState.Multiple?"Отключите лишние устройства":"Подключите пылесос через USB";
         deviceSummary.ForeColor=canOperate?(suspectMemory?Color.DarkOrange:Color.FromArgb(20,117,84)):Muted;
         nextStep.Text=!string.IsNullOrWhiteSpace(lastAdvice)?lastAdvice:!modelSelected?"Выберите модель по наклейке корпуса.":
             !driverReady?"Сначала подготовьте драйвер и подключите один пылесос.":canOperate?(suspectMemory?"Обнаружен 0xCC. Сохраните карту чтения и журнал контроллера.":"Повторные выборки памяти совпадают."):"Нажмите «Подключиться». Программа проверит режим и доступ к памяти.";
-        if(connectAction!=null){connectAction.Enabled=!busy&&CanConnect(modelSelected,usbState);connectAction.Text=canOperate?"Проверить подключение снова":"Подключиться";}
+        if(connectAction!=null)
+        {
+            connectAction.Enabled=!busy&&modelSelected&&usbState is not (RecoveryHints.UsbState.Multiple or RecoveryHints.UsbState.Unknown);
+            connectAction.Text=canOperate?"Применить / переподключить":"Подключить / применить";
+        }
         toolStage.Text=canOperate?(suspectMemory?"Доступна диагностика и экспериментальное чтение. Восстановление заблокировано.":cliUsbPlugCandidate?"USB plug: чтение доступно, запись заблокирована.":has?"Доступны инструменты устройства.":"Чтение доступно. Проверенного пакета восстановления пока нет."):"Инструменты устройства откроются после подключения.";
         if(deviceActions!=null)deviceActions.Visible=canOperate;
         confirmed.Enabled=!busy&&canOperate&&activeBackend!=ReadBackend.LibUsb&&has&&!suspectMemory&&!cliUsbPlugCandidate&&preparedIdentity!=null&&DeviceDiagnostic.HasFullAddressing(preparedIdentity);
@@ -320,7 +358,7 @@ internal sealed partial class MainWindow
         if(prepareAction!=null)
         {
             prepareAction.Enabled=!busy&&modelSelected&&usbState is not (RecoveryHints.UsbState.Multiple or RecoveryHints.UsbState.Unknown);
-            prepareAction.Text=canOperate?"Проверить устройство":driverReady?"Подключить устройство":"Подготовить устройство";
+            prepareAction.Text=canOperate?"Применить / переподключить":"Подключить / применить";
         }
         // Do not present donor actions for another model or after a RAM patch.
         bool donorReady=!busy&&canOperate&&model=="PVCR 5001"&&activeBackend==ReadBackend.RockchipCli&&
@@ -328,11 +366,7 @@ internal sealed partial class MainWindow
             preparedIdentity!=null&&CliBootState.CanForceDonor6001(true,ReadBackend.RockchipCli,usbMode,cliUsbPlugCandidate,ramRepairWriteLock,loadedRamChoice,preparedIdentity);
         bool canPrepareDonor=!busy&&model=="PVCR 5001"&&!ramRepairWriteLock&&!donorWriteAttempted&&
             usbState is not (RecoveryHints.UsbState.Missing or RecoveryHints.UsbState.Multiple or RecoveryHints.UsbState.Unknown);
-        if(forceDonorAction!=null)
-        {
-            forceDonorAction.Enabled=canPrepareDonor;
-            forceDonorAction.Text=donorReady?"Принудительно прошить 6001 (8 разделов)":"Подготовить и прошить 6001 (8 разделов)";
-        }
+        if(forceDonorAction!=null)forceDonorAction.Enabled=canPrepareDonor;
         if(pilotDonorAction!=null)pilotDonorAction.Enabled=donorReady&&preparedIdentity!=null&&loadedRamChoice!=null&&
             CliBootState.CanPilotDonorMisc(true,ReadBackend.RockchipCli,usbMode,cliUsbPlugCandidate,ramRepairWriteLock,loadedRamChoice,preparedIdentity);
         donorAvailability.Text=donorReady?"Готово к проверке комплекта 6001 и подтверждению эксперимента.":
@@ -368,11 +402,26 @@ internal sealed partial class MainWindow
             {
                 if(loadedRamNode!=null&&!loadedRamNode.Equals(key,StringComparison.OrdinalIgnoreCase))
                 {loadedRamChoice=null;loadedRamNode=null;loadedRamUsbPlug=false;}
+                if(displayedRamNode!=key){displayedRamChoice=null;displayedRamNode=null;}
                 nodeSnapshot=key;autoProbedNode=null;lastAdvice=null;InvalidateUsb();confirmed.Checked=false;
             }
             usbState=RecoveryHints.Classify(nodes);
-            if(usbState==RecoveryHints.UsbState.Missing){autoRamAttempted=false;autoRepairOffered=false;}
+            if(usbState==RecoveryHints.UsbState.Missing)
+            {autoRamAttempted=false;autoRepairOffered=false;autoDriverAttemptedInstance=null;modelProbeInstance=null;}
+            activeDriverService=nodes.Count==1?nodes[0].Service:null;
             activeBackend=usbState==RecoveryHints.UsbState.Ready?ReadTransportSelector.Select(nodes):null;
+            // A model name explicitly exposed by the USB device is a hint, not
+            // a hardware identity. Generic Rockchip VID/PID/Flash ID never selects a model.
+            if(nodes.Count==1&&modelSelect.SelectedIndex<0&&modelProbeInstance!=nodes[0].Instance)
+            {
+                modelProbeInstance=nodes[0].Instance;
+                var detailed=await Task.Run(WindowsUsbInventory.Scan);
+                if(!busy&&detailed.Count==1&&NodeKey(detailed)==key&&modelSelect.SelectedIndex<0)
+                {
+                    string? detected=Models.FromExplicitUsbName(detailed[0].Description);
+                    if(detected!=null){modelSelect.SelectedItem=detected;Append("Модель по явному имени USB: "+detected+". Проверьте наклейку корпуса перед записью.\r\n");}
+                }
+            }
             if(stagedDriver==null&&usbState==RecoveryHints.UsbState.Missing)
                 stagedDriver=await Task.Run(()=>RockusbPackage.IsStaged(assets.DriverDirectory));
             if(busy||IsDisposed||Disposing)return;
@@ -388,30 +437,48 @@ internal sealed partial class MainWindow
                 _=>"Состояние USB неизвестно"
             };
             connection.ForeColor=usbState==RecoveryHints.UsbState.Ready?Color.FromArgb(20,117,84):Muted;
-            // Once per observed USB snapshot: auto-prepare an existing read-capable plug,
-            // the known PVCR 5001 path, or a next model-approved candidate after a fresh
-            // MaskROM re-entry. Unverified fallbacks still require confirmation.
-            if(!connectionReady&&usbState==RecoveryHints.UsbState.Ready&&autoProbedNode!=key&&!cliQuarantined&&!readStopRequested)
+            // Auto mode keeps a working supported driver; if absent, bind
+            // verified Rockusb once per attached device. No retry loop or NAND write.
+            if(automaticConnection.Checked&&RequestedDriver==null&&nodes.Count==1&&
+                usbState is (RecoveryHints.UsbState.DriverMissing or RecoveryHints.UsbState.Unsupported)&&
+                autoDriverAttemptedInstance!=nodes[0].Instance&&!cliQuarantined&&!readStopRequested)
+            {
+                autoDriverAttemptedInstance=nodes[0].Instance;busy=true;EnableInputs(false);
+                operationProgress.Style=ProgressBarStyle.Marquee;operationProgress.Visible=true;status.Text="Подготовка Rockusb…";
+                try
+                {
+                    var current=await Task.Run(WindowsUsbInventory.Scan);
+                    if(current.Count!=1||NodeKey(current)!=key)throw new IOException("USB-устройство изменилось.");
+                    nodes=await ChangeUsbDriver(current,"Rockusb");
+                    activeDriverService=nodes[0].Service;key=NodeKey(nodes);nodeSnapshot=key;autoProbedNode=null;
+                    SetOutcome("Драйвер установлен. Проверяем подключение.");
+                }
+                catch(Exception e){lastAdvice="Автоматическая установка остановлена. Выберите драйвер и нажмите «Подключить / применить».";Append("Драйвер: "+e.Message+"\r\n");SetOutcome(lastAdvice);}
+                finally{busy=false;operationProgress.Visible=false;EnableInputs(true);}
+            }
+            if(automaticConnection.Checked&&!connectionReady&&modelSelect.SelectedItem is string&&
+                usbState==RecoveryHints.UsbState.Ready&&autoProbedNode!=key&&!cliQuarantined&&!readStopRequested&&
+                (RequestedDriver==null||RequestedDriver.Equals(activeDriverService,StringComparison.OrdinalIgnoreCase)))
             {
                 autoProbedNode=key;busy=true;EnableInputs(false);
+                operationProgress.Style=ProgressBarStyle.Marquee;operationProgress.Visible=true;status.Text="Автоматическое подключение…";
                 try
                 {
                     await DetectUsbMode();
-                    if(modelSelect.SelectedItem is string)
+                    bool existing=CliBootState.CanRead(usbMode,cliUsbPlugCandidate);
+                    bool raw=usbMode=="MaskROM"&&!cliUsbPlugCandidate;
+                    bool available=autoLoaderSelect.Checked?AutomaticLoaderChoice()!=null:loaderSelect.SelectedItem is LoaderChoice;
+                    bool load=raw&&!autoRamAttempted&&available;
+                    if(existing||load)
                     {
-                        bool existing=CliBootState.CanRead(usbMode,cliUsbPlugCandidate);
-                        bool fallbackPending=autoLoaderSelect.Checked&&AutomaticLoaderChoice()!=null&&rejectedAutomaticLoaders.Count>0;
-                        bool knownRam=usbMode=="MaskROM"&&!cliUsbPlugCandidate&&!autoRamAttempted&&(KnownRamReadPath()||fallbackPending);
-                        if(existing||knownRam)
-                        {
-                            if(knownRam)autoRamAttempted=true;
-                            await PrepareConnectionCore(knownRam,null,modeAlreadyDetected:true);
-                            if(connectionReady)SetOutcome(suspectMemory?"Подключено • требуется диагностика NAND":"Подключено. Выберите инструмент.");
-                        }
+                        if(load)autoRamAttempted=true;
+                        await PrepareConnectionCore(load,null,modeAlreadyDetected:true);
+                        if(connectionReady)SetOutcome(suspectMemory?"Подключено • есть ограничения чтения":"Подключено. Выберите задачу.");
                     }
+                    else if(raw)SetOutcome("Нужен новый вход в MaskROM или выбор Loader.");
                 }
-                catch(Exception e){InvalidateUsb();lastAdvice="Автоподключение остановлено. Проверьте журнал или нажмите «Подключиться».";Append("USB: "+e.Message+"\r\n");}
-                finally{autoProbedNode=nodeSnapshot??key;busy=false;EnableInputs(true);}
+                catch(Exception e){InvalidateUsb();lastAdvice="Автоподключение остановлено. Проверьте журнал или нажмите «Подключить / применить».";Append("USB: "+e.Message+"\r\n");SetOutcome(lastAdvice);}
+                finally{autoProbedNode=nodeSnapshot??key;busy=false;operationProgress.Visible=false;EnableInputs(true);}
             }
         }
         catch{if(!IsDisposed&&!Disposing&&!busy){connection.Text="Не удалось проверить USB";connection.ForeColor=Muted;usbState=RecoveryHints.UsbState.Unknown;lastAdvice="Не удалось прочитать состояние USB. Откройте проверку драйвера.";InvalidateUsb();confirmed.Checked=false;nodeSnapshot=null;autoProbedNode=null;}}
@@ -435,24 +502,32 @@ internal sealed partial class MainWindow
         _=SelectedModel();
         var nodes=await Task.Run(WindowsUsbInventory.Scan);
         usbState=RecoveryHints.Classify(nodes);
-        if(usbState==RecoveryHints.UsbState.Ready)
+        if(nodes.Count==0)
         {
-            await ConnectStage();return;
-        }
-        if(usbState==RecoveryHints.UsbState.DriverMissing||
-            usbState==RecoveryHints.UsbState.Missing&&stagedDriver!=true)
-        {
-            await InstallDriverStage();return;
-        }
-        if(usbState==RecoveryHints.UsbState.Missing)
-        {SetOutcome("Подключите один пылесос через USB. Драйвер уже подготовлен.");return;}
-        if(usbState is RecoveryHints.UsbState.Unsupported or RecoveryHints.UsbState.DriverError)
-        {
-            ShowPage(1);
-            SetOutcome("Требуется исправление USB-драйвера. Открыт раздел подключения.");
+            if(stagedDriver!=true&&(RequestedDriver is null or "Rockusb"))await InstallDriverStage();
+            else SetOutcome("Подключите один пылесос через USB.");
             return;
         }
-        throw new IOException("Подключите ровно одно устройство RK3308.");
+        if(nodes.Count!=1)throw new IOException("Подключите ровно одно устройство RK3308.");
+        string desired=ChooseDriver(nodes[0],RequestedDriver);
+        if(!StagedUsbDriver.IsActive(nodes[0],desired))
+        {
+            if(!Ask("Применить драйвер "+DriverLabel(desired)+" к текущему RK3308? Windows может запросить разрешение."))
+            {SetOutcome("Смена драйвера отменена.");return;}
+            autoDriverAttemptedInstance=nodes[0].Instance;
+            nodes=await ChangeUsbDriver(nodes,desired);
+            loadedRamChoice=null;loadedRamNode=null;loadedRamUsbPlug=false;displayedRamChoice=null;displayedRamNode=null;
+        }
+        activeDriverService=nodes[0].Service;activeBackend=ReadTransportSelector.Select(nodes);usbState=RecoveryHints.Classify(nodes);
+        nodeSnapshot=NodeKey(nodes);
+        await DetectUsbMode();
+        if(NodeKey(await Task.Run(WindowsUsbInventory.Scan))!=nodeSnapshot)throw new IOException("USB-цель изменилась.");
+        if(usbMode=="MaskROM"&&!cliUsbPlugCandidate&&autoRamAttempted)
+            throw new IOException("В этом подключении Loader уже передавался. Для нового выбора полностью обесточьте плату и снова войдите в MaskROM.");
+        if(CliBootState.CanRead(usbMode,cliUsbPlugCandidate)&&!autoLoaderSelect.Checked&&
+            loaderSelect.SelectedItem is LoaderChoice selected&&loadedRamChoice!=selected&&displayedRamChoice!=selected)
+            Append("Выбранный Loader применяется только при новом входе в исходный MaskROM; работающий Loader не заменяется.\r\n");
+        await ConnectStage();
     }
     async Task PrepareAndForceDonor6001()
     {
@@ -506,19 +581,11 @@ internal sealed partial class MainWindow
     }
     async Task ConnectStage()
     {
-        try
-        {
-            await PrepareConnection();
-            if(connectionReady&&autoLoaderSelect.Checked&&boundaryReadLimitDetected&&!autoRepairOffered&&!readStopRequested)
-            {
-                autoRepairOffered=true;
-                Append("Автоподготовка: подтверждён характерный сбой чтения на границе 32 МиБ. Проверяем возможность временного исправления без ручного выбора драйвера или адреса.\r\n");
-                await RepairReadLimitAutomatically();
-                return;
-            }
-        }
+        // Connection never initiates RAM repair or NAND writing.
+        // Those actions belong to their own explicit diagnostic/flash workflow.
+        try{await PrepareConnection();}
         finally{autoProbedNode=nodeSnapshot;}
-        if(connectionReady){SetOutcome(suspectMemory?"Подключено • требуется диагностика NAND":"Подключено. Выберите инструмент.");return;}
+        if(connectionReady){SetOutcome(suspectMemory?"Подключено • есть ограничения чтения":"Подключено. Выберите задачу.");return;}
         SetOutcome("Подключение не подтверждено. Проверьте журнал.");
     }
     async Task RunWizard()
@@ -544,6 +611,7 @@ internal sealed partial class MainWindow
         var backend=ReadTransportSelector.Select(nodes);
         string initialNode=NodeKey(nodes);
         bool ramTransferCompleted=false;
+        LoaderChoice? transferredChoice=null;
         status.Text="Проверка режима и памяти…";
         if(!modeAlreadyDetected)await DetectUsbMode();
         else if(initialNode!=nodeSnapshot)throw new IOException("USB-устройство изменилось после проверки режима.");
@@ -551,7 +619,8 @@ internal sealed partial class MainWindow
         {
             if(!allowLoader)throw new IOException("Устройство вернулось в MaskROM. Подключитесь заново.");
             LoaderChoice? attemptedAutomaticLoader=autoLoaderSelect.Checked?AutomaticLoaderChoice():null;
-            loadedRamChoice=null;loadedRamNode=null;loadedRamUsbPlug=false;
+            transferredChoice=SelectedLoader().Choice;
+            loadedRamChoice=null;loadedRamNode=null;loadedRamUsbPlug=false;displayedRamChoice=null;displayedRamNode=null;
             lastAdvice=RecoveryHints.AfterLoaderFailure;
             Append("MaskROM: для доступа к памяти требуется временный Loader.\r\n");
             autoRamAttempted=true;
@@ -679,11 +748,12 @@ internal sealed partial class MainWindow
             }
             var current=await Task.Run(WindowsUsbInventory.Scan);
             if(ReadTransportSelector.Select(current)!=backend||expected!=null&&NodeKey(current)!=initialNode)throw new IOException("Транспорт или устройство изменились.");
-            nodeSnapshot=NodeKey(current);activeBackend=backend;
+            nodeSnapshot=NodeKey(current);activeBackend=backend;activeDriverService=current[0].Service;
+            if(ramTransferCompleted&&transferredChoice!=null){displayedRamChoice=transferredChoice;displayedRamNode=nodeSnapshot;}
             if(ramTransferCompleted&&backend==ReadBackend.RockchipCli&&
                 (usbMode=="Loader"&&!cliUsbPlugCandidate||usbMode=="MaskROM"&&cliUsbPlugCandidate))
             {
-                loadedRamChoice=SelectedLoader().Choice;
+                loadedRamChoice=transferredChoice??throw new IOException("Не подтверждён переданный Loader.");
                 loadedRamNode=nodeSnapshot;
                 loadedRamUsbPlug=usbMode=="MaskROM"&&cliUsbPlugCandidate;
                 Append(loadedRamUsbPlug
@@ -791,24 +861,37 @@ internal sealed partial class MainWindow
         deviceSummary.Font=new Font("Segoe UI",15,FontStyle.Bold);connect.Controls.Add(deviceSummary);
         transportSummary.ForeColor=Muted;flashSummary.ForeColor=Muted;connect.Controls.Add(transportSummary);connect.Controls.Add(flashSummary);
         nextStep.ForeColor=Muted;connect.Controls.Add(nextStep);connect.Controls.Add(stageProgress);
-        var connectRow=CardActions(connect);
-        prepareAction=ForModel(Primary("Подготовить устройство",PrepareDeviceAutomatically));connectRow.Controls.Add(prepareAction);
-        connectRow.Controls.Add(Navigate("Подключение и драйверы",1));connectRow.Controls.Add(Make("Как подключить",ConnectionHelp));
-        var operation=Card(home,"Основные действия","Резервное копирование, прошивка или диагностика. Запись всегда требует отдельного подтверждения.");
+        actualDriver.ForeColor=Muted;actualLoader.ForeColor=Muted;modelDetection.ForeColor=Muted;
+        connect.Controls.Add(modelDetection);connect.Controls.Add(actualDriver);connect.Controls.Add(actualLoader);
+        var settings=Card(home,"Подключение","Автоматический режим сохраняет работающий драйвер и подбирает Loader для выбранной модели. Ручной выбор применяется по кнопке; для смены Loader нужен исходный MaskROM.");
+        settings.Controls.Add(automaticConnection);
+        settings.Controls.Add(TextLabel("Драйвер USB",10,true));
+        driverSelect.Items.Add("Автоматически (рекомендуется)");
+        driverSelect.Items.AddRange(StagedUsbDriver.Services.Select(DriverLabel).Cast<object>().ToArray());driverSelect.SelectedIndex=0;settings.Controls.Add(driverSelect);
+        settings.Controls.Add(autoLoaderSelect);
+        loaderSelect.Width=340;loaderSelect.Items.AddRange(LoaderCatalog.Choices.Cast<object>().ToArray());loaderSelect.SelectedIndex=0;
+        settings.Controls.Add(loaderSelect);settings.Controls.Add(loaderStatus);
+        var connectRow=CardActions(settings);
+        prepareAction=ForModel(Primary("Подключить / применить",PrepareDeviceAutomatically));connectAction=prepareAction;connectRow.Controls.Add(prepareAction);
+        connectRow.Controls.Add(Make("Как подключить",ConnectionHelp));
+        var operation=Card(home,"Выберите задачу","Доступные функции после подключения. Запись требует отдельного подтверждения.");
+        connectedTasks=operation;
         toolStage.ForeColor=Muted;operation.Controls.Add(toolStage);
         deviceActions=CardActions(operation);
-        deviceActions.Controls.Add(DeviceButton("Создать резервную копию",RunWizard,primary:true));
-        deviceActions.Controls.Add(DeviceButton("Диагностика",DiagnoseDevice));
-        deviceActions.Controls.Add(DeviceButton("Проверить всю память",ScanLogicalMemory));
-        var next=CardActions(operation);next.Controls.Add(Navigate("Перейти к прошивке",3));next.Controls.Add(Navigate("Открыть библиотеку",4));
+        deviceActions.Controls.Add(Navigate("Резервные копии",2));
+        deviceActions.Controls.Add(Navigate("Прошивка",3));
+        deviceActions.Controls.Add(Navigate("Диагностика",5));
         var local=Card(home,"Файлы на компьютере","Работают независимо от USB.");
         var localActions=CardActions(local);
         localActions.Controls.Add(Make("Открыть образ",AnalyzeFileAuto));localActions.Controls.Add(Navigate("Резервные копии",2));localActions.Controls.Add(Navigate("Все инструменты",7));
 
         BuildTools();
+        foreach(var page in pages.Skip(1))CompactActionRows(page);
+        automaticConnection.CheckedChanged+=(_,_)=>{if(automaticConnection.Checked){autoProbedNode=null;readStopRequested=false;}};
+        driverSelect.SelectedIndexChanged+=(_,_)=>{if(!uiReady)return;RefreshActionState();SetOutcome("Выбор драйвера изменён. Нажмите «Подключить / применить».");};
         // No redundant arbitrary image input: writes use reviewed packages only.
         loaderSelect.SelectedIndexChanged+=(_,_)=>{
-            if(!updatingLoaderSelection){confirmed.Checked=false;InvalidateUsb();}
+            if(!updatingLoaderSelection){confirmed.Checked=false;autoProbedNode=null;InvalidateUsb();}
             UpdateLoaderStatus();
         };
         autoLoaderSelect.CheckedChanged+=(_,_)=>{
@@ -818,10 +901,10 @@ internal sealed partial class MainWindow
                 try{loaderSelect.SelectedItem=AutomaticLoaderChoice();}
                 finally{updatingLoaderSelection=false;}
             }
-            loaderSelect.Enabled=!autoLoaderSelect.Checked&&!busy;InvalidateUsb();UpdateLoaderStatus();RefreshActionState();
+            loaderSelect.Enabled=!autoLoaderSelect.Checked&&!busy;autoProbedNode=null;InvalidateUsb();UpdateLoaderStatus();RefreshActionState();
         };
         modelSelect.SelectedIndexChanged+=(_,_)=>{
-            loadedRamChoice=null;loadedRamNode=null;loadedRamUsbPlug=false;ramLoaderTransferConfirmed=false;autoProbedNode=null;lastAdvice=null;
+            loadedRamChoice=null;loadedRamNode=null;loadedRamUsbPlug=false;displayedRamChoice=null;displayedRamNode=null;ramLoaderTransferConfirmed=false;autoProbedNode=null;lastAdvice=null;
             rejectedAutomaticLoaders.Clear();rejectedAutomaticInstance=null;autoRepairOffered=false;boundaryReadLimitDetected=false;
             confirmed.Checked=false;capacity.Clear();start.Text="0x0";count.Clear();InvalidateUsb();
             if(autoLoaderSelect.Checked||((loaderSelect.SelectedItem as LoaderChoice)?.RejectedOn5003==true&&(modelSelect.SelectedItem as string)=="PVCR 5003"))
@@ -839,7 +922,7 @@ internal sealed partial class MainWindow
         FormClosed+=(_,_)=>{usbTimer.Stop();usbTimer.Dispose();};
         DiscoverForumLoader();UpdateLoaderStatus();
         uiReady=true;RefreshActionState();ShowPage(0);ShowJournal(false);
-        Append("Подключите один RK3308. Выбор Loader автоматический; ручной режим доступен отдельно. NAND автоматически не записывается.\r\n");
+        Append("Подключите один RK3308. Драйвер и временный Loader выбираются автоматически; ручное управление на главной. NAND автоматически не записывается.\r\n");
         Append(LoaderAnalyzer.Render(LoaderAnalyzer.AnalyzeAll(assets.Loader,localForumLoader),modelSelect.SelectedItem as string,localForumLoader!=null)+"\r\n");
     }
     internal void VerifyConstructedUi()
@@ -852,6 +935,11 @@ internal sealed partial class MainWindow
         string absent=Path.Combine(Path.GetTempPath(),"Polaris-ui-"+Guid.NewGuid().ToString("N"));
         using var window=new MainWindow(new EmbeddedTools(absent,absent,absent,absent,absent));
         window.VerifyConstructedUi();
+        var node=new WindowsUsbDevice("test","RK3308","WinUSB","test","1","test.inf",8,null);
+        if(ChooseDriver(node,null)!="WinUSB"||ChooseDriver(node,"Rockusb")!="Rockusb"||
+            ChooseDriver(node with{Service="unknown"},null)!="Rockusb"||window.taskSelectors.Count==0||
+            !window.automaticConnection.Checked||window.driverSelect.SelectedIndex!=0)
+            throw new Exception("Automatic connection defaults");
         if(window.modelSelect.SelectedIndex!=-1||window.loaderSelect.SelectedIndex!=0||window.recoveryButtons.Any(b=>b.Enabled)||window.deviceButtons.Keys.Any(b=>b.Enabled)||window.connectAction!.Enabled||window.comLogAction!.Enabled)
             throw new Exception("Unsafe defaults.");
         window.ShowPage(4);window.ShowJournal(true);
@@ -868,7 +956,7 @@ internal sealed partial class MainWindow
         window.modelSelect.SelectedIndex=1;
         if(window.location!=null||window.liveCapacity!=0||window.confirmed.Checked)throw new Exception("Model change did not reset state.");
         window.usbState=RecoveryHints.UsbState.DriverMissing;window.RefreshActionState();
-        if(!window.driverAction!.Enabled||window.connectAction.Enabled||window.deviceButtons.Keys.Any(b=>b.Enabled))throw new Exception("Driver stage guard.");
+        if(!window.connectAction!.Enabled||window.deviceButtons.Keys.Any(b=>b.Enabled))throw new Exception("Driver stage guard.");
         window.usbState=RecoveryHints.UsbState.Ready;window.activeBackend=ReadBackend.WinUsb;window.RefreshActionState();
         if(!window.connectAction.Enabled||window.deviceButtons.Keys.Any(b=>b.Enabled))throw new Exception("Connection stage guard.");
         window.activeBackend=ReadBackend.RockchipCli;window.usbMode="MaskROM";window.cliUsbPlugCandidate=true;window.RefreshActionState();
@@ -879,7 +967,8 @@ internal sealed partial class MainWindow
            window.deviceButtons.Where(x=>x.Value==ReadBackend.RockchipCli).Any(x=>x.Key.Enabled)||window.recoveryButtons.Any(b=>b.Enabled))
             throw new Exception("Device/transport/recovery gating.");
         window.EnableInputs(false);
-        if(window.buttons.Any(b=>b.Enabled)||window.navigation.Any(b=>b.Enabled)||window.modelSelect.Enabled||window.loaderSelect.Enabled||window.confirmed.Enabled||window.prepareAction!.Enabled)
+        if(window.buttons.Any(b=>b.Enabled)||window.navigation.Any(b=>b.Enabled)||window.modelSelect.Enabled||window.loaderSelect.Enabled||window.confirmed.Enabled||window.prepareAction!.Enabled||
+            window.driverSelect.Enabled||window.automaticConnection.Enabled||window.taskSelectors.Any(x=>x.Enabled))
             throw new Exception("Busy operation input guard.");
         window.EnableInputs(true);
         window.InvalidateUsb();
