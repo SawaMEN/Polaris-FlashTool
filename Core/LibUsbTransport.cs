@@ -201,6 +201,8 @@ internal sealed class LibUsbTransport:INativeRockUsb
         if(!rejected)throw new Exception("libusb malformed config");
         byte[] cbw=new byte[31];BinaryPrimitives.WriteUInt32LittleEndian(cbw,0x43425355);cbw[12]=0x80;cbw[15]=0x14;cbw[16]=1;
         if(!ReadOnlyPacket(cbw))throw new Exception("libusb read rejected");
-        cbw[15]=0x15;if(ReadOnlyPacket(cbw))throw new Exception("libusb write accepted");
+        cbw[15]=0x17;if(!ReadOnlyPacket(cbw))throw new Exception("libusb SDRAM read rejected");
+        cbw[15]=0x18;if(ReadOnlyPacket(cbw))throw new Exception("libusb SDRAM write command accepted as read");
+        cbw[15]=0x15;if(ReadOnlyPacket(cbw))throw new Exception("libusb flash write accepted");
     }
 }
