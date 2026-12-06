@@ -210,11 +210,12 @@ internal sealed partial class MainWindow
                     ()=>readStopRequested,report,(done,total)=>ReportRead(done,total));
                 report.Flush();output.Flush(true);
             }
-            if(result.Padding>0||result.Mismatch>0)suspectMemory=true;
+            bool completeClean=!result.Stopped&&result.Completed==result.Total&&result.Padding==0&&result.Mismatch==0;
+            suspectMemory=!completeClean;
             if(!result.Stopped&&result.Completed==result.Total)File.Move(dest+".partial",dest);
             else {readStopRequested=true;InvalidateUsb();} // suppress automatic re-probe after a stopped/failed scan
             Append(result.Summary()+"\r\nОтчёт: "+(result.Stopped?dest+".partial":dest)+"\r\n");
-            SetOutcome(result.Stopped?"Карта неполная; проверьте журнал.":result.Padding>0?"Карта сохранена: обнаружены диапазоны 0xCC. Запись заблокирована.":"Карта логического чтения сохранена.");
+            SetOutcome(result.Stopped?"Карта неполная; проверьте журнал.":result.Padding>0?"Карта сохранена: обнаружены диапазоны 0xCC. Запись заблокирована.":result.Mismatch>0?"Карта сохранена: повторные чтения различаются. Запись заблокирована.":completeClean?"Полная карта стабильна; блокировка по подозрительным данным снята.":"Карта логического чтения сохранена.");
             ShowJournal(true);
         }
         finally{stopRead.Enabled=false;try{Directory.Delete(temp,true);}catch(IOException){}catch(UnauthorizedAccessException){}}
