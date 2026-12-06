@@ -2,10 +2,10 @@ namespace PolarisFlashTool;
 
 internal sealed record RamReadLimitProfile(
     string Id,string LoaderLabel,uint LimitAddress,uint OriginalLimit,
-    byte[] Check1Address,byte[] Check1,byte[] Check2Address,byte[] Check2,
+    uint Check1Address,byte[] Check1,uint Check2Address,byte[] Check2,
     string Source,string Scope);
 
-internal sealed record RamReadLimitMatch(RamReadLimitProfile Profile,uint CurrentLimit,bool AlreadyExpanded);
+internal sealed record RamReadLimitMatch(RamReadLimitProfile Profile,uint CurrentLimit,uint Capacity,bool AlreadyExpanded);
 
 internal static class RamReadLimitProfiles
 {
@@ -15,9 +15,9 @@ internal static class RamReadLimitProfiles
         "RK3308 usbplug_v1.3 / OTA 44.90",
         RockUsbRamProtocol.ReadLimitAddress,
         Boundary,
-        [0x03,0x01,0x22,0x90],
+        0x03012290,
         Convert.FromHexString("29C54EB91F01096B02030054"),
-        [0x03,0x01,0x23,0x90],
+        0x03012390,
         Convert.FromHexString("29C54EB91F01096BC2000054"),
         "LibreCapsula Wiki: RK3308 usbplug_v1.3 из OTA 44.90",
         "Внешний профиль Capsule-14. Применяется только при совпадении обеих живых RAM-сигнатур и исходного лимита; название Loader и модель сами по себе ничего не подтверждают.");
@@ -29,15 +29,15 @@ internal static class RamReadLimitProfiles
             !check1.AsSpan().SequenceEqual(Rk3308UsbPlugV13.Check1)||
             !check2.AsSpan().SequenceEqual(Rk3308UsbPlugV13.Check2))
             return null;
-        if(currentLimit==capacity)return new(Rk3308UsbPlugV13,currentLimit,true);
+        if(currentLimit==capacity)return new(Rk3308UsbPlugV13,currentLimit,capacity,true);
         if(currentLimit!=Rk3308UsbPlugV13.OriginalLimit)return null;
-        return new(Rk3308UsbPlugV13,currentLimit,false);
+        return new(Rk3308UsbPlugV13,currentLimit,capacity,false);
     }
 
     internal static string Summary(RamReadLimitMatch match)=>
         match.Profile.LoaderLabel+"; адрес лимита 0x"+match.Profile.LimitAddress.ToString("X8")+
         "; текущее значение 0x"+match.CurrentLimit.ToString("X8")+
-        (match.AlreadyExpanded?"; лимит уже соответствует ёмкости.":$"; требуется расширение до 0x{match.CurrentLimit:X8} → фактическая ёмкость устройства.")+
+        (match.AlreadyExpanded?"; лимит уже соответствует ёмкости.":$"; требуется расширение 0x{match.CurrentLimit:X8} → 0x{match.Capacity:X8}.")+
         "\r\nИсточник: "+match.Profile.Source+"\r\n"+match.Profile.Scope;
 
     internal static void SelfTest()
