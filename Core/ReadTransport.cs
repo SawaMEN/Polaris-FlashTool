@@ -54,7 +54,7 @@ internal interface IReadMethodTransport
 internal interface IRamReadLimitAccess
 {
     Task<byte[]> ReadRam(uint address,int length);
-    Task PatchReadLimit(uint expected,uint replacement);
+    Task PatchReadLimit(uint address,uint expected,uint replacement);
 }
 // Write capability is explicitly enabled only for a reviewed recovery session.
 internal interface IWriteTransport:IReadTransport
@@ -160,17 +160,18 @@ internal sealed class WinUsbReadTransport: IWriteTransport,IReadMethodTransport,
         ReadTransportSelector.CheckNode(node,WindowsUsbInventory.ScanFast());
         return data;
     });
-    public Task PatchReadLimit(uint expected,uint replacement)=>Task.Run(()=>{
+    public Task PatchReadLimit(uint address,uint expected,uint replacement)=>Task.Run(()=>{
         if(!allowRamPatch||allowWrite||Mode!="Loader"||initial==null||
             transport.IsMaskrom&&!transport.IsUsbPlugCandidate)
             throw new IOException("RAM read-limit patch is unavailable in this session.");
         uint capacity=initial.Geometry.Sectors;
-        bool validPair=capacity>ReadComparison.Boundary&&
-            (expected==ReadComparison.Boundary&&replacement==capacity||
-             expected==capacity&&replacement==ReadComparison.Boundary);
-        if(!validPair)throw new IOException("Only the verified 32-MiB limit ↔ actual Flash capacity transition is permitted.");
+        var profile=RamReadLimitProfiles.All.FirstOrDefault(p=>p.LimitAddress==address);
+        bool validPair=profile!=null&&capacity>profile.OriginalLimit&&
+            (expected==profile.OriginalLimit&&replacement==capacity||
+             expected==capacity&&replacement==profile.OriginalLimit);
+        if(!validPair)throw new IOException("Only a registered Loader profile's original limit ↔ actual Flash capacity transition is permitted.");
         ReadTransportSelector.CheckNode(node,WindowsUsbInventory.ScanFast());
-        new RockUsbRamProtocol(transport).PatchReadLimit(expected,replacement);
+        new RockUsbRamProtocol(transport).PatchReadLimit(address,expected,replacement);
         ReadTransportSelector.CheckNode(node,WindowsUsbInventory.ScanFast());
     });
     public Task Write(uint lba,byte[] data)=>Task.Run(()=>{
