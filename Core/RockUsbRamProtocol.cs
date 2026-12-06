@@ -36,8 +36,8 @@ internal sealed class RockUsbRamProtocol(IRockUsbBulk io)
     // variable at the exact address documented for one fingerprinted usbplug.
     public void PatchReadLimit(uint expected,uint replacement)
     {
-        if(expected==0||replacement==0||expected==replacement)
-            throw new IOException("Invalid RAM read-limit transition.");
+        if(!(expected==65536&&replacement>65536||expected>65536&&replacement==65536))
+            throw new IOException("Only the 32-MiB boundary ↔ actual-capacity RAM transition is permitted.");
         if(ReadLimit()!=expected)throw new IOException("The live RAM read-limit changed; patch refused.");
         if(io is not IRockUsbRamWriteBulk writer)
             throw new IOException("The selected USB transport does not expose the restricted RAM patch operation.");
@@ -74,7 +74,8 @@ internal sealed class RockUsbRamProtocol(IRockUsbBulk io)
             BinaryPrimitives.ReadUInt32LittleEndian(command.AsSpan(8))==0&&
             command[12]==0&&command[14]==10&&command[15]==0x18&&
             BinaryPrimitives.ReadUInt32BigEndian(command.AsSpan(17))==ReadLimitAddress&&
-            BinaryPrimitives.ReadUInt16BigEndian(command.AsSpan(22))==4;
+            BinaryPrimitives.ReadUInt16BigEndian(command.AsSpan(22))==4&&
+            BinaryPrimitives.ReadUInt32LittleEndian(payload)>=Boundary;
     }
 
     static byte[] Packet(byte opcode,uint tag,uint address,ushort size,bool read)
@@ -124,6 +125,9 @@ internal sealed class RockUsbRamProtocol(IRockUsbBulk io)
         if(IsReadLimitWritePacket(bad,new byte[4]))throw new Exception("RAM write address guard");
         bad=Packet(0x18,1,ReadLimitAddress,8,false);
         if(IsReadLimitWritePacket(bad,new byte[8]))throw new Exception("RAM write size guard");
+        byte[] belowBoundary=new byte[4];BinaryPrimitives.WriteUInt32LittleEndian(belowBoundary,65535);
+        if(IsReadLimitWritePacket(Packet(0x18,1,ReadLimitAddress,4,false),belowBoundary))
+            throw new Exception("RAM write value guard");
         if(IsReadSdramPacket(Packet(0x18,1,ReadLimitAddress,4,false)))throw new Exception("WRITE_SDRAM accepted as read");
     }
 
