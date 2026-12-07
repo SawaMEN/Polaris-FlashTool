@@ -42,6 +42,14 @@ if [[ -n "${POLARIS_ORIGINAL_BOOT_ARCHIVE:-}" ]]; then
   board_args=(--original-archive "$POLARIS_ORIGINAL_BOOT_ARCHIVE")
 fi
 python3 "$here/compare-board-dt.py" --reference-dtb "$work/pvcr5001.dtb" "${board_args[@]}" > "$out/board-port-evidence.json"
+# Compile and audit a separate inactive NAND/OTG migration candidate.
+aarch64-linux-gnu-gcc -E -nostdinc -undef -D__DTS__ -x assembler-with-cpp \
+  -I "$src/include" -I "$src/arch/arm64/boot/dts/rockchip" \
+  "$here/pvcr5001-stage1-candidate.dts" -o "$work/pvcr5001-candidate.dts"
+dtc -I dts -O dtb -o "$work/pvcr5001-candidate.dtb" "$work/pvcr5001-candidate.dts"
+python3 "$here/audit-stage1-bindings.py" --dtb "$work/pvcr5001-candidate.dtb" \
+  --kernel-source "$src" "${board_args[@]}" > "$out/board-bindings-evidence.json"
+cat "$out/board-bindings-evidence.json"
 make -C "$src" O="$build" -j"$(nproc)" Image
 install -m 0644 "$build/arch/arm64/boot/Image" "$out/Image-rk3308-COMPILE-ONLY"
 install -m 0644 "$build/.config" "$out/kernel.config"

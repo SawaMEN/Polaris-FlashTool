@@ -5,6 +5,7 @@ on:
       - 'native/rk3308/stage1.config'
       - 'native/rk3308/*stage1*.py'
       - 'native/rk3308/pvcr5001-unqualified.dts'
+      - 'native/rk3308/pvcr5001-stage1-candidate.dts'
       - 'native/rk3308/board-evidence.py'
       - 'native/rk3308/compare-board-dt.py'
       - 'native/rk3308/inspect-original-boot.py'
@@ -66,5 +67,6 @@ jobs:
             out/source-sha256.txt
             out/board-skeleton-evidence.json
             out/board-port-evidence.json
+            out/board-bindings-evidence.json
             out/kit-evidence.json
             out/rk3308-research-kit-NOT-BOOTABLE.zip

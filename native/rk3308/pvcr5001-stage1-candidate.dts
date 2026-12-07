@@ -1,0 +1,30 @@
+// SPDX-License-Identifier: GPL-2.0-only
+// Inactive binding migration experiment; NOT a bootable DT.
+// Original PVCR5001 DT SHA256: 3d488000f0d529e481468e591c1dd5fe648b57b6511fb7faecdba4c4aee92277
+#include "pvcr5001-unqualified.dts"
+
+&nfc {
+    // Upstream RK3308 supplies clocks, IRQ, register range and pinctrl.
+    #address-cells = <1>;
+    #size-cells = <0>;
+    status = "disabled";
+
+    // CS0 and ECC are hypotheses from the pin groups and NFC v800 limits,
+    // not settings established by the original kernel DT (no NAND child).
+    nand@0 {
+        reg = <0>;
+        nand-bus-width = <8>;
+        nand-ecc-mode = "hw";
+        nand-ecc-step-size = <1024>;
+        nand-ecc-strength = <16>;
+        status = "disabled";
+    };
+};
+
+&usb20_otg {
+    // Original OTG FIFO and PHY match upstream. Restrict to device mode.
+    dr_mode = "peripheral";
+    status = "disabled";
+};
+// PHY, OTG port and host port remain disabled in the included skeleton.
+// No legacy g-use-dma, flash BBT, boot ECC policy or board power assumptions.
