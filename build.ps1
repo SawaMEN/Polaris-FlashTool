@@ -32,6 +32,8 @@ if ($env:POLARIS_REQUIRE_FULL_ASSETS -eq '1') {
   $env:POLARIS_TEST_PLUGIN_DIR = $pluginTest
 }
 $env:POLARIS_UI_SCREENSHOTS = Join-Path $reports 'ui-screenshots'
+$env:POLARIS_MODEL_IDENTITY_REPORT = Join-Path $reports 'model-identity.txt'
+if (Test-Path -LiteralPath $env:POLARIS_MODEL_IDENTITY_REPORT) { Remove-Item -LiteralPath $env:POLARIS_MODEL_IDENTITY_REPORT }
 foreach ($mode in @('--self-test','--ui-self-test',$assetMode,$runtimeMode)) {
   $report = Join-Path $reports ($mode.TrimStart('-') + '-error.txt')
   if (Test-Path -LiteralPath $report) { Remove-Item -LiteralPath $report }
@@ -42,3 +44,4 @@ foreach ($mode in @('--self-test','--ui-self-test',$assetMode,$runtimeMode)) {
   }
   Write-Host "Passed: $mode"
 }
+if (Test-Path -LiteralPath $env:POLARIS_MODEL_IDENTITY_REPORT) { Get-Content -LiteralPath $env:POLARIS_MODEL_IDENTITY_REPORT }

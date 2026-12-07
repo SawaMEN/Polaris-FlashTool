@@ -4,6 +4,18 @@ namespace PolarisFlashTool;
 
 internal sealed partial class MainWindow
 {
+    async Task AnalyzeDonorModelIdentity()
+    {
+        if(!await EnsurePlugin("PVCR 6001"))return;
+        status.Text="Поиск идентификаторов модели и Wi-Fi в донорских образах…";
+        string report=await Task.Run(()=>ModelIdentityEvidence.Donor(assets));
+        string directory=ReportsRoot();Directory.CreateDirectory(directory);
+        string path=Path.Combine(directory,"PVCR-6001-model-identity-"+Guid.NewGuid().ToString("N")+".txt");
+        File.WriteAllText(path,report);
+        Append(report+"\r\nОтчёт: "+path+"\r\n");ShowJournal(true);
+        SetOutcome("Анализ завершён. Прошивка и NAND не изменены.");
+    }
+
     async Task CompareDonorConfigurations()
     {
         if(!await EnsurePlugin("PVCR 5004")||!await EnsurePlugin("PVCR 6001"))return;

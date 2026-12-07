@@ -79,6 +79,9 @@ internal sealed partial class MainWindow
         CardActions(browser).Controls.Add(Primary("Просмотреть файлы",BrowseFirmware));
         var configReview=Card(firmware,"Конфигурация оборудования","Сравнение параметров оборудования, драйверов и навигации PVCR 5004/6001. Сетевые данные и ключи не показываются.");
         CardActions(configReview).Controls.Add(Primary("Сравнить конфигурации",CompareDonorConfigurations));
+        CardActions(Card(firmware,"Идентификация модели и Wi-Fi",
+            "Поиск PVCR-6001, PVCR-5001 и ссылок на настройки точки доступа. Только анализ донорских образов."))
+            .Controls.Add(Make("Найти источник имени точки доступа",AnalyzeDonorModelIdentity));
         Group(firmware,"Доступные образы",("Сравнить 5004 и 6001",CompareDonors));
         var library=Card(firmware,"Плагины данных","Архивы подключаются из папки plugins или рядом с EXE. При необходимости программа предложит скачать их.");
         var list=new DataGridView{ReadOnly=true,AllowUserToAddRows=false,AllowUserToDeleteRows=false,AllowUserToResizeRows=false,
