@@ -1011,6 +1011,9 @@ internal sealed partial class MainWindow
         string absent=Path.Combine(Path.GetTempPath(),"Polaris-ui-"+Guid.NewGuid().ToString("N"));
         using var window=new MainWindow(new EmbeddedTools(absent,absent,absent,absent,absent),uiTestMode:true);
         window.VerifyConstructedUi();
+        foreach(string caption in new[]{"Тест: отчёт NAND Runtime","Тест: PPB1 через WinUSB","Тест: импорт отчёта PPB1","Тест: собрать архив RockUSB","Тест: исправить 0xCC (только RAM)"})
+            if(!window.buttons.Any(b=>b.Text==caption))throw new Exception("Experimental action label missing: "+caption);
+        if(!window.automaticDiagnostic.Text.Contains("экспериментальные"))throw new Exception("Experimental automatic diagnostics label");
         if(!PauseAutomaticForDonor(3,"PVCR 5001")||PauseAutomaticForDonor(0,"PVCR 5001")||PauseAutomaticForDonor(3,"PVCR 5003")||
             !NeedsDonorColdStart(false,true,false,true)||!NeedsDonorColdStart(true,true,false,false)||
             !NeedsDonorColdStart(false,true,true,true)||NeedsDonorColdStart(true,false,false,true)||

@@ -4,7 +4,7 @@ namespace PolarisFlashTool;
 internal sealed partial class MainWindow
 {
     readonly AutomaticDiagnosticGate autoDiagnosticGate=new();
-    readonly CheckBox automaticDiagnostic=new(){Text="Сохранять диагностику при подключении",AutoSize=true,Checked=true};
+    readonly CheckBox automaticDiagnostic=new(){Text="Автодиагностика (включает экспериментальные тесты)",AutoSize=true,Checked=true};
     async Task RunAutomaticDiagnostic()
     {
         if(!automaticDiagnostic.Checked||!connectionReady||preparedIdentity==null||readStopRequested||cliQuarantined)return;
@@ -13,7 +13,7 @@ internal sealed partial class MainWindow
         if(key==null||backend==null)return;
         var nodes=await Task.Run(WindowsUsbInventory.ScanFast);
         if(NodeKey(nodes)!=key||!autoDiagnosticGate.TryBegin(automaticDiagnostic.Checked,connectionReady,readStopRequested,nodes.Count))return;
-        Append("Автодиагностика: один проход на подключение. Только чтение, без смены драйвера или Loader.\r\n");
+        Append("Автодиагностика: один проход на подключение; нативные исследовательские тесты экспериментальны. Только чтение, без смены драйвера или Loader.\r\n");
         status.Text="Автоматический сбор диагностики…";
         bool ok=false;
         try

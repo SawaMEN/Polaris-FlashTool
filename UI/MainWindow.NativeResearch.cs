@@ -29,6 +29,7 @@ internal sealed partial class MainWindow
         }
         notes.Add("Model (operator selection): "+model);
         notes.Add("Automatic collection: "+automatic);
+        notes.Add("EXPERIMENTAL: native RockUSB and DDR evidence; physical compatibility is unverified.");
         notes.Add(actualLoader.Text);
         notes.Add("Selected Loader is not proof of resident Loader: "+(loaderSelect.SelectedItem as LoaderChoice)?.File);
         notes.Add("Native WinUSB/libusb only; no driver change, loader download, storage switch, RAM/NAND write or reset. No physical OOB/ECC validation; no raw user partitions.");
@@ -187,7 +188,7 @@ internal sealed partial class MainWindow
                     completed=ramStarted&&ramRows.Count==LoaderRamEvidence.Plan.Count&&failure==null,
                     error=failure,scope="Fixed code window only; hashes and classifications, no raw RAM, no free-region or execution authority.",
                     rows=ramRows},new JsonSerializerOptions{WriteIndented=true}));
-                Entry("ddr-ram-evidence.json",JsonSerializer.Serialize(new{schema=1,completed=ddrEvidence!=null,
+                Entry("ddr-ram-evidence.json",JsonSerializer.Serialize(new{schema=1,experimental=true,completed=ddrEvidence!=null,
                     address=LoaderRamEvidence.NeighborhoodAddress,bytes=LoaderRamEvidence.NeighborhoodLength,
                     evidence=ddrEvidence,physicalCapacityVerified=false,dramBanksVerified=false,bootAllowed=false,
                     scope="Existing fingerprinted code window only. No raw bytes or pointer following. DDR_MEM format is not supported by upstream RK3308 bank discovery."},new JsonSerializerOptions{WriteIndented=true}));

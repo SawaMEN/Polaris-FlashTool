@@ -13,7 +13,7 @@ internal sealed partial class MainWindow
                 throw new IOException("Недопустимый USB-профиль.");
             previous=File.ReadAllText(profilePath).Trim();
         }
-        using var dialog=new Form{Text="PRK1 — локальный USB-профиль",Width=500,Height=220,
+        using var dialog=new Form{Text="PRK1 — экспериментальный USB-профиль",Width=500,Height=220,
             StartPosition=FormStartPosition.CenterParent,FormBorderStyle=FormBorderStyle.FixedDialog,MaximizeBox=false,MinimizeBox=false};
         var layout=new TableLayoutPanel{Dock=DockStyle.Fill,Padding=new Padding(12),ColumnCount=1,RowCount=3};
         layout.Controls.Add(new Label{Text="Введите назначенные VID:PID:SERIAL (4:4:8–32 символа). Данные сохраняются локально. Профиль должен совпадать с уже запущенным Runtime.",AutoSize=true,Dock=DockStyle.Fill},0,0);
@@ -23,7 +23,7 @@ internal sealed partial class MainWindow
         if(dialog.ShowDialog(this)!=DialogResult.OK){SetOutcome("Проверка отменена.");return;}
         var profile=RuntimeUsbProfile.Parse(input.Text);
         File.WriteAllText(profilePath,$"{profile.Vid}:{profile.Pid}:{profile.Serial}");
-        if(!Ask("Подключиться к единственному уже запущенному исследовательскому NAND Runtime с указанным локальным USB-профилем? Только геометрия и небольшие диагностические выборки. Никакой загрузки Loader или записи."))return;
+        if(!Ask("Экспериментальный NAND Runtime: аппаратно не проверен. Подключиться к единственному уже запущенному исследовательскому NAND Runtime с указанным локальным USB-профилем? Только геометрия и небольшие диагностические выборки. Никакой загрузки Loader или записи."))return;
         stopRead.Enabled=true;stopRead.Visible=true;
         try
         {

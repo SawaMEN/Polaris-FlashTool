@@ -16,18 +16,18 @@ internal sealed partial class MainWindow
         usb.Controls.Add(Make("Анализ всех Loader",AnalyzeAllLoaders));
         CardActions(Card(setup,"Экспериментальный USBplug 2.11.143",
             "Создание отдельного файла для исследования лимита чтения. Не загружает Loader, не изменяет текущий сеанс и не разрешает запись NAND."))
-            .Controls.Add(Make("Создать кандидат снятия 32 МиБ",ExportReadLimitCandidate));
-        CardActions(Card(setup,"Проверка чтения модифицированным Loader",
+            .Controls.Add(Make("Тест: создать кандидат снятия 32 МиБ",ExportReadLimitCandidate));
+        CardActions(Card(setup,"Экспериментальная проверка чтения Loader",
             "Только PVCR 5001 / Rockusb. Контрольные чтения, холодный MaskROM и два полных прохода. Без записи NAND."))
-            .Controls.Add(ForModel(Make("Проверить снятие 32 МиБ и создать дамп",TestReadLimitCandidate)));
+            .Controls.Add(ForModel(Make("Тест: снять лимит 32 МиБ",TestReadLimitCandidate)));
         var connectionTests=CardActions(Card(setup,"Проверка компонентов"));
         connectionTests.Controls.Add(Make("Отчёт USB-драйвера",InspectWindowsDriver));
         connectionTests.Controls.Add(Make("Проверить режим USB plug",DetectUsbMode));
         connectionTests.Controls.Add(Make("Проверить компоненты программы",CheckRuntime));
-        CardActions(Card(setup,"NAND Runtime (исследование)","Подключение к уже запущенному CDC Runtime по локальному профилю. Не загружает ядро на плату.")).Controls.Add(Make("Найти Runtime USB и собрать отчёт",DiagnoseRuntimeCdc));
-        var ppbActions=CardActions(Card(setup,"PPB1 — предзагрузочная диагностика","Чтение уже запущенного диагностического SPL через назначенный WinUSB-профиль или импорт отчёта. Не загружает SPL."));
-        ppbActions.Controls.Add(Make("Прочитать PPB1 через WinUSB",DiagnosePrebootUsb));
-        ppbActions.Controls.Add(Make("Импорт отчёта PPB1",ImportPrebootReport));
+        CardActions(Card(setup,"NAND Runtime — экспериментально","Тестовый PRK1/CDC. На физической плате не проверен. Подключается только к уже запущенному Runtime; не загружает ядро.")).Controls.Add(Make("Тест: отчёт NAND Runtime",DiagnoseRuntimeCdc));
+        var ppbActions=CardActions(Card(setup,"PPB1 — экспериментальная диагностика","Тестовый WinUSB/DDR/CPU. На физической плате не проверен. Читает уже запущенный диагностический SPL или импортирует отчёт; не загружает SPL."));
+        ppbActions.Controls.Add(Make("Тест: PPB1 через WinUSB",DiagnosePrebootUsb));
+        ppbActions.Controls.Add(Make("Тест: импорт отчёта PPB1",ImportPrebootReport));
         comLogAction=Make("Журнал контроллера USB",ExportComLog);connectionTests.Controls.Add(comLogAction);
         connectionTests.Controls.Add(Make("Анализ обмена ComLog (PCAP)",AnalyzeComLogCapture));
         CardActions(Card(setup,"Помощь")).Controls.Add(Make("Инструкция подключения",ConnectionHelp));
@@ -58,15 +58,15 @@ internal sealed partial class MainWindow
         selectedActions.Controls.Add(Make("Извлечь разделы",PrepareOwnBackup));
 
         var recovery=Page("Прошивка","Выберите проверенное восстановление или отдельный экспериментальный сценарий.");
-        var donorFlash=Card(recovery,"PVCR 6001 → PVCR 5001","Экспериментальная запись восьми разделов. Принудительный режим допускает известный сбой чтения 0xCC и отсутствующие дополнительные флаги. Совместимость и загрузка не гарантированы.");
+        var donorFlash=Card(recovery,"PVCR 6001 → PVCR 5001 (эксперимент)","Экспериментальная запись восьми разделов. Принудительный режим допускает известный сбой чтения 0xCC и отсутствующие дополнительные флаги. Совместимость и загрузка не гарантированы.");
         donorFlash.Controls.Add(donorAvailability);
         var donorActions=CardActions(donorFlash);
         forceDonorAction=Destructive("Подготовить и прошить 6001 (8 разделов)",PrepareAndForceDonor6001);
         donorActions.Controls.Add(forceDonorAction);
-        var nativeCard=Card(recovery,"Нативная прошивка WinUSB","Экспериментальная логическая запись всех восьми разделов без rkdeveloptool. На главной выберите WinUSB и подтвердите RAM Loader в новом MaskROM-сеансе. Без автоматического стирания, перезагрузки и повтора.");
+        var nativeCard=Card(recovery,"Нативная прошивка WinUSB (эксперимент)","Экспериментальная логическая запись всех восьми разделов без rkdeveloptool. На главной выберите WinUSB и подтвердите RAM Loader в новом MaskROM-сеансе. Без автоматического стирания, перезагрузки и повтора.");
         nativeDonorAction=Destructive("Прошить 6001 через WinUSB",NativeDonor6001To5001);
         CardActions(nativeCard).Controls.Add(nativeDonorAction);
-        var optionalDonor=CardActions(Card(recovery,"Другие способы записи","Пробная запись одного раздела или обычный строгий режим."));
+        var optionalDonor=CardActions(Card(recovery,"Донорская запись — экспериментально","Пробная запись одного раздела или обычный строгий режим. Полная совместимость не доказана."));
         pilotDonorAction=DeviceButton("Пробная запись misc (128 КиБ)",PilotDonor6001Misc,ReadBackend.RockchipCli,recheck:false);
         optionalDonor.Controls.Add(pilotDonorAction);
         optionalDonor.Controls.Add(DeviceButton("Обычная запись 8 разделов (wlx)",FlashDonor6001To5001,ReadBackend.RockchipCli,recheck:false));
@@ -87,13 +87,13 @@ internal sealed partial class MainWindow
         CardActions(Card(firmware,"Идентификация модели и Wi-Fi",
             "Поиск PVCR-6001, PVCR-5001 и ссылок на настройки точки доступа. Только анализ донорских образов."))
             .Controls.Add(Make("Найти источник имени точки доступа",AnalyzeDonorModelIdentity));
-        CardActions(Card(firmware,"Локальная адаптация ProductKey",
+        CardActions(Card(firmware,"ProductKey — экспериментальный кандидат",
             "Создаёт отдельные экспериментальные конфигурации из собственного home.img. Без изменения образа или NAND."))
             .Controls.Add(Make("Подготовить конфигурацию PVCR 5001",PrepareLocalModelIdentity));
-        CardActions(Card(firmware,"Имя точки доступа PVCR 5001",
+        CardActions(Card(firmware,"SSID PVCR 5001 — экспериментальный кандидат",
             "Отдельный кандидат hostapd.conf из собственного userdata.img; только SSID, без ProductKey и записи NAND."))
             .Controls.Add(Make("Подготовить исправление SSID",PrepareLocalAccessPointIdentity));
-        CardActions(Card(firmware,"Исследовательская копия userdata",
+        CardActions(Card(firmware,"Экспериментальная копия userdata",
             "Из собственного проверенного образа. Проверка одного изменённого байта и всех обычных файлов; без записи NAND."))
             .Controls.Add(Make("Создать userdata с SSID PVCR 5001",PrepareAccessPointImage));
         Group(firmware,"Доступные образы",("Сравнить 5004 и 6001",CompareDonors));
@@ -116,15 +116,16 @@ internal sealed partial class MainWindow
         var main=Card(device,"Основные проверки","Проверка соединения, памяти, разметки и загрузочной области.");
         var basic=CardActions(main);
         basic.Controls.Add(DeviceButton("Полный отчёт",DiagnoseDevice,primary:true));
-        nativeResearchAction=Make("Собрать архив (нативный RockUSB)",CollectNativeResearch);
-        basic.Controls.Add(nativeResearchAction);
+        nativeResearchAction=Make("Тест: собрать архив RockUSB",CollectNativeResearch);
+        var nativeResearch=Card(device,"Нативный RockUSB — экспериментально","Тесты DDR, RAM, IMAGE/LBA и Loader. Отчёт не доказывает физическую геометрию памяти. Без записи NAND.");
+        CardActions(nativeResearch).Controls.Add(nativeResearchAction);
         basic.Controls.Add(Make("Папка отчётов",OpenReportsFolder));
         var memoryActions=CardActions(Card(device,"Память NAND","Полная карта чтения и идентификаторы памяти. Отчёты сохраняются автоматически."));
         memoryActions.Controls.Add(DeviceButton("Проверить всю память",ScanLogicalMemory,primary:true));
         memoryActions.Controls.Add(DeviceButton("Сведения о памяти",ShowMemoryInfo));
-        var compare=Card(device,"Проблемы чтения","Сравнение IMAGE и LBA в одной USB-сессии Windows. Проверяются пересекающиеся чтения до, на и после границы 32 МиБ; только чтение.");
+        var compare=Card(device,"Проблемы чтения — экспериментальные тесты","Сравнение IMAGE/LBA и границы 32 МиБ. Исправление лимита меняет только RAM; остальные проверки читают данные. Аппаратное подтверждение ожидается.");
         var tests=CardActions(compare);
-        tests.Controls.Add(DeviceButton("Автоисправление ограничения 0xCC (только RAM)",RepairReadLimitAutomatically));
+        tests.Controls.Add(DeviceButton("Тест: исправить 0xCC (только RAM)",RepairReadLimitAutomatically));
         tests.Controls.Add(DeviceButton("Проверить чтение (32 МиБ)",ProbeReadSizes));
         tests.Controls.Add(DeviceButton("Сравнить IMAGE / LBA в одной сессии",ProbeBoundaryMatrix));
         tests.Controls.Add(DeviceButton("Проверить чтение с прежним дампом",ProbeAgainstDump));
@@ -141,14 +142,14 @@ internal sealed partial class MainWindow
 
         var expert=Page("Расширенные инструменты","Низкоуровневые операции для специалистов. Подтверждение записи обязательно.");
         Group(expert,"Разметка Parameter и GPT",("Проверить текст Parameter",InspectOfflineParameter),("Найти Parameter в дампе",FindParameterInDump),("Извлечь разделы по Parameter",SplitParameterDump),("Создать файлы ремонта GPT",ExportGptRepair));
-        var nand=Card(expert,"Физическая NAND и ECC","Для исходных физических файлов с известной геометрией. Логический дамп USB не содержит OOB.");
+        var nand=Card(expert,"Физическая NAND и ECC — экспериментально","Тестовые офлайн-инструменты для физических файлов с известной геометрией. Логический дамп USB не содержит OOB. Реальная NAND через собственный Runtime не проверена.");
         var nandActions=CardActions(nand);
         nandActions.Controls.Add(Make("Определить возможный формат NAND по размеру",InspectPhysicalCandidates));
         nandActions.Controls.Add(Make("Карта маркеров Bad Blocks",()=>InspectPhysicalNand(false)));
         nandActions.Controls.Add(Make("Сравнить физические дампы",()=>InspectPhysicalNand(true)));
         nandActions.Controls.Add(Make("Разделить Data и OOB",()=>InspectPhysicalNand(false,true)));
         nandActions.Controls.Add(Make("Проверить BCH",InspectLegacyEcc));
-        var idb=Card(expert,"Загрузочная область IDB","Создание экспериментальных файлов не разрешает их запись.");
+        var idb=Card(expert,"Загрузочная область IDB — экспериментально","Тестовые чтения и создание кандидатов IDB. Создание файла не разрешает его запись.");
         var idbActions=CardActions(idb);
         idbActions.Controls.Add(DeviceButton("Проверить IDB / BCH (авто)",CollectLegacyIdbEvidence,ReadBackend.WinUsb,recheck:false));
         idbActions.Controls.Add(DeviceButton("Прочитать IDB (528 байт, WinUSB)",CaptureLegacyIdb,ReadBackend.WinUsb));
@@ -160,7 +161,7 @@ internal sealed partial class MainWindow
         draftActions.Controls.Add(ForModel(Make("Редактор черновика",EditDraft)));
         draftActions.Controls.Add(ForModel(Make("Проверить пакет",InspectPackage)));
         draftActions.Controls.Add(DeviceButton("Сверить черновик с устройством",CheckDraft,recheck:false));
-        var guarded=Card(expert,"Постоянный Loader","Требуется проверенный аппаратный профиль и явное подтверждение.");
+        var guarded=Card(expert,"Постоянный Loader — экспериментально","Требуется проверенный аппаратный профиль и явное подтверждение. Экспериментальные SPL/Runtime здесь не разрешены.");
         guarded.Controls.Add(confirmed);
         CardActions(guarded).Controls.Add(ForRecovery(DeviceButton("Записать постоянный Loader",InstallPermanentLoader,ReadBackend.RockchipCli,recheck:false)));
     }

@@ -22,6 +22,8 @@
 | [NAND и ECC](nand-ecc.md) | Логическая и физическая геометрия |
 | [Linux Runtime RK3308](../native/rk3308/README.md) | RAM-only Linux, MTD, PRK1, USB CDC и цепочка загрузки |
 
+[Контрольная точка RK3308 и отложенные аппаратные испытания](native-runtime-checkpoint.md).
+
 ## Архив исследований
 
 Документация упорядочена по текущему состоянию проекта. Ранние журналы изменений, подробные эксперименты, первоначальные команды, исходные ссылки и промежуточные гипотезы сохранены в [неизменяемом снимке документации](https://github.com/SawaMEN/Polaris-FlashTool/tree/b31e693f1c976ba716e80ee95a2d9f6f2e257aed/docs) и [архиве Native Runtime](https://github.com/SawaMEN/Polaris-FlashTool/blob/b31e693f1c976ba716e80ee95a2d9f6f2e257aed/native/rk3308/README.md). Они не являются актуальным руководством и могут описывать уже исправленные ошибки.
