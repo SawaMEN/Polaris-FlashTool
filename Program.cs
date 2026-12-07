@@ -8,6 +8,17 @@ internal static class Program
 {
     [STAThread] static void Main(string[] args)
     {
+        if(args.Length==3&&args[0]=="--verify-app-release")
+        {
+            try
+            {
+                var release=ApplicationUpdate.Parse(File.ReadAllText(args[1]));
+                if(release.Version!=ApplicationUpdate.Current)throw new InvalidDataException("Release commit differs from running build.");
+                ApplicationUpdate.Verify(Environment.ProcessPath!,release);Environment.ExitCode=0;
+            }
+            catch(Exception e){File.WriteAllText(args[2],e.ToString());Environment.ExitCode=1;}
+            return;
+        }
         if(args.Length>0&&args[0]=="--apply-app-update")
         {
             try{ApplicationUpdate.Apply(args);}

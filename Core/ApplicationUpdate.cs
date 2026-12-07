@@ -141,7 +141,12 @@ internal static class ApplicationUpdate
         using var parent=Process.GetProcessById(pid);
         if(parent.StartTime.ToUniversalTime().Ticks!=ticks||!string.Equals(parent.MainModule?.FileName,target,StringComparison.OrdinalIgnoreCase))
             throw new IOException("Исходный процесс не подтверждён.");
-        string originalHash=Hash(self);Verify(candidate,release);
+        foreach(string path in new[]{self,dir,target,candidate})
+            if((File.GetAttributes(path)&FileAttributes.ReparsePoint)!=0)
+                throw new IOException("Обновление через ссылку или reparse point запрещено.");
+        string originalHash=Hash(self);
+        if(Hash(target)!=originalHash)throw new IOException("Помощник отличается от исходного EXE.");
+        Verify(candidate,release);
         using(File.Create(Path.Combine(dir,"ready"))){}
         if(!parent.WaitForExit(60000))throw new IOException("Программа не завершилась; EXE не заменён.");
         if(Hash(target)!=originalHash)throw new IOException("Исходный EXE изменился.");
