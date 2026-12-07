@@ -4,15 +4,9 @@ internal sealed partial class MainWindow
 {
     async Task DiagnosePrebootUsb()
     {
-        using var dialog=new Form{Text="PPB1 — локальный профиль WinUSB",Width=600,Height=210,StartPosition=FormStartPosition.CenterParent,FormBorderStyle=FormBorderStyle.FixedDialog,MaximizeBox=false,MinimizeBox=false};
-        var layout=new TableLayoutPanel{Dock=DockStyle.Fill,Padding=new Padding(12),ColumnCount=1,RowCount=3};
-        layout.Controls.Add(new Label{Text="Только уже запущенный диагностический SPL с назначенными VID:PID:GUID. Драйвер WinUSB должен быть уже привязан. Loader не загружается.",AutoSize=true,Dock=DockStyle.Fill},0,0);
-        var input=new TextBox{MaxLength=46,Dock=DockStyle.Fill};layout.Controls.Add(input,0,1);
-        var ok=new Button{Text="Найти и прочитать PPB1",DialogResult=DialogResult.OK,AutoSize=true};
-        layout.Controls.Add(ok,0,2);dialog.AcceptButton=ok;dialog.Controls.Add(layout);
-        if(dialog.ShowDialog(this)!=DialogResult.OK){SetOutcome("Проверка отменена.");return;}
-        var profile=PrebootUsbProfile.Parse(input.Text);
-        if(!Ask("Прочитать два одинаковых 80-байтовых отчёта с единственного указанного PPB1 устройства? Никакой загрузки Loader, изменения драйвера или записи NAND."))return;
+        var profile=await Task.Run(PrebootWinUsb.Discover);
+        Append($"PPB1 USB: {profile.Vid:X4}:{profile.Pid:X4}\r\n");
+        if(!Ask("Прочитать два одинаковых 80-байтовых отчёта с единственного найденного PPB1 устройства? Никакой загрузки Loader, изменения драйвера или записи NAND."))return;
         byte[] raw=await Task.Run(()=>PrebootWinUsb.Read(profile));
         SavePrebootReport(raw,"winusb-repeat");
     }

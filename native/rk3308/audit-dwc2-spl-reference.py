@@ -35,8 +35,14 @@ def check_symbols(text):
     need(not names&forbidden,"Download or host symbols: "+str(names&forbidden))
     need("polaris_preboot_report" in names,"Halt-only diagnostic hook absent")
     need("polaris_ppb_usb_serve" in names and "usb_gadget_register_driver" in names,"USB registration path absent")
-    # The late unconditional halt makes RAM loader unreachable; check no other registered loaders.
-    SPL["symbols"](text)
+    # Diagnostic core halts before boot_from_devices; linker may discard
+    # board_boot_order and its caller. Do not require unreachable functions.
+    registered={n for n in names if "_u_boot_list_2_spl_image_loader_2_" in n}
+    need(registered<={"_u_boot_list_2_spl_image_loader_2_BOOT_DEVICE_RAM0ramboot_load_image"},
+         "Unexpected boot loaders: "+str(registered))
+    need(not names&{"spl_mmc_load_image","spl_nand_load_image","spl_spi_load_image","spl_usb_load_image",
+                    "spl_sata_load_image","spl_nvme_load_image","spl_ufs_load_image","spl_nor_load_image","spl_net_load_image"},
+         "Storage/network loader linked")
 
 def dtprop(path,node,prop,typ="s"):
     return subprocess.check_output(["fdtget","-t",typ,str(path),node,prop],text=True).strip()
@@ -84,7 +90,7 @@ def patch(root):
     text=text.replace(early,"\tpreloader_console_init();")
     text=text.replace(marker,"\tpolaris_ppb_usb_serve(report);\n"+marker)
     # Copy headers into source directory for the adapter's local includes.
-    for name in ("preboot-usb-reference.h","preboot-ep0-reference.h","preboot-dwc2-gadget-reference.h"):
+    for name in ("preboot-usb-reference.h","preboot-msos-reference.h","preboot-ep0-reference.h","preboot-dwc2-gadget-reference.h"):
         (f.parent/name).write_text((HERE/name).read_text())
     anchor="noinline void polaris_preboot_report(void)"
     need(text.count(anchor)==1,"Diagnostic definition changed")
@@ -113,5 +119,5 @@ def main():
     if a.dtb:check_dt(a.dtb)
     print(json.dumps(dict(schema=1,state="compile-reference-only",controller="DWC2",board="ROCK Pi S",
           config_checked=True,linked_drivers_checked=bool(a.symbols),spl_dtb_checked=bool(a.dtb),
-          gadget_registration_compiled=bool(a.symbols),gadget_registered=False,usb_enumeration_verified=False,hardware_qualified=False,boot_allowed=False),indent=2))
+          gadget_registration_compiled=bool(a.symbols),msos20_compiled=bool(a.symbols),gadget_registered=False,usb_enumeration_verified=False,hardware_qualified=False,boot_allowed=False),indent=2))
 if __name__=="__main__":main()

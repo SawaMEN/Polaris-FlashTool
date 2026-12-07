@@ -115,4 +115,7 @@ python3 "$here/audit-dwc2-spl-reference.py" --config "$usbbuild/.config" --symbo
 install -m 0644 "$usbbuild/.config" "$out/dwc2-reference.config"
 git -C "$src" diff > "$out/dwc2-source.patch"
 aarch64-linux-gnu-readelf -h "$usbbuild/spl/u-boot-spl" > "$out/dwc2-elf-header.txt"
+aarch64-linux-gnu-objdump -d --disassemble=board_init_r "$usbbuild/spl/u-boot-spl" > "$out/dwc2-board-init.txt"
+grep -Eq 'bl[[:space:]].*<polaris_preboot_report>' "$out/dwc2-board-init.txt"
+grep -Eq 'bl[[:space:]].*<hang>' "$out/dwc2-board-init.txt"
 cat "$out/dwc2-spl-evidence.json"

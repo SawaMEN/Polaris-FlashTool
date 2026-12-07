@@ -21,10 +21,23 @@ internal sealed record PrebootUsbProfile(ushort Vid,ushort Pid,Guid InterfaceGui
 }
 internal static class PrebootWinUsb
 {
+    internal static readonly Guid InterfaceGuid=new("8C7A2B91-54E6-4D03-AC85-67D2E919B4F0");
+    internal static PrebootUsbProfile Discover()
+    {
+        var paths=WinUsbTransport.Enumerate(InterfaceGuid).Distinct(StringComparer.OrdinalIgnoreCase).Take(2).ToArray();
+        if(paths.Length!=1)throw new IOException(paths.Length==0?"PPB1 не найден. Диагностический SPL должен уже работать.":"Обнаружено несколько PPB1 устройств.");
+        return ProfileFromPath(paths[0]);
+    }
+    internal static PrebootUsbProfile ProfileFromPath(string path)
+    {
+        var m=Regex.Match(path,@"(?i)\A\\\\\?\\usb#vid_([0-9a-f]{4})&pid_([0-9a-f]{4})(?=[&#])",RegexOptions.CultureInvariant);
+        if(!m.Success)throw new IOException("Некорректный USB путь PPB1.");
+        return PrebootUsbProfile.Parse(m.Groups[1].Value+":"+m.Groups[2].Value+":"+InterfaceGuid.ToString("D"));
+    }
     static string Single(PrebootUsbProfile profile)
     {
-        var paths=WinUsbTransport.Enumerate(profile.InterfaceGuid).Where(profile.Matches).Distinct(StringComparer.OrdinalIgnoreCase).Take(2).ToArray();
-        if(paths.Length!=1)throw new IOException("Нужен ровно один PPB1 WinUSB-интерфейс с заданным локальным профилем.");
+        var paths=WinUsbTransport.Enumerate(profile.InterfaceGuid).Distinct(StringComparer.OrdinalIgnoreCase).Take(2).ToArray();
+        if(paths.Length!=1||!profile.Matches(paths[0]))throw new IOException("Нужен ровно один PPB1 WinUSB-интерфейс с заданным локальным профилем.");
         return paths[0];
     }
     static void Need(bool ok,string message){if(!ok)throw new IOException(message);}
@@ -65,7 +78,7 @@ internal static class PrebootWinUsb
     }
     internal static void ValidateDescriptors(PrebootUsbProfile p,byte[] device,byte[] config)
     {
-        byte[] expected={18,1,0,2,0,0,0,64,(byte)p.Vid,(byte)(p.Vid>>8),(byte)p.Pid,(byte)(p.Pid>>8),0,1,0,0,0,1};
+        byte[] expected={18,1,0x10,2,0,0,0,64,(byte)p.Vid,(byte)(p.Vid>>8),(byte)p.Pid,(byte)(p.Pid>>8),0,1,0,0,0,1};
         byte[] cfg={9,2,18,0,1,1,0,0x80,1,9,4,0,0,0,0xff,0x50,1,0};
         Need(device.AsSpan().SequenceEqual(expected)&&config.AsSpan().SequenceEqual(cfg),"USB-дескрипторы не соответствуют PPB1.");
     }
@@ -76,8 +89,11 @@ internal static class PrebootWinUsb
         void Reject(Action a){try{a();}catch(IOException){return;}throw new Exception("Invalid PPB1 target accepted.");}
         Reject(()=>PrebootUsbProfile.Parse("2207:330e:12345678-1234-1234-1234-123456789abc"));
         Reject(()=>PrebootUsbProfile.Parse("1234:5678:00000000-0000-0000-0000-000000000000"));
-        byte[] device={18,1,0,2,0,0,0,64,0x34,0x12,0x78,0x56,0,1,0,0,0,1};
+        byte[] device={18,1,0x10,2,0,0,0,64,0x34,0x12,0x78,0x56,0,1,0,0,0,1};
         byte[] cfg={9,2,18,0,1,1,0,0x80,1,9,4,0,0,0,0xff,0x50,1,0};
+        var detected=ProfileFromPath(@"\\?\usb#vid_1234&pid_5678#test");
+        if(detected.Vid!=p.Vid||detected.Pid!=p.Pid||detected.InterfaceGuid!=InterfaceGuid)throw new Exception("PPB1 discovery.");
+        Reject(()=>ProfileFromPath(@"\\?\usb#vid_2207&pid_330e#test"));
         ValidateDescriptors(p,device,cfg);cfg[13]=2;Reject(()=>ValidateDescriptors(p,device,cfg));
     }
     [StructLayout(LayoutKind.Sequential,Pack=1)] struct ControlSetup{public byte RequestType,Request;public ushort Value,Index,Length;}

@@ -3,7 +3,7 @@ on:
   push:
     paths:
       - 'native/rk3308/*spl-reference*'
-      - 'native/rk3308/*preboot-usb-reference*'
+      - 'native/rk3308/*preboot-*-reference*'
       - 'native/rk3308/audit-stage1-ddr.py'
       - 'native/rk3308/inspect-rkbin.py'
       - 'native/rk3308/audit-usb-reference.py'
