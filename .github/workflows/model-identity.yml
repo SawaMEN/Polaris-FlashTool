@@ -3,6 +3,7 @@ on:
   push:
     paths:
       - 'Firmware/ModelIdentity*.cs'
+      - 'Firmware/AccessPoint*.cs'
       - 'Firmware/FirmwareFileSystem.cs'
       - 'tests/ModelIdentity/**'
       - '.github/workflows/model-identity.yml'

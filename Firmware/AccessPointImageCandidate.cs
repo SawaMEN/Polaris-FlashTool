@@ -3,7 +3,7 @@ using System.Security.Cryptography;
 namespace PolarisFlashTool;
 
 // A bounded offline clone of the observed 10 MiB userdata partition.
-// Only an exact, uniquely stored, regular hostapd file is eligible. No
+// Only an exact, singly linked, regular hostapd file is eligible. No
 // filesystem metadata edits, raw device access, recovery authority or write.
 internal static class AccessPointImageCandidate
 {
@@ -23,14 +23,14 @@ internal static class AccessPointImageCandidate
         Need(entry!=null&&entry.Size>0&&entry.Size<=65536,"Не найдена точная конфигурация hostapd.");
         Need(listing.Count(x=>x.Id==entry!.Id)==1,"Конфигурация имеет другие ссылки.");
         byte[] original=before.Read(entry!),candidate=AccessPointIdentity.Build(original);
-        int start=source.AsSpan().IndexOf(original);
-        Need(start>=0&&source.AsSpan().LastIndexOf(original)==start,"Конфигурация не расположена единственным непрерывным диапазоном.");
         int changed=-1;
         for(int i=0;i<original.Length;i++)
             if(original[i]!=candidate[i])
             {Need(changed<0,"Изменено больше одного байта.");changed=i;}
         Need(changed>=0&&original[changed]==(byte)'6'&&candidate[changed]==(byte)'5',"Неверное изменение SSID.");
-        byte[] output=source.ToArray();int offset=checked(start+changed);output[offset]=candidate[changed];
+        int offset=before.DirectFileByteOffset(entry!,changed);
+        Need(offset>=0&&offset<source.Length&&source[offset]==original[changed],"Отображение inode не совпадает с исходным файлом.");
+        byte[] output=source.ToArray();output[offset]=candidate[changed];
         using var after=new ExtReader(new MemoryStream(output,false));
         var newListing=after.List();
         Need(before.Format==after.Format&&listing.SequenceEqual(newListing),"Метаданные или дерево EXT2 изменились.");

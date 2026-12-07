@@ -129,6 +129,29 @@ internal sealed class ExtReader:FirmwareFileSystem
         Need(size<=long.MaxValue,"Размер inode слишком велик.");
         return new(path,id,(long)size,kind);
     }
+    // Offline evidence only: map one byte of an ordinary, singly linked
+    // non-extent EXT2 file via its allocated direct data block.
+    internal int DirectFileByteOffset(FirmwareFile file,int offset)
+    {
+        Need(format.StartsWith("EXT2",StringComparison.Ordinal)&&file.Kind=="Файл"&&
+            file==Describe(file.Id,file.Path)&&offset>=0&&offset<file.Size,"Неверный файл или смещение EXT2.");
+        byte[] inode=Inode(file.Id);uint flags=U(inode,32);
+        Need(H(inode,26)==1&&(flags&0x10080804u)==0,"Неподдерживаемые ссылки или флаги inode.");
+        int logical=offset/bs;
+        Need(logical<12,"Для кандидата поддерживается только прямой блок EXT2.");
+        uint block=U(inode,40+logical*4);
+        Need(block>=first&&block<blocks&&block!=0,"Нет выделенного прямого блока.");
+        ulong group=(block-first)/perGroup,index=(block-first)%perGroup;
+        byte[] descriptor=At((ulong)(first+1)*(uint)bs+group*(uint)descriptorSize,descriptorSize);
+        uint bitmap=U(descriptor,0),inodeBitmap=U(descriptor,4),table=U(descriptor,8);
+        ulong tableBlocks=((ulong)perInode*(uint)inodeSize+(uint)bs-1)/(uint)bs;
+        Need(bitmap>=first&&bitmap<blocks&&index<(ulong)bs*8&&
+            block!=bitmap&&block!=inodeBitmap&&!(block>=table&&(ulong)block<table+tableBlocks),
+            "Блок пересекает метаданные EXT2.");
+        byte[] bits=Block(bitmap);
+        Need((bits[(int)(index/8)]&(1<<(int)(index%8)))!=0,"Блок не отмечен выделенным.");
+        return checked((int)((ulong)block*(uint)bs+(uint)(offset%bs)));
+    }
     byte[] Block(uint n){Need(n>=first&&n<blocks&&n!=0,"Блок EXT2 вне диапазона.");return At((ulong)n*(uint)bs,bs);}
     uint Pointer(uint block,ulong index,int depth)
     {
