@@ -11,6 +11,7 @@
 #include <string.h>
 #include <sys/stat.h>
 #include <sys/statfs.h>
+#include <sys/sysmacros.h>
 #include <sys/wait.h>
 #include <termios.h>
 #include <unistd.h>
@@ -85,7 +86,7 @@ int main(int argc,char **argv)
        set(ROOT "/strings/0x409/product","Polaris PRK1 diagnostic")||
        set(ROOT "/strings/0x409/serialnumber","PRK1-RESEARCH")||
        mkdir(ROOT "/configs/c.1",0700)||mkdir(ROOT "/functions/acm.usb0",0700)||
-       symlink("../../functions/acm.usb0",ROOT "/configs/c.1/acm.usb0"))goto done;
+       symlink(ROOT "/functions/acm.usb0",ROOT "/configs/c.1/acm.usb0"))goto done;
     linked=1;
     /* Configure raw binary mode before advertising the USB interface. */
     for(int i=0;i<50;i++){
@@ -95,6 +96,11 @@ int main(int argc,char **argv)
         usleep(100000);
     }
     if(tty<0||fstat(tty,&st)||!S_ISCHR(st.st_mode))goto done;
+    unsigned maj=0,min=0;
+    FILE *dev=fopen("/sys/class/tty/ttyGS0/dev","r");
+    if(!dev)goto done;
+    int fields=fscanf(dev,"%u:%u",&maj,&min);fclose(dev);
+    if(fields!=2||major(st.st_rdev)!=maj||minor(st.st_rdev)!=min)goto done;
     struct termios mode;
     if(tcgetattr(tty,&mode)<0)goto done;
     cfmakeraw(&mode);mode.c_cflag|=CLOCAL|CREAD;
