@@ -18,6 +18,7 @@ internal sealed partial class MainWindow
         IReadOnlyList<LoaderRamCorrelation.Result> anchorCorrelations=Array.Empty<LoaderRamCorrelation.Result>();
         IReadOnlyList<LoaderRamCorrelation.Result> neighborhoodCorrelations=Array.Empty<LoaderRamCorrelation.Result>();
         string? neighborhoodHash=null;bool correlationComplete=false;
+        LoaderDdrEvidence.Result? ddrEvidence=null;
         bool memoryProbeStarted=false;
         confirmed.Checked=false;
         void Stage(string name,string state,string detail)
@@ -146,6 +147,8 @@ internal sealed partial class MainWindow
                 neighborhoodHash=DeviceDiagnostic.Digest(neighborhood);
                 neighborhoodCorrelations=await Task.Run(()=>LoaderRamCorrelation.CompareNeighborhood(neighborhood,loaders));
                 correlationComplete=true;
+                ddrEvidence=await Task.Run(()=>LoaderDdrEvidence.Inspect(neighborhood));
+                notes.Add($"DDR candidate scan in existing 4 KiB window: {ddrEvidence.Markers.Count} literal markers, {ddrEvidence.GeometryCandidates.Count} geometry records, {ddrEvidence.TagCandidates.Count} checksum-valid tag hypotheses. No physical DDR proof.");
                 notes.Add("Verified 4 KiB Loader correlation: "+
                     neighborhoodCorrelations.Count(x=>x.State=="exact-window-match")+" exact candidate views; "+
                     neighborhoodCorrelations.Count(x=>x.State=="window-differs")+" differing candidate views. No execution authority.");
@@ -184,6 +187,10 @@ internal sealed partial class MainWindow
                     completed=ramStarted&&ramRows.Count==LoaderRamEvidence.Plan.Count&&failure==null,
                     error=failure,scope="Fixed code window only; hashes and classifications, no raw RAM, no free-region or execution authority.",
                     rows=ramRows},new JsonSerializerOptions{WriteIndented=true}));
+                Entry("ddr-ram-evidence.json",JsonSerializer.Serialize(new{schema=1,completed=ddrEvidence!=null,
+                    address=LoaderRamEvidence.NeighborhoodAddress,bytes=LoaderRamEvidence.NeighborhoodLength,
+                    evidence=ddrEvidence,physicalCapacityVerified=false,dramBanksVerified=false,bootAllowed=false,
+                    scope="Existing fingerprinted code window only. No raw bytes or pointer following. DDR_MEM format is not supported by upstream RK3308 bank discovery."},new JsonSerializerOptions{WriteIndented=true}));
                 Entry("loader-ram-correlation.json",JsonSerializer.Serialize(new{schema=1,
                     completed=correlationComplete,anchorAddress=LoaderRamCorrelation.Address,anchorBytes=LoaderRamCorrelation.Length,
                     anchor=anchorCorrelations,neighborhoodAddress=LoaderRamEvidence.NeighborhoodAddress,

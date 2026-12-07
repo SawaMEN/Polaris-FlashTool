@@ -1,0 +1,9 @@
+# DDR evidence within existing RockUSB RAM diagnostics
+
+The previous DDR analyzer SPL and Windows jobs passed. Direct inspection of all three catalog loaders found no aligned literal 0x54410052 (DDR_MEM), 0x54410001 (ATAG_CORE), 0xff000508/50c (GRF OS_REG2/3) or 0xff000000 in the continuous RC4 view of either stage 471 or stage 472. Geometry format strings are found in 471, not 472 in that view. No absence of code references is proved: constants can be synthesized by instructions and encrypted/encoded differently. The extended Python report covers raw, sector-RC4 and continuous-RC4 views of 471, 472 and FlashData, with bounded literal locations/counts.
+
+Upstream pinned U-Boot arch/arm/mach-rockchip/sdram.c explicitly limits its DDR_MEM ATAG bank discovery to RK3588/RK3576/RK3568/RK3528 with external TPL. That location is outside our existing diagnostic window, and RK3308 support is not established. Do not read it via RockUSB. No arbitrary MMIO or pointer-following. No expansion of the RAM read plan.
+
+The native research archive now includes ddr-ram-evidence.json. It scans only the existing repeated, overlap-checked 4 KiB Loader code neighborhood, requires both known code fingerprints, and records aligned literals, complete geometry text or candidate DDR_MEM tags with exact length, nonzero checksum, conservative ordered bank bounds and zero unused entries. A structurally valid tag remains only a format hypothesis, not a physical memory measurement. No raw RAM is exported. Tests cover a synthetic tag, bad checksum, out-of-aperture bank and missing fingerprint. No change to native transport or write capabilities.
+
+The immediate next evidence is a real native research archive from the updated app. If its scan is empty (quite possible for a code window), no more RAM addresses are guessed. Prefer the already-supported UART DDR evidence route or qualified PPB1 measurement. Actual capacity and firmware runtime reservations remain unknown.

@@ -5,6 +5,7 @@ import json
 from pathlib import Path
 import re
 import runpy
+import struct
 
 HERE=Path(__file__).resolve().parent
 H=runpy.run_path(str(HERE/"inspect-ddr-handoff.py"))
@@ -14,12 +15,22 @@ MARKERS=(b"LPDDR2",b"DDR3",b"Col=",b"Bank=",b"Row=",b"Size=",b"MB",b"MHz")
 VERSION=re.compile(rb"DDR Version V[0-9.]+(?: [0-9]{8})?|DDR [0-9a-f]{10} [ -~]{1,100},fwver: v[0-9.]+")
 ERROR=re.compile(rb"(?:ERROR: [ -~]{4,100}|Fail to detect DDR type\.|sdram_detect cap fail)")
 # Require all fields within a compact cluster rather than random strings.
+LITERALS={0x54410001:'ATAG_CORE',0x54410052:'DDR_MEM',0xff000508:'GRF OS_REG2 address',0xff00050c:'GRF OS_REG3 address',0xff000000:'GRF base'}
+
 def inspect_view(data):
     versions=[dict(offset=m.start(),text=m.group().decode("ascii")) for m in VERSION.finditer(data)]
     clusters=[]
     for m in re.finditer(rb"LPDDR2\x00+DDR3\x00+ *Col=\x00+ *Bank=\x00+ *Row=\x00+ *Size=\x00+ *MB",data):
         clusters.append(dict(offset=m.start(),bytes=m.end()-m.start(),fields=["type","columns","banks","rows","size_mb"]))
-    return dict(sha256=RK["sha"](data),versions=versions[:16],geometry_clusters=clusters[:16],
+    literals={name:[] for name in LITERALS.values()}
+    counts={name:0 for name in LITERALS.values()}
+    for off in range(0,len(data)-3,4):
+        word=struct.unpack_from("<I",data,off)[0]
+        if word in LITERALS:
+            name=LITERALS[word];counts[name]+=1
+            if len(literals[name])<32:literals[name].append(off)
+    return dict(sha256=RK["sha"](data),aligned_literal_counts=counts,aligned_literal_offsets=literals,
+                versions=versions[:16],geometry_clusters=clusters[:16],
                 diagnostic_errors=[dict(offset=m.start(),text=m.group().decode("ascii")) for m in ERROR.finditer(data)][:32],
                 runtime_detection_strings=bool(clusters and versions))
 def catalog(root):
@@ -31,7 +42,7 @@ def catalog(root):
         RK["need"](RK["sha"](data)==loader["sha256"],"Loader changed")
         components=[]
         for p in loader["parts"]:
-            if not (p["kind"]=="471" or p["kind"]=="Loader" and p["name"].lower()=="flashdata"):continue
+            if not (p["kind"] in ("471","472") or p["kind"]=="Loader" and p["name"].lower()=="flashdata"):continue
             chunk=data[p["offset"]:p["offset"]+p["bytes"]]
             RK["need"](RK["sha"](chunk)==p["sha256"],"DDR component changed")
             views=[dict(view=name,**inspect_view(v)) for name,v in H["views"](chunk)]
@@ -71,6 +82,7 @@ def uart(data,r2=None,r3=None):
 def selftest():
     s=b"DDR Version V2.06 20211109\0LPDDR2\0\0DDR3\0Col=\0 Bank=\0 Row=\0 Size=\0MB\0"
     assert inspect_view(s)["runtime_detection_strings"]
+    assert inspect_view(struct.pack("<I",0x54410052))["aligned_literal_counts"]["DDR_MEM"]==1
     assert not inspect_view(b"DDR Version V2.06\0LPDDR2\0").get("runtime_detection_strings")
     line=b"DDR3 Col=10 Bank=8 Row=15 Size=512MB\r\n"
     assert uart(line,0x6285,0)["registers_agree"]
