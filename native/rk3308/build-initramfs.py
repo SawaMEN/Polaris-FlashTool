@@ -46,8 +46,8 @@ def archive(entries):
         pad(buf)
     return bytes(buf)
 
-def entries(init, agent):
-    return [
+def entries(init, agent, cdc=None):
+    result = [
         ('.', stat.S_IFDIR | 0o755, b'', 0, 0),
         ('bin', stat.S_IFDIR | 0o755, b'', 0, 0),
         ('dev', stat.S_IFDIR | 0o755, b'', 0, 0),
@@ -56,17 +56,22 @@ def entries(init, agent):
         ('init', stat.S_IFREG | 0o555, init, 0, 0),
         ('bin/mtd-probe', stat.S_IFREG | 0o555, agent, 0, 0),
     ]
+    if cdc is not None:
+        result.append(('bin/cdc-gadget', stat.S_IFREG | 0o555, cdc, 0, 0))
+    return result
 
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument('--init', required=True, type=Path)
     parser.add_argument('--agent', required=True, type=Path)
     parser.add_argument('--out', required=True, type=Path)
+    parser.add_argument('--cdc', type=Path, help='include inactive research helper; PID 1 remains unchanged')
     args = parser.parse_args()
     init, agent = args.init.read_bytes(), args.agent.read_bytes()
-    for binary in (init, agent):
+    cdc = args.cdc.read_bytes() if args.cdc else None
+    for binary in (init, agent) + ((cdc,) if cdc is not None else ()):
         static_arm64(binary)
-    items = entries(init, agent)
+    items = entries(init, agent, cdc)
     raw = archive(items)
     packed = gzip.compress(raw, compresslevel=9, mtime=0)
     # gzip OS header byte may vary by Python/zlib; use a fixed portable value.
@@ -81,6 +86,8 @@ def main():
         'init_sha256': sha(init), 'agent_sha256': sha(agent),
         'initramfs_sha256': sha(packed), 'initramfs_bytes': len(packed),
         'entries': [x[0] for x in items],
+        'cdc_included': cdc is not None, 'cdc_autostart': False,
+        'cdc_sha256': sha(cdc) if cdc is not None else None,
     }
     for name, data in [('initramfs.cpio.gz', packed),
                        ('initramfs.json', (json.dumps(metadata, indent=2) + '\n').encode())]:
