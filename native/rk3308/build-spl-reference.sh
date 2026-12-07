@@ -93,3 +93,21 @@ aarch64-linux-gnu-readelf -h "$build/spl/u-boot-spl" > "$out/preboot-elf-header.
 sha256sum "$build/spl/u-boot-spl" | sed "s|$build/||" > "$out/preboot-elf-SHA256SUMS"
 git -C "$src" diff > "$out/preboot-source.patch"
 printf '%s\n' 'Halt-only reference ELF compiled; no hardware execution or boot authority.' > "$out/preboot-status.txt"
+
+
+# Separate peripheral-driver SPL configuration, after halt-only UART audit.
+# No USB gadget identity or registration, no binary packaging or transfer.
+usbbuild="$work/usb-build"
+python3 "$here/audit-dwc2-spl-reference.py" --patch-source "$src"
+make -C "$src" O="$usbbuild" rock-pi-s-rk3308_defconfig
+"$src/scripts/kconfig/merge_config.sh" -m -O "$usbbuild" "$usbbuild/.config" "$here/spl-reference.config" "$here/dwc2-spl-reference.config"
+make -C "$src" O="$usbbuild" olddefconfig
+python3 "$here/audit-dwc2-spl-reference.py" --config "$usbbuild/.config"
+make -C "$src" O="$usbbuild" -j"$(nproc)" spl/u-boot-spl spl/u-boot-spl.dtb
+aarch64-linux-gnu-nm "$usbbuild/spl/u-boot-spl" > "$work/dwc2-symbols.txt"
+python3 "$here/audit-dwc2-spl-reference.py" --config "$usbbuild/.config" --symbols "$work/dwc2-symbols.txt" \
+    --dtb "$usbbuild/spl/u-boot-spl.dtb" > "$out/dwc2-spl-evidence.json"
+install -m 0644 "$usbbuild/.config" "$out/dwc2-reference.config"
+git -C "$src" diff > "$out/dwc2-source.patch"
+aarch64-linux-gnu-readelf -h "$usbbuild/spl/u-boot-spl" > "$out/dwc2-elf-header.txt"
+cat "$out/dwc2-spl-evidence.json"

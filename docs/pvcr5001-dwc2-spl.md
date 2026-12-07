@@ -1,0 +1,7 @@
+# Separate DWC2 SPL reference
+
+The PPB1/SPL fix d989392 passed the SPL workflow 47811276460 and the three Linux/runtime checks. Windows run 47811276709 failed while parsing scripts/publish-preview.ps1, independently of the USB codec.
+
+A new isolated build profile enables U-Boot's DWC2 peripheral controller, SPL gadget driver model and RK3308 INNO USB2 PHY. It preserves PHY clock names in the stripped SPL device tree. The temporary ROCK Pi S overlay keeps the OTG PHY and its parent, sets peripheral mode, disables both host controllers and host PHY, removes OTG phy-supply and disables the reference VBUS regulator. No Polaris pin or power rail is guessed. The upstream SPL gadget Makefile is patched to omit the unused g_dnl composite download object; DFU, RockUSB, Fastboot, mass storage, SDP and host functions are forbidden by config and checked linked symbols.
+
+CI builds a separate ELF, validates the resolved config, linked driver registrations and SPL DTB with fdtget. Only evidence/config/source diff are published. It retains the halt-only UART diagnostic hook; no gadget registration, VID/PID, actual USB enumeration, or transfer is implemented. No physical device action is authorized, no NAND operation. The next step is a minimal device-side EP0 gadget with explicit authorized identity and fixed PPB1 response; Windows discovery after that. The actual board clock/PHY wiring and original BL31 reservations still require qualification.

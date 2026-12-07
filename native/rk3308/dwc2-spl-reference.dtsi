@@ -1,0 +1,27 @@
+/* ROCK Pi S compile-only overlay. No Polaris board authorization. */
+&usb2phy_grf { bootph-all; };
+&u2phy {
+	bootph-all;
+	status = "okay";
+};
+&u2phy_otg {
+	bootph-all;
+	/delete-property/ phy-supply;
+	status = "okay";
+};
+&u2phy_host {
+	/delete-property/ phy-supply;
+	status = "disabled";
+};
+&usb20_otg {
+	bootph-all;
+	dr_mode = "peripheral";
+	status = "okay";
+};
+&usb_host_ehci { status = "disabled"; };
+&usb_host_ohci { status = "disabled"; };
+&vcc5v0_otg {
+	/delete-property/ regulator-always-on;
+	/delete-property/ regulator-boot-on;
+	status = "disabled";
+};
