@@ -130,6 +130,7 @@ internal sealed partial class MainWindow
         idbActions.Controls.Add(DeviceButton("Прочитать IDB (528 байт, WinUSB)",CaptureLegacyIdb,ReadBackend.WinUsb));
         idbActions.Controls.Add(Make("Создать Legacy IDB",ExportLegacyIdb));
         idbActions.Controls.Add(Make("Создать новый IDB",ExportNewIdb));
+        idbActions.Controls.Add(DeviceButton("Сравнить Loader с IDB устройства",ComparePermanentIdb,recheck:false));
         var draft=Card(expert,"Подготовка пакетов восстановления","Проверка черновика и файлов, без автоматического допуска к записи.");
         var draftActions=CardActions(draft);
         draftActions.Controls.Add(ForModel(Make("Редактор черновика",EditDraft)));
