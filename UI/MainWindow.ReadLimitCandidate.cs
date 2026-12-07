@@ -152,7 +152,21 @@ internal sealed partial class MainWindow
             File.Move(Path.Combine(dir,"full-dump.img"),Path.Combine(dir,"experimental-read-limit-verified.img"));
             Log("EXPERIMENTAL CAPTURE VERIFIED; bytes="+result.Bytes+"; SHA256="+result.Sha256+
                 "; no recovery authority");
+            // Optional offline derivative. A failure here never invalidates
+            // the already verified full capture or authorizes another USB read.
             SetOutcome("Полное двойное чтение подтверждено. Экспериментальный дамп сохранён.");
+            try
+            {
+                status.Text="Извлечение собственного userdata из проверенного дампа…";
+                string export=await Task.Run(()=>ReadLimitUserdataExport.Export(
+                    Path.Combine(dir,"experimental-read-limit-verified.img"),result.Sha256,
+                    Path.Combine(dir,"userdata-evidence"),()=>readStopRequested));
+                Log("OFFLINE USERDATA: "+export);
+            }
+            catch(Exception e) when(e is IOException or InvalidDataException or UnauthorizedAccessException or OperationCanceledException or NotSupportedException)
+            {
+                Log("OFFLINE USERDATA NOT EXPORTED: "+e.Message+"; verified full dump retained");
+            }
         }
         catch
         {
