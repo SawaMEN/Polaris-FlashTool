@@ -792,7 +792,8 @@ internal sealed partial class MainWindow
                 uint ccBefore=ReadComparison.CcSectors(before),ccAfter=ReadComparison.CcSectors(after);
                 if(ccBefore>0||ccAfter>0)suspectMemory=true;
                 boundaryReadLimitDetected=RamReadLimitProfiles.IsBoundarySymptom(before,beforeRepeat,after,afterRepeat);
-                Append($"32 МиБ: CC до границы {ccBefore}/{s}, после {ccAfter}/{s}; характерный сбой: {boundaryReadLimitDetected}.\r\n");
+                Append($"32 МиБ: CC до границы {ccBefore}/{s}, после {ccAfter}/{s}; характерный сбой: {boundaryReadLimitDetected}. "+
+                    RamReadLimitProfiles.BoundaryEvidence(before,beforeRepeat,after,afterRepeat)+"\r\n");
             }
             // Detect the known 0xCC padding failure before reading hundreds of MiB.
             const uint tailSectors=RawImageGuard.PaddingThreshold/512;

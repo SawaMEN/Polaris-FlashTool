@@ -445,12 +445,18 @@ internal sealed partial class MainWindow
                         }
                         if(actual.Length!=expectedBytes.Length)
                             throw new IOException("Неполное обратное чтение "+name+".");
-                        if(actual.AsSpan().SequenceEqual(expectedBytes))checkedSectors+=n;
-                        else if(CliBootState.KnownUnavailableReadback(address,actual,expectedBytes))
+                        if(actual.AsSpan().IndexOfAnyExcept((byte)0xcc)<0)
                         {
+                            if(address<RamReadLimitProfiles.Boundary)
+                                throw new IOException("Сплошной CC при обратном чтении ниже 32 МиБ: "+name);
+                            byte[] repeat=await session.Read(address,n);
+                            await CheckTarget();
+                            if(!actual.AsSpan().SequenceEqual(repeat))
+                                throw new IOException("Нестабильный CC при обратном чтении: "+name);
                             unavailableSectors+=n;
                             Journal("READBACK UNAVAILABLE CC "+name+" LBA="+address+" sectors="+n);
                         }
+                        else if(actual.AsSpan().SequenceEqual(expectedBytes))checkedSectors+=n;
                         else
                             throw new IOException("Обратное чтение отличается от донорского IMG вне подтверждённого случая 0xCC: "+name+" LBA="+address+". Остановлено.");
                     }

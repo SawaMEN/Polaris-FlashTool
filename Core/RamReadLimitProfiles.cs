@@ -29,6 +29,20 @@ internal static class RamReadLimitProfiles
             after.AsSpan().IndexOfAnyExcept((byte)0xcc)<0;
     }
 
+    internal static string BoundaryEvidence(byte[] before,byte[] beforeRepeat,byte[] after,byte[] afterRepeat)
+    {
+        int bytes=(int)ProbeSectors*512;
+        if(before.Length!=bytes||beforeRepeat.Length!=bytes||after.Length!=bytes||afterRepeat.Length!=bytes)
+            return "неполные выборки";
+        if(!before.AsSpan().SequenceEqual(beforeRepeat)||!after.AsSpan().SequenceEqual(afterRepeat))
+            return "повторное чтение различается";
+        if(after.AsSpan().IndexOfAnyExcept((byte)0xcc)>=0)return "после границы не сплошной CC";
+        foreach(byte fill in new byte[]{0,0xff,0xcc})
+            if(before.AsSpan().IndexOfAnyExcept(fill)<0)
+                return $"после границы 100% CC; до границы однородный {fill:X2}; строгий триггер RAM-патча не подтверждён";
+        return "повторяемое изменение на 100% CC, строгий признак границы подтверждён";
+    }
+
     internal static bool PreservedPrefix(byte[] before,byte[] after,int bytes)=>
         bytes>0&&before.Length>=bytes&&after.Length==before.Length&&
         before.AsSpan(0,bytes).SequenceEqual(after.AsSpan(0,bytes));
@@ -115,6 +129,12 @@ internal static class RamReadLimitProfiles
             IsBoundarySymptom(after,after,after,after)||IsBoundarySymptom(before,before,after,before)||
             IsBoundarySymptom(before,before,new byte[1],new byte[1]))
             throw new Exception("Boundary symptom policy");
+        byte[] zero=new byte[bytes],ff=Enumerable.Repeat((byte)0xff,bytes).ToArray();
+        if(!BoundaryEvidence(zero,zero,after,after).Contains("однородный 00")||
+            !BoundaryEvidence(ff,ff,after,after).Contains("однородный FF")||
+            !BoundaryEvidence(before,before,after,after).Contains("строгий признак")||
+            !BoundaryEvidence(before,before,after,before).Contains("различается"))
+            throw new Exception("Boundary evidence explanation");
         byte[] changedPrefix=(byte[])before.Clone();changedPrefix[0]^=1;
         if(!PreservedPrefix(before,before,512)||PreservedPrefix(before,changedPrefix,512)||
             PreservedPrefix(before,new byte[1],512)||PreservedPrefix(before,before,0))
