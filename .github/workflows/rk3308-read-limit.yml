@@ -1,0 +1,34 @@
+name: RK3308 USBplug read-limit research
+on:
+  push:
+    paths:
+      - 'native/rk3308/inspect-read-limit.py'
+      - 'native/rk3308/disassemble-loader.py'
+      - 'native/rk3308/inspect-boot-chain.py'
+      - 'native/rk3308/inspect-rkbin.py'
+      - 'loaders/**'
+      - '.github/workflows/rk3308-read-limit.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  scan:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          sudo apt-get update
+          sudo apt-get install -y python3-capstone
+      - name: Analyze actual catalog USBplug bytes
+        run: |
+          mkdir -p out
+          /usr/bin/python3 native/rk3308/inspect-read-limit.py --self-test
+          timeout 180s /usr/bin/python3 native/rk3308/inspect-read-limit.py --catalog loaders > out/read-limit-evidence.json
+          python3 -c 'import json; d=json.load(open("out/read-limit-evidence.json")); print(json.dumps([{"file":x["file"],"views":[{"view":v["view"],"constants":{k:s["count"] for k,s in v["limit_constants"].items()},"initializers":[(i["init"],i["store"],i["offset"]) for i in v["initializers"]],"clusters":[(c["initializer"]["init"],c["initializer"]["offset"],c["guard_count"],c["cc_path_count"]) for c in v["clusters"]]} for v in x.get("views",[])]} for x in d["results"]],indent=2))'
+      - uses: actions/upload-artifact@v4
+        continue-on-error: true
+        with:
+          name: rk3308-read-limit-offline-evidence
+          path: out/read-limit-evidence.json
+          retention-days: 7
