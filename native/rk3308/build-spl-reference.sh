@@ -72,6 +72,13 @@ python3 "$here/inspect-ddr-handoff.py" --catalog "$here/../../loaders" --rkbin "
 python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); print("DDR provenance:",[(x["loader"],x["state"],x.get("pinned_ddr_matches",[])) for x in d["loaders"]])' "$out/ddr-handoff-evidence.json"
 
 
+# Test the read-only EP0 codec on host and AArch64 before the halt-only build.
+gcc -std=c17 -O2 -Wall -Wextra -Werror "$here/test-preboot-usb-reference.c" -o "$work/preboot-host"
+"$work/preboot-host" > "$work/preboot-host.bin"
+aarch64-linux-gnu-gcc -std=c17 -O2 -Wall -Wextra -Werror -static "$here/test-preboot-usb-reference.c" -o "$work/preboot-arm64"
+qemu-aarch64 "$work/preboot-arm64" > "$work/preboot-arm64.bin"
+cmp "$work/preboot-host.bin" "$work/preboot-arm64.bin"
+python3 "$here/preboot-usb-reference.py" --self-test "$work/preboot-host.bin"
 # Separate halt-only diagnostic ELF. Build after all reference package checks.
 # Do not repack the diagnostic ELF, publish it, or reuse the reference USB files.
 python3 "$here/preboot-spl-reference.py" --self-test

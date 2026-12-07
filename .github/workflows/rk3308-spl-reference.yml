@@ -3,6 +3,8 @@ on:
   push:
     paths:
       - 'native/rk3308/*spl-reference*'
+      - 'native/rk3308/*preboot-usb-reference*'
+      - 'native/rk3308/audit-stage1-ddr.py'
       - 'native/rk3308/inspect-rkbin.py'
       - 'native/rk3308/audit-usb-reference.py'
       - 'native/rk3308/inspect-ddr-handoff.py'
@@ -21,7 +23,7 @@ jobs:
       - name: Install toolchain
         run: |
           sudo apt-get update
-          sudo apt-get install -y gcc-aarch64-linux-gnu make bison flex swig python3-dev python3-setuptools python3-pyelftools python3-yaml python3-jsonschema python3-pycryptodome libssl-dev libgnutls28-dev device-tree-compiler bc
+          sudo apt-get install -y gcc-aarch64-linux-gnu libc6-dev-arm64-cross qemu-user make bison flex swig python3-dev python3-setuptools python3-pyelftools python3-yaml python3-jsonschema python3-pycryptodome libssl-dev libgnutls28-dev device-tree-compiler bc
       - name: Fetch pinned Rockchip reference components
         run: |
           revision=3e288fe814e059dd06833495f845cab04ac20a5c

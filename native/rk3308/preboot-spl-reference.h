@@ -6,7 +6,7 @@
 _Static_assert(offsetof(struct rk3308_grf, os_reg2) == 0x508, "GRF OS_REG2 offset");
 _Static_assert(offsetof(struct rk3308_grf, os_reg3) == 0x50c, "GRF OS_REG3 offset");
 
-__attribute__((noinline)) void polaris_preboot_report(void)
+noinline void polaris_preboot_report(void)
 {
 	const struct rk3308_grf *grf = (const void *)0xff000000UL;
 	u32 r2, r3, again2, again3;
@@ -30,6 +30,18 @@ __attribute__((noinline)) void polaris_preboot_report(void)
 	       r2, r3, (unsigned int)(r2 == again2 && r3 == again3),
 	       el, daif, sctlr, freq, (ulong)gd->ram_base,
 	       (ulong)gd->ram_size, (ulong)gd->ram_top);
+	/* Encode the same snapshot used by the future read-only EP0 transport. */
+	struct polaris_preboot_snapshot snapshot = {
+		r2, r3, (unsigned int)(r2 == again2 && r3 == again3),
+		(unsigned int)el, daif, sctlr, freq, gd->ram_base,
+		gd->ram_size, gd->ram_top
+	};
+	unsigned char report[POLARIS_PREBOOT_BYTES];
+	polaris_preboot_encode(report, &snapshot);
+	printf("POLARIS_PREBOOT_BIN_V1 ");
+	for (unsigned int i = 0; i < sizeof(report); i++)
+		printf("%02x", (unsigned int)report[i]);
+	puts("\n");
 	puts("POLARIS_PREBOOT_HALT_V1\n");
 	hang();
 }

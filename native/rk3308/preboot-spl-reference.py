@@ -66,7 +66,7 @@ def main():
     if a.patch_source:
         need(not a.serial_log,"Choose one operation")
         f=a.patch_source/"arch/arm/mach-rockchip/spl.c"
-        f.write_text(patch(f.read_text(),(HERE/"preboot-spl-reference.h").read_text()))
+        f.write_text(patch(f.read_text(),(HERE/"preboot-usb-reference.h").read_text()+"\n"+(HERE/"preboot-spl-reference.h").read_text()))
     elif a.serial_log:
         need(a.serial_log.stat().st_size<=1024*1024,"Log too large")
         print(json.dumps(parse(a.serial_log.read_text()),indent=2))
