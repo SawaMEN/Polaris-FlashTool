@@ -23,6 +23,30 @@ internal static class NativeDonorPolicy
         CliBootState.CanRead(mode,plug)&&Target(id);
     internal static bool Range(uint lba,uint sectors)=>sectors>0&&Layout.Values.Any(x=>
         lba>=x.Lba&&(ulong)lba+sectors<=(ulong)x.Lba+x.Sectors);
+    internal static uint Chunk(uint address,uint remaining)
+    {
+        if(remaining==0)throw new ArgumentOutOfRangeException(nameof(remaining));
+        uint count=Math.Min(128u,remaining);
+        if(address<RamReadLimitProfiles.Boundary)count=Math.Min(count,RamReadLimitProfiles.Boundary-address);
+        if(!Range(address,count))throw new IOException("Native donor chunk outside partition bounds.");
+        return count;
+    }
+    internal static string ClassifyReadback(uint address,byte[] expected,byte[] first,byte[] second)
+    {
+        if(expected.Length==0||expected.Length%512!=0||first.Length!=expected.Length||
+            !first.AsSpan().SequenceEqual(second)||!Range(address,(uint)expected.Length/512))
+            throw new IOException("Неполное или нестабильное нативное обратное чтение.");
+        // Identical CC above the known limit is still unproven, even
+        // if the donor contains that same uniform byte pattern.
+        if(first.AsSpan().IndexOfAnyExcept((byte)0xcc)<0)
+        {
+            if(address>=RamReadLimitProfiles.Boundary)return "READBACK UNAVAILABLE CC";
+            throw new IOException("Неожиданный заполнитель CC ниже границы 32 МиБ.");
+        }
+        if(!first.AsSpan().SequenceEqual(expected))
+            throw new IOException("Нативное обратное чтение не совпало с донорским образом.");
+        return "READBACK VERIFIED";
+    }
     internal static void SelfTest()
     {
         var id=new RecoveryIdentity("native",950272,"98DC902676","38303333FFFFFFFFFFFFFFFFFFFFFFFF",
@@ -38,5 +62,15 @@ internal static class NativeDonorPolicy
             CanUse(true,ReadBackend.WinUsb,"Loader",false,false,LoaderCatalog.Choices[0],id with {FlashId="0000000000"})||
             !Range(0x4000,0x100)||Range(0x3fff,2)||Range(0x4000,0x101)||Range(0,1)||Range(uint.MaxValue,2)||Range(0x4000,0))
             throw new Exception("Native donor policy");
+        if(Chunk(65535,128)!=1||Chunk(65536,128)!=128)throw new Exception("Native boundary chunk");
+        byte[] source=new byte[512],cc=Enumerable.Repeat((byte)0xcc,512).ToArray();
+        if(ClassifyReadback(0x4000,source,source,source)!="READBACK VERIFIED"||
+            ClassifyReadback(65536,source,cc,cc)!="READBACK UNAVAILABLE CC"||
+            ClassifyReadback(65536,cc,cc,cc)!="READBACK UNAVAILABLE CC")throw new Exception("Native readback states");
+        void Reject(Action action){try{action();}catch(IOException){return;}throw new Exception("Unsafe native readback accepted");}
+        Reject(()=>ClassifyReadback(0x4000,cc,cc,cc));
+        Reject(()=>ClassifyReadback(65536,source,source,cc));
+        Reject(()=>ClassifyReadback(65536,source,new byte[511],new byte[511]));
+        Reject(()=>Chunk(0x3fff,2));
     }
 }

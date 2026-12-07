@@ -121,7 +121,20 @@ internal sealed partial class MainWindow
                 if(!DeviceDiagnostic.Same(identity,await session.Identity()))
                     throw new IOException("FlashID, ёмкость, Loader или USB-цель изменились.");
             }
-            var gpt=await PartitionLayout.AssessGpt(identity.Capacity,session.Read);
+            // Stable all-CC backup GPT at the known 32 MiB limit is not a
+            // valid GPT copy, but must not prevent inspection of the primary.
+            async Task<byte[]> ReadStableGpt(uint lba,uint sectors)
+            {
+                if(readStopRequested)throw new OperationCanceledException();
+                await CheckTarget();
+                byte[] a=await session.Read(lba,sectors),b=await session.Read(lba,sectors);
+                await CheckTarget();
+                if(a.Length!=sectors*512L||!a.AsSpan().SequenceEqual(b))
+                    throw new IOException("Повторное чтение GPT не совпало. Запись запрещена.");
+                return a;
+            }
+            Func<uint,uint,Task<byte[]>> gptRead=native?ReadStableGpt:session.Read;
+            var gpt=await PartitionLayout.AssessGpt(identity.Capacity,gptRead);
             if(gpt.State is not (GptState.SingleCopy or GptState.Agreed)||gpt.DiagnosticPartitions==null)
                 throw new IOException("GPT не прошла проверку CRC. wlx не запускается.");
             var liveParts=gpt.DiagnosticPartitions;
@@ -327,7 +340,8 @@ internal sealed partial class MainWindow
                     for(uint done=0;done<total;)
                     {
                         if(readStopRequested)throw new OperationCanceledException();
-                        uint n=Math.Min(128u,total-done),address=checked(item.Range.Part.Start+done);
+                        uint address=checked(item.Range.Part.Start+done);
+                        uint n=NativeDonorPolicy.Chunk(address,total-done);
                         byte[] block=new byte[checked((int)n*512)];
                         await sourceLock.ReadExactlyAsync(block);
                         // Durable journal before each bounded native command.
@@ -335,6 +349,11 @@ internal sealed partial class MainWindow
                         await CheckTarget();
                         await writer.Write(address,block);
                         Journal($"NATIVE RANGE ACK {name} LBA={address} sectors={n}");
+                        await CheckTarget();
+                        byte[] firstRead=await session.Read(address,n),secondRead=await session.Read(address,n);
+                        await CheckTarget();
+                        string state=NativeDonorPolicy.ClassifyReadback(address,block,firstRead,secondRead);
+                        Journal($"NATIVE RANGE {state} {name} LBA={address} sectors={n}");
                         done+=n;
                         ReportRead(done,total,"секторов раздела "+name);
                     }
@@ -364,7 +383,11 @@ internal sealed partial class MainWindow
                         if(native)
                         {
                             byte[] repeat=await session.Read(address,n);
-                            if(!actual.AsSpan().SequenceEqual(repeat))throw new IOException("Нестабильное обратное чтение после нативной записи.");
+                            await CheckTarget();
+                            string state=NativeDonorPolicy.ClassifyReadback(address,expectedBytes,actual,repeat);
+                            if(state=="READBACK VERIFIED")checkedSectors+=n;
+                            else{unavailableSectors+=n;Journal("READBACK UNAVAILABLE CC "+name+" LBA="+address+" sectors="+n);}
+                            continue;
                         }
                         if(actual.Length!=expectedBytes.Length)
                             throw new IOException("Неполное обратное чтение "+name+".");
@@ -414,7 +437,7 @@ internal sealed partial class MainWindow
             await CheckTarget();
             if(native)
             {
-                var after=await PartitionLayout.AssessGpt(identity.Capacity,session.Read);
+                var after=await PartitionLayout.AssessGpt(identity.Capacity,ReadStableGpt);
                 if(after.State!=gpt.State||after.DiagnosticPartitions==null||
                     !after.DiagnosticPartitions.OrderBy(x=>x.Start).SequenceEqual(liveParts.OrderBy(x=>x.Start)))
                     throw new IOException("После нативной записи GPT изменилась или недоступна. Не перезагружайте устройство.");
