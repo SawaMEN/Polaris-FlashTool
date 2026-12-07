@@ -72,6 +72,15 @@ def patch_ram_fit_only(text):
     text=text[:start]+replacement+text[stop:]
     return text.replace('#include <image.h>','#include <image.h>\n#include <errno.h>')
 
+def remove_generic_ram_loader(text):
+    # Rockchip ramboot_load_image handles binman payload relocation. The
+    # common RAM module is a second registered method for the same device,
+    # and is unnecessary with DFU/PCI_DFU disabled in this reference.
+    anchor='obj-$(CONFIG_$(PHASE_)RAM_SUPPORT) += spl_ram.o'
+    if text.count(anchor)!=1:
+        raise ValueError('Generic RAM module build anchor changed')
+    return text.replace(anchor,'# Research reference: only Rockchip ramboot_load_image is linked.')
+
 def audit_core(text):
     # Verify the boot list is preinitialized to NONE and the search
     # terminates at the first NONE. Preserve the upstream fatal path.
@@ -91,7 +100,7 @@ def symbols(text):
                  'spl_sata_load_image','spl_nvme_load_image','spl_ufs_load_image','spl_nor_load_image','spl_net_load_image'}
     if bad:raise ValueError('storage SPL loader symbols: '+','.join(sorted(bad)))
     registered={n for n in names if '_u_boot_list_2_spl_image_loader_2_' in n}
-    if len(registered)!=1 or not any('RAM' in n or 'ram' in n for n in registered):
+    if registered!={'_u_boot_list_2_spl_image_loader_2_BOOT_DEVICE_RAM0ramboot_load_image'}:
         raise ValueError('Expected exactly one registered RAM SPL loader: '+','.join(sorted(registered)))
 
 def selftest():
@@ -106,12 +115,13 @@ def selftest():
     except ValueError:pass
     else:raise AssertionError('missing anchor accepted')
     fixture='#include <image.h>\n\t} else {\n\t\tulong u_boot_pos = spl_get_image_pos();\n\t\theader = map_sysmem(u_boot_pos, 0);\n\t\tret = spl_parse_image_header(spl_image, bootdev, header);\n\t}\n\n\treturn ret;\n}\n#if CONFIG_IS_ENABLED(RAM_DEVICE)'
+    assert 'spl_ram.o' not in remove_generic_ram_loader('obj-$(CONFIG_$(PHASE_)RAM_SUPPORT) += spl_ram.o')
     patched=patch_ram_fit_only(fixture)
     assert 'return -EINVAL;' in patched and 'spl_parse_image_header' not in patched
     try:patch_ram_fit_only(patched)
     except ValueError:pass
     else:raise AssertionError('duplicate RAM patch accepted')
-    symbols('00000000 T board_boot_order\n00000100 t ramboot_load_image\n00000200 D _u_boot_list_2_spl_image_loader_2_RAM\n')
+    symbols('00000000 T board_boot_order\n00000100 t ramboot_load_image\n00000200 D _u_boot_list_2_spl_image_loader_2_BOOT_DEVICE_RAM0ramboot_load_image\n')
     try:symbols('00000000 T board_boot_order')
     except ValueError:pass
     else:raise AssertionError('missing RAM loader accepted')
@@ -135,6 +145,11 @@ def main():
         audit_core(text)
         ram=a.patch_source/'common/spl/spl_ram.c'
         ram.write_text(patch_ram_fit_only(ram.read_text()))
+        makefile=a.patch_source/'common/spl/Makefile'
+        makefile.write_text(remove_generic_ram_loader(makefile.read_text()))
+        rockchip=a.patch_source/'arch/arm/mach-rockchip/spl.c'
+        if 'SPL_LOAD_IMAGE_METHOD("RAM", 0, BOOT_DEVICE_RAM, ramboot_load_image);' not in rockchip.read_text():
+            raise ValueError('Rockchip RAM registration changed')
         path=a.patch_source/'arch/arm/mach-rockchip/spl-boot-order.c'
         path.write_text(patch(path.read_text()))
     if a.symbols:symbols(a.symbols.read_text())
