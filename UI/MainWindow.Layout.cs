@@ -607,14 +607,21 @@ internal sealed partial class MainWindow
             throw new IOException("Этот эксперимент требует PVCR 5001 и нового сеанса без RAM-патча, блокировки CLI или ранее начатой записи.");
         try
         {
+            // Validate the user's requested next Loader before changing USB.
+            // In Auto mode use the ordinary model-specific candidate order.
+            var chosen=await PreflightAutomaticLoader();
+            if(chosen.Choice!=LoaderCatalog.ForumCandidate&&chosen.Choice!=LoaderCatalog.Choices[0])
+                throw new IOException("Для донорского эксперимента выберите 2.11.143 или DDR589 2.06.136.");
+            operationLoaderOverride=chosen.Choice;
             var nodes=await Task.Run(WindowsUsbInventory.Scan);
             if(nodes.Count!=1)throw new IOException("Подключите один RK3308.");
             bool driverChanged=!StagedUsbDriver.IsActive(nodes[0],"Rockusb");
             status.Text="Подготовка 1/3: Rockusb и режим USB";
             nodes=await PrepareDonorRockusb(nodes);
             bool rawMaskrom=usbMode=="MaskROM"&&!cliUsbPlugCandidate;
-            bool sameResident=loadedRamNode==NodeKey(nodes)&&
-                (loadedRamChoice==LoaderCatalog.Choices[0]||loadedRamChoice==LoaderCatalog.ForumCandidate);
+            bool sameResident=loadedRamNode==NodeKey(nodes)&&loadedRamChoice==chosen.Choice;
+            Append("Донорская подготовка: выбран "+chosen.Choice.Label+
+                (sameResident?"; уже загружен в текущей сессии.":"; будет использован только после подтверждения исходного MaskROM.")+"\r\n");
             if(NeedsDonorColdStart(rawMaskrom,autoRamAttempted,sameResident,driverChanged))
             {
                 nodes=await RestartDonorInMaskrom();
@@ -622,10 +629,8 @@ internal sealed partial class MainWindow
             }
             if(rawMaskrom)
             {
-                // Use the known experimental candidate, not an earlier
-                // automatic/manual choice for a different USB backend.
-                operationLoaderOverride=LoaderCatalog.Choices[0];
-                Append("Автоподготовка донорской прошивки: временный DDR589 2.06.136 после проверки Rockusb. RAM-исправление не выполняется.\r\n");
+                Append("Автоподготовка донорской прошивки: "+chosen.Choice.Label+
+                    " после проверки Rockusb. RAM-исправление не выполняется.\r\n");
             }
             status.Text="Подготовка 2/3: временный Loader и проверка памяти";
             await PrepareConnectionCore(rawMaskrom,null,modeAlreadyDetected:true);

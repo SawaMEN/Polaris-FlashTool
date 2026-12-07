@@ -143,7 +143,7 @@ internal sealed partial class MainWindow
                             if(File.Exists(path))detail+="\r\n"+RecoveryHints.CompareNames(layout,DonorArchive.Load(path,donor));
                         }
                     }
-                    if(model=="PVCR 5001"&&NativeDonorPolicy.Target(identity)&&
+                    if(model=="PVCR 5001"&&CliBootState.BootEvidenceIdentity(identity)&&
                         gpt.State is (GptState.Agreed or GptState.SingleCopy)&&gpt.DiagnosticPartitions!=null)
                     {
                         string bootPath=dest+".boot-evidence.zip";

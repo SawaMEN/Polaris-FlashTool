@@ -42,7 +42,8 @@ internal sealed partial class MainWindow
         if(native&&!NativeDonorPolicy.CanUse(true,required,usbMode,cliUsbPlugCandidate,ramRepairWriteLock,resident,currentIdentity))
             throw new IOException("Нативная донорская запись: профиль цели не подтверждён.");
         if(force&&!native&&!CliBootState.CanForceDonor6001(true,ReadBackend.RockchipCli,usbMode,cliUsbPlugCandidate,ramRepairWriteLock,resident,currentIdentity))
-            throw new IOException("Принудительная запись: цель, временный Loader или транспорт не подтверждены.");
+            throw new IOException("Принудительная запись: сочетание Loader, ChipInfo или Capability не подтверждено. "+
+                resident.Label+"; "+currentIdentity.Summary());
         if(force)
             Append("ПРИНУДИТЕЛЬНАЯ ПРОШИВКА: "+(writeBlockers.Count==0?"риск несовместимости принят оператором отдельно":string.Join("; ",writeBlockers))+". Эти ограничения чтения не блокируют отдельный эксперимент записи.\r\n");
         if(pilot&&!CliBootState.CanPilotDonorMisc(true,ReadBackend.RockchipCli,usbMode,cliUsbPlugCandidate,ramRepairWriteLock,resident,currentIdentity))
@@ -100,13 +101,10 @@ internal sealed partial class MainWindow
             if(session.Backend!=required||session.Mode!="Loader")
                 throw new IOException("Транспорт не подтвердил рабочий Loader.");
             var identity=await session.Identity();
-            const uint expectedCapacity=950272;
-            const string expectedFlash="98DC902676";
-            const string expectedChip="38303333FFFFFFFFFFFFFFFFFFFFFFFF";
-            if(identity.Capacity!=expectedCapacity||
-                !identity.FlashId.Equals(expectedFlash,StringComparison.OrdinalIgnoreCase)||
-                !identity.ChipInfo.Equals(expectedChip,StringComparison.OrdinalIgnoreCase))
-                throw new IOException("FlashID, ChipInfo или ёмкость не совпадают с ранее исследованным PVCR 5001. Запись запрещена.");
+            bool targetConfirmed=!native&&(pilot||force)
+                ?CliBootState.DonorIdentity(resident,identity):NativeDonorPolicy.Target(identity);
+            if(!targetConfirmed)
+                throw new IOException("FlashID, ChipInfo, Capability или ёмкость не совпадают с профилем выбранного Loader. Запись запрещена. "+identity.Summary());
             if(!DeviceDiagnostic.CanRead(identity))
                 throw new IOException("Loader не подтвердил Direct LBA; нельзя проверить таблицу разделов.");
             bool fullAddressing=DeviceDiagnostic.HasFullAddressing(identity);

@@ -21,14 +21,20 @@ internal static class CliBootState
         (CanWrite(mode,candidate)||sameSessionRamLoader&&mode=="MaskROM"&&candidate);
     // One explicit, bounded donor trial only. This is not a generic write
     // permission and must never be used for any other partition or full flash.
+    // Observed tuples, not a wildcard on ChipInfo. Only explicit CLI donor
+    // experiments use these profiles; generic recovery and native write stay unchanged.
+    internal static bool DonorIdentity(LoaderChoice choice,RecoveryIdentity identity)=>
+        identity.Capacity==950272&&identity.FlashId.Equals("98DC902676",StringComparison.OrdinalIgnoreCase)&&
+        DeviceDiagnostic.CanRead(identity)&&
+        ((choice==LoaderCatalog.Choices[0]&&identity.ChipInfo.Equals("38303333FFFFFFFFFFFFFFFFFFFFFF7F",StringComparison.OrdinalIgnoreCase)&&
+            Convert.ToHexString(identity.Capabilities.Raw)=="2302000000000000")||
+         (choice==LoaderCatalog.ForumCandidate&&identity.ChipInfo.Equals("38303333FFFFFFFFFFFFFFFFFFFFFFFF",StringComparison.OrdinalIgnoreCase)&&
+            Convert.ToHexString(identity.Capabilities.Raw)=="330E000000000000"));
+    internal static bool BootEvidenceIdentity(RecoveryIdentity identity)=>
+        DonorIdentity(LoaderCatalog.Choices[0],identity)||DonorIdentity(LoaderCatalog.ForumCandidate,identity);
     internal static bool CanPilotDonorMisc(bool sameSessionRamLoader,ReadBackend backend,string? mode,bool candidate,
         bool ramRepairWriteLock,LoaderChoice choice,RecoveryIdentity identity)=>
-        sameSessionRamLoader&&!ramRepairWriteLock&&backend==ReadBackend.RockchipCli&&CanRead(mode,candidate)&&
-        identity.Capacity==950272&&identity.FlashId.Equals("98DC902676",StringComparison.OrdinalIgnoreCase)&&
-        identity.ChipInfo.Equals("38303333FFFFFFFFFFFFFFFFFFFFFFFF",StringComparison.OrdinalIgnoreCase)&&
-        DeviceDiagnostic.CanRead(identity)&&
-        ((choice==LoaderCatalog.Choices[0]&&Convert.ToHexString(identity.Capabilities.Raw)=="2302000000000000")||
-         (choice==LoaderCatalog.ForumCandidate&&Convert.ToHexString(identity.Capabilities.Raw)=="330E000000000000"));
+        sameSessionRamLoader&&!ramRepairWriteLock&&backend==ReadBackend.RockchipCli&&CanRead(mode,candidate)&&DonorIdentity(choice,identity);
     internal static bool IsPilotRange(string name,uint lba,uint sectors)=>name=="misc"&&lba==0x4000&&sectors==0x100;
     // Explicit, destructive cross-model experiment. Missing optional read
     // capability flags and CC beyond 32 MiB are not write-command proof.
@@ -36,10 +42,7 @@ internal static class CliBootState
     internal static bool CanForceDonor6001(bool sameSessionRamLoader,ReadBackend backend,string? mode,bool candidate,
         bool ramRepairWriteLock,LoaderChoice choice,RecoveryIdentity identity)=>
         sameSessionRamLoader&&!ramRepairWriteLock&&backend==ReadBackend.RockchipCli&&CanRead(mode,candidate)&&
-        (choice==LoaderCatalog.Choices[0]||choice==LoaderCatalog.ForumCandidate)&&
-        identity.Capacity==950272&&identity.FlashId.Equals("98DC902676",StringComparison.OrdinalIgnoreCase)&&
-        identity.ChipInfo.Equals("38303333FFFFFFFFFFFFFFFFFFFFFFFF",StringComparison.OrdinalIgnoreCase)&&
-        DeviceDiagnostic.CanRead(identity);
+        DonorIdentity(choice,identity);
     internal static bool KnownUnavailableReadback(uint lba,byte[] actual,byte[] expected)=>
         lba>=RamReadLimitProfiles.Boundary&&actual.Length>0&&actual.Length==expected.Length&&
         actual.AsSpan().IndexOfAnyExcept((byte)0xcc)<0&&!actual.AsSpan().SequenceEqual(expected);
@@ -79,8 +82,15 @@ internal static class CliBootState
             CanPilotDonorMisc(true,ReadBackend.RockchipCli,"Loader",false,false,LoaderCatalog.Choices[0],id)||
             !IsPilotRange("misc",0x4000,0x100)||IsPilotRange("boot",0x4000,0x100)||IsPilotRange("misc",0x4000,0x101))
             throw new Exception("Bounded donor pilot policy");
+        var ddr=id with {ChipInfo="38303333FFFFFFFFFFFFFFFFFFFFFF7F",Capabilities=new LoaderCapabilities(Convert.FromHexString("2302000000000000"))};
         if(!CanForceDonor6001(true,ReadBackend.RockchipCli,"MaskROM",true,false,LoaderCatalog.ForumCandidate,id)||
-            !CanForceDonor6001(true,ReadBackend.RockchipCli,"Loader",false,false,LoaderCatalog.Choices[0],id)||
+            !CanForceDonor6001(true,ReadBackend.RockchipCli,"Loader",false,false,LoaderCatalog.Choices[0],ddr)||
+            !CanPilotDonorMisc(true,ReadBackend.RockchipCli,"MaskROM",true,false,LoaderCatalog.Choices[0],ddr)||
+            !BootEvidenceIdentity(ddr)||!BootEvidenceIdentity(id)||
+            DonorIdentity(LoaderCatalog.Choices[0],id)||DonorIdentity(LoaderCatalog.ForumCandidate,ddr)||
+            DonorIdentity(LoaderCatalog.Choices[0],ddr with {ChipInfo=id.ChipInfo})||
+            DonorIdentity(LoaderCatalog.Choices[0],ddr with {Capabilities=id.Capabilities})||
+            DonorIdentity(LoaderCatalog.Choices[0],ddr with {Capacity=1})||
             CanForceDonor6001(false,ReadBackend.RockchipCli,"Loader",false,false,LoaderCatalog.Choices[0],id)||
             CanForceDonor6001(true,ReadBackend.RockchipCli,"MaskROM",false,false,LoaderCatalog.Choices[0],id)||
             CanForceDonor6001(true,ReadBackend.LibUsb,"Loader",false,false,LoaderCatalog.Choices[0],id)||

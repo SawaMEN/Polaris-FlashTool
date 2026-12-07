@@ -9,7 +9,7 @@ internal static class BootEvidenceCapture
     internal static async Task Capture(string path,byte[] prefix,RecoveryIdentity identity,
         IReadOnlyList<LayoutPartition> parts,Func<uint,uint,Task<byte[]>> read,Func<bool> cancelled)
     {
-        if(!NativeDonorPolicy.Target(identity))throw new IOException("Boot evidence: unexpected target.");
+        if(!CliBootState.BootEvidenceIdentity(identity))throw new IOException("Boot evidence: unexpected target.");
         var selected=new List<LayoutPartition>();
         foreach(string name in new[]{"uboot","trust","boot"})
         {
