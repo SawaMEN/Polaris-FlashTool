@@ -19,7 +19,8 @@ internal static class DonorHardwareEvidence
     static uint Be32(ReadOnlySpan<byte> b,int offset)=>BinaryPrimitives.ReadUInt32BigEndian(b[offset..]);
     static long Align(uint size,uint page)=>((long)size+page-1)/page*page;
     internal sealed record BootSections(string KernelSha,string ResourceSha,string DtbSha,int DtbBytes);
-    internal static BootSections InspectBoot(byte[] data)
+    internal static BootSections InspectBoot(byte[] data)=>InspectBoot(data,out _);
+    internal static BootSections InspectBoot(byte[] data,out byte[] deviceTree)
     {
         Need(data.Length>=2048&&data.AsSpan(0,8).SequenceEqual("ANDROID!"u8),"Неверный Android boot.");
         uint kernel=U32(data,8),ramdisk=U32(data,16),second=U32(data,24),page=U32(data,36);
@@ -36,6 +37,7 @@ internal static class DonorHardwareEvidence
         Need(dtbLength>=40&&dtbOffset>=2048&&dtbOffset+dtbLength<=resource.Length,"Диапазон DTB неверен.");
         var dtb=resource.Slice((int)dtbOffset,(int)dtbLength);
         Need(Be32(dtb,0)==0xd00dfeed&&Be32(dtb,4)==dtbLength,"Некорректный FDT.");
+        deviceTree=dtb.ToArray();
         return new(Hash(data.AsSpan((int)page,(int)kernel)),Hash(resource),Hash(dtb),(int)dtbLength);
     }
     static byte[] Read(ZipArchive zip,string name,int expected)
@@ -84,7 +86,8 @@ internal static class DonorHardwareEvidence
         W(res+512+260,4);W(res+512+264,40);
         BinaryPrimitives.WriteUInt32BigEndian(boot.AsSpan(res+2048),0xd00dfeed);
         BinaryPrimitives.WriteUInt32BigEndian(boot.AsSpan(res+2052),40);
-        if(InspectBoot(boot).DtbBytes!=40)throw new Exception("Donor boot structure");
+        if(InspectBoot(boot,out var tree).DtbBytes!=40||!tree.AsSpan().SequenceEqual(boot.AsSpan(res+2048,40)))
+            throw new Exception("Donor boot structure");
         W(res+512+260,uint.MaxValue);
         bool rejected=false;try{InspectBoot(boot);}catch(InvalidDataException){rejected=true;}
         if(!rejected)throw new Exception("Invalid donor FDT accepted");

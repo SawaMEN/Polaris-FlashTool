@@ -12,7 +12,8 @@ internal sealed partial class MainWindow
         string model=modelSelect.SelectedItem as string??"unknown";
         string destination=Path.Combine(ReportsRoot(),"native-research-"+DateTime.Now.ToString("yyyyMMdd-HHmmss")+"-"+Guid.NewGuid().ToString("N")[..8]+".zip");
         var notes=new List<string>();var rows=new List<NativeResearchRow>();var stages=new List<object>();
-        const int total=5;int done=0,planned=0;string? failure=null;
+        const int total=6;int done=0,planned=0;string? failure=null;
+        byte[]? boardDtb=null;
         bool memoryProbeStarted=false;
         confirmed.Checked=false;
         void Stage(string name,string state,string detail)
@@ -77,6 +78,35 @@ internal sealed partial class MainWindow
             var gpt=await PartitionLayout.AssessGpt(identity.Capacity,ReadGpt);
             if(readFailed)throw new IOException("GPT USB read interrupted.");
             notes.Add(gpt.Detail);Stage("GPT",gpt.State==GptState.Agreed?"confirmed":"warning",gpt.State.ToString());
+            // Only inspect a CRC-validated, bounded boot partition wholly below
+            // the observed read boundary. Single-copy GPT is diagnostic evidence.
+            var boot=gpt.DiagnosticPartitions?.Where(p=>p.Name=="boot").ToArray();
+            if(gpt.State is (GptState.Agreed or GptState.SingleCopy)&&boot is {Length:1}&&
+                boot[0].Sectors>0&&boot[0].Sectors<=32768&&
+                (ulong)boot[0].Start+boot[0].Sectors<=RamReadLimitProfiles.Boundary)
+            {
+                var part=boot[0];byte[] image=new byte[checked((int)part.Sectors*512)];
+                for(uint offset=0;offset<part.Sectors;)
+                {
+                    uint n=Math.Min(session.ChunkSectors,part.Sectors-offset);
+                    byte[] data=await ReadGpt(checked(part.Start+offset),n);
+                    if(ReadComparison.CcSectors(data)>0)throw new IOException("Boot partition contains unconfirmed CC sectors.");
+                    data.CopyTo(image,checked((int)offset*512));offset+=n;
+                }
+                try
+                {
+                    var info=DonorHardwareEvidence.InspectBoot(image,out var dtb);
+                    if(dtb.Length>1024*1024)throw new InvalidDataException("DTB exceeds diagnostic size limit.");
+                    boardDtb=dtb;
+                    notes.Add("Live boot DTB: "+info.DtbSha+"; boot kernel SHA256 "+info.KernelSha+
+                        "; GPT "+gpt.State+"; double read; donor DTB match="+
+                        info.DtbSha.Equals(DonorHardwareEvidence.KernelDtbSha,StringComparison.OrdinalIgnoreCase)+
+                        ". DTB is software evidence, not board identity. May contain device-specific properties.");
+                    Stage("Board DTB","confirmed","Stable boot resource extraction; hardware unverified");
+                }
+                catch(InvalidDataException e){Stage("Board DTB","warning",e.Message);}
+            }
+            else Stage("Board DTB","skipped","No bounded CRC-validated boot below 32 MiB");
             await Check();
             if(identity.Capabilities.SwitchStorage)
             {
@@ -117,8 +147,14 @@ internal sealed partial class MainWindow
                     writer.Write(text);
                 }
                 Entry("report.txt",string.Join("\r\n\r\n",notes));
+                if(boardDtb!=null)
+                {
+                    using var output=zip.CreateEntry("live-boot.dtb",CompressionLevel.Optimal).Open();
+                    output.Write(boardDtb);
+                }
                 Entry("evidence.json",JsonSerializer.Serialize(new{schema=1,utc=DateTime.UtcNow,version=typeof(MainWindow).Assembly.GetName().Version?.ToString(),model,
-                    completed=failure==null,error=failure,total,plannedRanges=planned,completedRanges=rows.Count,stages,rows},new JsonSerializerOptions{WriteIndented=true}));
+                    completed=failure==null,error=failure,total,plannedRanges=planned,completedRanges=rows.Count,
+                    liveBootDtbSha256=boardDtb==null?null:DeviceDiagnostic.Digest(boardDtb),stages,rows},new JsonSerializerOptions{WriteIndented=true}));
             }
             file.Flush(true);
         }

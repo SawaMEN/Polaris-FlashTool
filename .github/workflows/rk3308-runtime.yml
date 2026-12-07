@@ -30,6 +30,9 @@ jobs:
           aarch64-linux-gnu-gcc -std=c17 -O2 -Wall -Wextra -Werror -static native/rk3308/ram-init.c -o out/ram-init-aarch64
           qemu-aarch64 out/ram-init-aarch64 --self-test
           python3 native/rk3308/check-boot-config.py --self-test
+          python3 native/rk3308/inspect-boot-chain.py --self-test
+          python3 native/rk3308/inspect-boot-chain.py --catalog loaders > out/loader-chain-evidence.json
+          cat out/loader-chain-evidence.json
           python3 native/rk3308/build-initramfs.py --init out/ram-init-aarch64 --agent out/mtd-probe-aarch64 --out out
           python3 native/rk3308/build-initramfs.py --init out/ram-init-aarch64 --agent out/mtd-probe-aarch64 --out out/repeat
           cmp out/initramfs.cpio.gz out/repeat/initramfs.cpio.gz
@@ -49,4 +52,5 @@ jobs:
             out/ram-init-aarch64
             out/initramfs.cpio.gz
             out/initramfs.json
+            out/loader-chain-evidence.json
             out/SHA256SUMS
