@@ -13,7 +13,8 @@ internal sealed partial class MainWindow
     Task NativeDonor6001To5001()=>FlashDonor6001To5001Core(false,true,true);
     async Task FlashDonor6001To5001Core(bool pilot,bool force,bool native=false)
     {
-        string engine=native?"WinUSB WRITE_LBA":"rkdeveloptool wlx";
+        string engine=native?"WinUSB WRITE_LBA":"upgrade_tool";
+        DonorCliWrite? cliWrite=null;
         ReadBackend required=native?ReadBackend.WinUsb:ReadBackend.RockchipCli;
         if(donorWriteAttempted)
             throw new IOException("Донорская запись уже была запущена в этом процессе. Сначала изучите operation.txt; автоматического повтора нет.");
@@ -43,9 +44,19 @@ internal sealed partial class MainWindow
         if(force&&!native&&!CliBootState.CanForceDonor6001(true,ReadBackend.RockchipCli,usbMode,cliUsbPlugCandidate,ramRepairWriteLock,resident,currentIdentity))
             throw new IOException("Принудительная запись: цель, временный Loader или транспорт не подтверждены.");
         if(force)
-            Append("ПРИНУДИТЕЛЬНАЯ ПРОШИВКА: "+(writeBlockers.Count==0?"риск несовместимости принят оператором отдельно":string.Join("; ",writeBlockers))+". Эти ограничения чтения не блокируют отдельный эксперимент wlx.\r\n");
+            Append("ПРИНУДИТЕЛЬНАЯ ПРОШИВКА: "+(writeBlockers.Count==0?"риск несовместимости принят оператором отдельно":string.Join("; ",writeBlockers))+". Эти ограничения чтения не блокируют отдельный эксперимент записи.\r\n");
         if(pilot&&!CliBootState.CanPilotDonorMisc(true,ReadBackend.RockchipCli,usbMode,cliUsbPlugCandidate,ramRepairWriteLock,resident,currentIdentity))
             throw new IOException("Пробная запись misc разрешена только для исследованных сочетаний PVCR 5001, Loader и Capability.");
+        // Detect supported syntax before downloading/extracting donor images or any write.
+        string? cliHelp=null;
+        if(!native)
+        {
+            cliHelp=await Run(new[]{"-h"},quietSuccess:true);
+            try{cliWrite=DonorCliWrite.Select(cliHelp);}
+            catch(IOException){Append(cliHelp+"\r\n");throw;}
+            engine="upgrade_tool "+cliWrite.Command.ToUpperInvariant();
+            Append("Команда записи выбрана до эксперимента: "+engine+"\r\n");
+        }
         var loader=await Task.Run(()=>{using var f=File.OpenRead(selected.Path);return LoaderCatalog.Validate(f,selected.Choice);});
         readStopRequested=false;
         Append("RAM Loader для эксперимента:\r\n"+loader.Summary()+"\r\n");
@@ -75,11 +86,7 @@ internal sealed partial class MainWindow
                 throw new IOException($"Для извлечения восьми разделов и частичного бэкапа нужно не менее {requiredSpace/1048576} МиБ свободного места.");
             await Task.Run(()=>DonorArchive.Verify(zip,catalog,partsDir,s=>Append(s+"\r\n")));
             Append("Донорский архив и все восемь IMG проверены по SHA-256.\r\n");
-            if(!native)
-            {
-                string help=await Run(new[]{"-h"},quietSuccess:true);
-                if(!help.Contains("wlx",StringComparison.OrdinalIgnoreCase))throw new IOException("Встроенный rkdeveloptool не поддерживает команду wlx.");
-            }
+            if(cliHelp!=null)File.WriteAllText(Path.Combine(root,"cli-help.txt"),cliHelp);
             var nodes=await Task.Run(WindowsUsbInventory.Scan);
             if(ReadTransportSelector.Select(nodes)!=required)
                 throw new IOException("Перед записью должен быть подключён ровно один RK3308 с нужным драйвером: "+required);
@@ -113,8 +120,8 @@ internal sealed partial class MainWindow
                 throw new IOException("Повторная проверка профиля принудительной записи не пройдена.");
             if(!pilot&&!force&&!CliBootState.CanExperimentalWlx(loadedRamUsbPlug,session.Backend,usbMode,cliUsbPlugCandidate,fullAddressing,suspectMemory))
                 throw new IOException(!fullAddressing
-                    ?DeviceDiagnostic.AddressingNotice(identity)+" Экспериментальная запись wlx заблокирована."
-                    :"Экспериментальная запись wlx не разрешена для текущего USB-сеанса.");
+                    ?DeviceDiagnostic.AddressingNotice(identity)+" Экспериментальная запись заблокирована."
+                    :"Экспериментальная запись не разрешена для текущего USB-сеанса.");
             async Task CheckTarget()
             {
                 ReadTransportSelector.CheckNode(node,await Task.Run(WindowsUsbInventory.ScanFast));
@@ -133,10 +140,10 @@ internal sealed partial class MainWindow
                     throw new IOException("Повторное чтение GPT не совпало. Запись запрещена.");
                 return a;
             }
-            Func<uint,uint,Task<byte[]>> gptRead=native?ReadStableGpt:session.Read;
+            Func<uint,uint,Task<byte[]>> gptRead=ReadStableGpt;
             var gpt=await PartitionLayout.AssessGpt(identity.Capacity,gptRead);
             if(gpt.State is not (GptState.SingleCopy or GptState.Agreed)||gpt.DiagnosticPartitions==null)
-                throw new IOException("GPT не прошла проверку CRC. wlx не запускается.");
+                throw new IOException("GPT не прошла проверку CRC. Запись не запускается.");
             var liveParts=gpt.DiagnosticPartitions;
             var liveLayout=new DiagnosticLayout(gpt.State,(long)identity.Capacity*512,(long)identity.Capacity*512,
                 liveParts.Select(p=>new DiagnosticRange(p,(long)p.Sectors*512)).ToArray());
@@ -149,8 +156,8 @@ internal sealed partial class MainWindow
                 if(p==null||p.Start!=pair.Value.Lba||p.Sectors!=pair.Value.Sectors)
                     throw new IOException("Живая GPT отличается от проверенной карты "+pair.Key+". Запись запрещена.");
             }
-            string ppt="not used: native GPT verification";
-            if(!native)
+            string ppt="not required: direct LBA with double-read CRC-validated GPT";
+            if(cliWrite?.Named==true)
             {
             ppt=await Run(Target("ppt"));
             if(!ppt.Contains("Partition Info(GPT)",StringComparison.OrdinalIgnoreCase))
@@ -245,7 +252,13 @@ internal sealed partial class MainWindow
                 await CheckTarget();
                 Journal("PILOT WRITE START misc 0x4000/0x100");
                 donorWriteAttempted=true;writeStarted=true;
-                await Run(Target("wlx","misc",image));
+                using(var sourceLock=new FileStream(image,FileMode.Open,FileAccess.Read,FileShare.Read))
+                {
+                    if(sourceLock.Length!=item.Image.Bytes||!Convert.ToHexString(await SHA256.HashDataAsync(sourceLock)).Equals(item.Image.Sha256,StringComparison.OrdinalIgnoreCase))
+                        throw new IOException("IMG misc изменился.");
+                    string output=await Run(Target(cliWrite!.Args("misc",lba,sectors,image)));
+                    Journal("CLI OUTPUT "+output.Replace("\r"," ").Replace("\n"," | "));
+                }
                 await CheckTarget();
                 byte[] actual=await Stable(lba,sectors);
                 byte[] leftAfter=await Stable(lba-guard,guard),rightAfter=await Stable(lba+sectors,guard);
@@ -310,7 +323,8 @@ internal sealed partial class MainWindow
                 "В исходном частичном дампе rootfs определялся как EXT, донорский rootfs — SquashFS; DTB boot также отличается. Вы ранее сообщали, что похожая запись через macOS wlx запускала PVCR 5001 с приветствием, но точный SHA256 использованного тогда ZIP не подтверждён.\r\n"+
                 "userdata и home будут заменены. Автоматического erase всей NAND и reboot нет. При обрыве питания устройство может перестать загружаться.";
             if(force)warning="ПРИНУДИТЕЛЬНЫЙ РЕЖИМ: отсутствующие флаги адресации и известный 0xCC за 32 МиБ не блокируют восемь команд wlx. Это может безвозвратно повредить NAND, включая индивидуальные данные. Обратное чтение за границей может оказаться недоступным. Успех CLI не равен доказанной записи.\r\n\r\n"+warning;
-            if(native)warning=warning.Replace("wlx","WRITE_LBA WinUSB").Replace("Успех CLI","Успех USB-команды")+
+            warning=warning.Replace("через wlx","через "+engine).Replace("команд wlx","команд "+engine);
+            if(native)warning=warning.Replace("Успех CLI","Успех USB-команды")+
                 "\r\nНативный эксперимент использует логические сектора, а не физические страницы NAND/OOB; совместимость не доказана.";
             if(!Ask(warning+"\r\n\r\nПродолжить запись?"))
             {SetOutcome("Запись отменена; частичный бэкап и донорские IMG сохранены.");return;}
@@ -361,8 +375,8 @@ internal sealed partial class MainWindow
                 }
                 else
                 {
-                    string writeOutput=await Run(Target("wlx",name,image));
-                    Journal("WLX OUTPUT "+writeOutput.Replace("\r"," ").Replace("\n"," | "));
+                    string writeOutput=await Run(Target(cliWrite!.Args(name,item.Range.Part.Start,item.Range.Part.Sectors,image)));
+                    Journal("CLI OUTPUT "+writeOutput.Replace("\r"," ").Replace("\n"," | "));
                 }
                 await CheckTarget();
                 Journal("WRITE COMMANDS COMPLETED "+name+"; "+engine);
@@ -435,13 +449,13 @@ internal sealed partial class MainWindow
                 Append($"Разделов с завершёнными командами {completed}/8: {name}; осталось {8-completed}.\r\n");
             }
             await CheckTarget();
-            if(native)
+            if(cliWrite?.Named!=true)
             {
                 var after=await PartitionLayout.AssessGpt(identity.Capacity,ReadStableGpt);
                 if(after.State!=gpt.State||after.DiagnosticPartitions==null||
                     !after.DiagnosticPartitions.OrderBy(x=>x.Start).SequenceEqual(liveParts.OrderBy(x=>x.Start)))
-                    throw new IOException("После нативной записи GPT изменилась или недоступна. Не перезагружайте устройство.");
-                Journal("POST-WRITE NATIVE GPT OK");
+                    throw new IOException("После записи GPT изменилась или недоступна. Не перезагружайте устройство.");
+                Journal("POST-WRITE DOUBLE READ GPT OK");
             }
             else
             {
