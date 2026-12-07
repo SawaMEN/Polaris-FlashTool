@@ -343,7 +343,9 @@ internal sealed partial class MainWindow
         driverStage.ForeColor=driverReady||usbState==RecoveryHints.UsbState.Missing&&stagedDriver==true?Color.FromArgb(20,117,84):Muted;
         actualDriver.Text=string.IsNullOrWhiteSpace(activeDriverService)?"Активный драйвер: не определён":
             "Активный драйвер: "+DriverLabel(activeDriverService)+(driverReady?"":" (не готов)");
-        actualLoader.Text=displayedRamChoice!=null&&displayedRamNode==nodeSnapshot
+        actualLoader.Text=readLimitExperiment!=null
+            ?"Экспериментальный сеанс 2.11.143 • только чтение; обычная работа после холодного MaskROM и перезапуска"
+            :displayedRamChoice!=null&&displayedRamNode==nodeSnapshot
             ?"Активный Loader: "+displayedRamChoice.Label:
             loadedRamChoice!=null&&loadedRamNode==nodeSnapshot?"Активный Loader: "+loadedRamChoice.Label:
             CliBootState.CanRead(usbMode,cliUsbPlugCandidate)?"Активный Loader: уже запущен, версия не определена":
@@ -401,7 +403,7 @@ internal sealed partial class MainWindow
     Button ForRecovery(Button b){recoveryButtons.Add(b);return b;}
     async Task PollUsb()
     {
-        if(busy||pollRunning||IsDisposed||Disposing)return;
+        if(busy||pollRunning||IsDisposed||Disposing||readLimitExperiment!=null)return;
         pollRunning=true;
         try
         {
@@ -665,6 +667,7 @@ internal sealed partial class MainWindow
     Task PrepareConnection()=>PrepareConnectionCore(true,null);
     async Task PrepareConnectionCore(bool allowLoader,RecoveryIdentity? expected,bool modeAlreadyDetected=false,bool preferLibUsb=false)
     {
+        if(readLimitExperiment!=null)throw new IOException("Завершите экспериментальный сеанс холодным MaskROM и перезапуском программы.");
         string model=SelectedModel();
         preparedIdentity=null;connectionReady=false;
         if(expected==null){suspectMemory|=ramRepairWriteLock;boundaryReadLimitDetected=false;}

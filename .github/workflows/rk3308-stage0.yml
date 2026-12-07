@@ -15,8 +15,21 @@ jobs:
       - uses: actions/checkout@v4
       - name: Install build tools
         run: |
-          sudo apt-get update
-          sudo apt-get install -y gcc-aarch64-linux-gnu libc6-dev-arm64-cross linux-libc-dev-arm64-cross qemu-system-arm qemu-user bc bison flex libssl-dev libelf-dev curl xz-utils
+          packages=(gcc-aarch64-linux-gnu libc6-dev-arm64-cross linux-libc-dev-arm64-cross qemu-system-arm qemu-user bc bison flex libssl-dev libelf-dev curl xz-utils)
+          # On a runner missing Ubuntu package lists, use only official signed
+          # noble repositories for this job; never bypass signature checking.
+          if sudo apt-get -o Acquire::Retries=3 -o APT::Update::Error-Mode=any update && apt-cache show gcc-aarch64-linux-gnu qemu-system-arm libelf-dev >/dev/null 2>&1; then
+            sudo apt-get -o Acquire::Retries=3 install -y "${packages[@]}"
+          else
+            list="$RUNNER_TEMP/stage0-ubuntu.list"
+            printf '%s\n' \
+              'deb [signed-by=/usr/share/keyrings/ubuntu-archive-keyring.gpg] https://archive.ubuntu.com/ubuntu noble main universe' \
+              'deb [signed-by=/usr/share/keyrings/ubuntu-archive-keyring.gpg] https://archive.ubuntu.com/ubuntu noble-updates main universe' \
+              'deb [signed-by=/usr/share/keyrings/ubuntu-archive-keyring.gpg] https://security.ubuntu.com/ubuntu noble-security main universe' > "$list"
+            opts=(-o "Dir::Etc::sourcelist=$list" -o Dir::Etc::sourceparts=- -o Acquire::Retries=3)
+            sudo apt-get "${opts[@]}" -o APT::Update::Error-Mode=any update
+            sudo apt-get "${opts[@]}" install -y "${packages[@]}"
+          fi
       - name: Build static RAM payload
         run: |
           mkdir -p out

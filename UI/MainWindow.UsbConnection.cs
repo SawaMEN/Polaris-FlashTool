@@ -11,6 +11,7 @@ internal sealed partial class MainWindow
     async Task<string> Run(string[] args,bool check=true,bool quietSuccess=false)
     {
         if(cliQuarantined)throw new IOException("Предыдущий процесс CLI не подтвердил завершение. Закройте программу, проверьте USB и процессы Rockchip.");
+        readLimitExperiment?.Check(args);
         var timeout=OperationLimits.ForCommand(args);
         var psi=new ProcessStartInfo(assets.Cli){WorkingDirectory=Path.GetDirectoryName(assets.Cli)!,UseShellExecute=false,RedirectStandardOutput=true,RedirectStandardError=true,CreateNoWindow=true};
         foreach(var a in args)psi.ArgumentList.Add(a);

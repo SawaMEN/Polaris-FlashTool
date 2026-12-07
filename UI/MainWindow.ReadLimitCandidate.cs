@@ -2,6 +2,7 @@ namespace PolarisFlashTool;
 
 internal sealed partial class MainWindow
 {
+    ReadLimitExperimentPolicy? readLimitExperiment;
     // Do not register this candidate as an original catalog Loader.
     async Task TestReadLimitCandidate()
     {
@@ -38,13 +39,15 @@ internal sealed partial class MainWindow
         RecoveryIdentity before;
         byte[][] low;
         uint[] lowAddresses=[0,8192];
-        uint[] highAddresses=[65536,0x49000,950208];
+        uint[] highAddresses=[65536,0x49000,0x55000,950208];
         stopRead.Enabled=true;
         try
         {
             using(var old=await OpenReadTransport(temp,ReadBackend.RockchipCli))
             {
                 before=await old.Identity();
+                if(loadedRamChoice!=LoaderCatalog.ForumCandidate||loadedRamNode!=NodeKey(nodes))
+                    throw new IOException("Сначала подключитесь с оригинальным Loader 2.11.143 в текущем сеансе.");
                 if(!CliBootState.DonorIdentity(LoaderCatalog.ForumCandidate,before))
                     throw new IOException("Исходный профиль 2.11.143 не подтверждён.");
                 low=new byte[lowAddresses.Length][];
@@ -65,7 +68,7 @@ internal sealed partial class MainWindow
                 }
                 if(!DeviceDiagnostic.Same(before,await old.Identity()))throw new IOException("Исходная USB-цель изменилась.");
             }
-            Log("BASELINE OK: two distinct low ranges; three repeatable CC ranges above boundary");
+            Log("BASELINE OK: two distinct low ranges; four repeatable CC ranges above boundary");
             if(readStopRequested)throw new OperationCanceledException();
             if(!Ask("Полностью отключите USB, аккумулятор и внешнее питание этой платы. Оставьте её отключённой и нажмите «Да»."))return;
             if((await Task.Run(WindowsUsbInventory.ScanFast)).Count!=0)
@@ -89,6 +92,7 @@ internal sealed partial class MainWindow
                 // Lock all existing recovery paths for this application lifetime
                 // before transmission. Never record the candidate as stock.
                 ramRepairWriteLock=true;suspectMemory=true;autoRamAttempted=true;
+                readLimitExperiment=new ReadLimitExperimentPolicy(before.Location,file);
                 Log("RAM TRANSFER START; NO NAND WRITE AUTHORITY");
                 var outcome=CliBootState.DownloadResult(await Run(Target("db",file)));
                 if(outcome=="skip")throw new IOException("CLI пропустил передачу; результат не подтверждён.");
@@ -119,15 +123,13 @@ internal sealed partial class MainWindow
             foreach(uint address in highAddresses)
             {
                 byte[] a=await session.Read(address,64),b=await session.Read(address,64);
-                if(a.Length!=32768||!a.AsSpan().SequenceEqual(b)||ReadComparison.CcSectors(a)>0)
-                    throw new IOException("Ограничение или нестабильность сохраняется на LBA "+address+".");
-                if(samples.Any(x=>x.AsSpan().SequenceEqual(a)))
-                    throw new IOException("Одинаковые выборки разных адресов: возможна неверная адресация.");
+                try{ReadLimitExperimentPolicy.VerifyUpper(a,b,samples);}
+                catch(IOException e){throw new IOException("LBA "+address+": "+e.Message,e);}
                 samples.Add(a);Log("HIGH READ MATCH LBA "+address+" SHA256 "+DeviceDiagnostic.Digest(a));
             }
             // At least one informative high sample is required; erased space
             // may otherwise look like repeatable successful reading.
-            if(samples.Skip(low.Length).All(x=>x.AsSpan().IndexOfAnyExcept(x[0])<0))
+            if(samples.Skip(low.Length).All(x=>!ReadLimitExperimentPolicy.Informative(x)))
                 throw new IOException("Все верхние выборки однородны; чтение не доказано.");
             await Check();Log("PROBES PASS; starting two independent full logical reads");
             void Progress(int phase,uint done,uint total)
