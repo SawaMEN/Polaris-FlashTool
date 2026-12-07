@@ -43,7 +43,8 @@ cat "$out/boot-chain-evidence.json"
 # Generate only upstream USB images in the temporary workspace. Never export them.
 ddr="$rkbin/bin/rk33/rk3308_ddr_589MHz_uart2_m1_v2.11.bin"
 bl31="$rkbin/bin/rk33/rk3308_bl31_v2.28.elf"
-make -C "$src" O="$build" -j"$(nproc)" u-boot.bin spl/u-boot-spl.bin tools
+make -C "$src" O="$build" -j"$(nproc)" u-boot.bin u-boot.dtb spl/u-boot-spl.bin tools
+test -s "$build/u-boot.dtb"
 package="$work/usb-reference"
 mkdir -p "$package"
 mapfile -t dtbs < <(find "$build" -name rk3308-rock-pi-s.dtb -type f)

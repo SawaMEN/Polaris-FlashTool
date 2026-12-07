@@ -42,7 +42,7 @@ jobs:
           python3 native/rk3308/inspect-ddr-handoff.py --self-test
           bash native/rk3308/build-spl-reference.sh out/spl-reference "$RUNNER_TEMP/rkbin"
       - name: Publish audit evidence only
-        if: success()
+        if: always()
         continue-on-error: true
         uses: actions/upload-artifact@v4
         with:

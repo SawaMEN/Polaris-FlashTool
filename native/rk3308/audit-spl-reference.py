@@ -10,7 +10,9 @@ DISABLED = ('AUTOBOOT','BOOTSTD','CMD_SAVEENV','CMD_MMC','CMD_NAND','CMD_SF','CM
             'CMD_USB_MASS_STORAGE','CMD_ROCKUSB','CMD_USB','USB_FUNCTION_ROCKUSB','USB_FUNCTION_FASTBOOT',
             'USB_GADGET_DOWNLOAD','SPL_MMC','SPL_MMC_WRITE','SPL_NAND_SUPPORT',
             'SPL_SPI_LOAD','SPL_SPI_FLASH_SUPPORT','SPL_USB_HOST','SPL_USB_STORAGE','SPL_DFU',
-            'SPL_BOOTROM_SUPPORT','SPL_ROCKCHIP_BACK_TO_BROM','DEBUG_UART')
+            'SPL_BOOTROM_SUPPORT','SPL_ROCKCHIP_BACK_TO_BROM','DEBUG_UART',
+            'SPL_PCI_DFU','SPL_SATA','SPL_NVME','SPL_UFS','SPL_NET','SPL_ETH','SPL_NOR_SUPPORT',
+            'BOOTCOUNT_LIMIT','SPL_BOOTCOUNT_LIMIT','SPL_LEGACY_IMAGE_FORMAT','SPL_RAW_IMAGE_SUPPORT')
 ANCHOR = 'void board_boot_order(u32 *spl_boot_list)\n{\n\tint idx = 0;\n'
 PATCH = ANCHOR + '''
 	/* Polaris compile-only research: never fall back to storage/BootROM.
@@ -51,12 +53,46 @@ def patch(text):
         raise ValueError('upstream boot-order anchor changed')
     return text.replace(ANCHOR,PATCH)
 
+def patch_ram_fit_only(text):
+    # The pinned reference RAM driver accepts a legacy fallback even when
+    # the staging header is not FIT. Remove that entire path, not merely
+    # its debug message. Exact source anchors fail closed on upstream drift.
+    anchor = '\t} else {\n\t\tulong u_boot_pos = spl_get_image_pos();\n'
+    end = '\n\t}\n\n\treturn ret;\n}\n#if CONFIG_IS_ENABLED(RAM_DEVICE)'
+    if text.count(anchor)!=1 or text.count(end)!=1:
+        raise ValueError('RAM legacy fallback anchors changed')
+    start=text.index(anchor)
+    stop=text.index(end,start)
+    old=text[start:stop]
+    if 'spl_parse_image_header(spl_image, bootdev, header)' not in old or 'map_sysmem(u_boot_pos, 0)' not in old:
+        raise ValueError('RAM legacy fallback body changed')
+    if text.count('#include <image.h>')!=1:
+        raise ValueError('RAM includes changed')
+    replacement='\t} else {\n\t\t/* Research SPL: never interpret a non-FIT staging buffer. */\n\t\treturn -EINVAL;'
+    text=text[:start]+replacement+text[stop:]
+    return text.replace('#include <image.h>','#include <image.h>\n#include <errno.h>')
+
+def audit_core(text):
+    # Verify the boot list is preinitialized to NONE and the search
+    # terminates at the first NONE. Preserve the upstream fatal path.
+    if not re.search(r'u32 spl_boot_list\[\]\s*=\s*\{\s*(?:BOOT_DEVICE_NONE,\s*)+\};',text):
+        raise ValueError('SPL boot list initialization changed')
+    if 'i < count && spl_boot_list[i] != BOOT_DEVICE_NONE' not in text:
+        raise ValueError('SPL boot list termination changed')
+    start=text.find('board_boot_order(spl_boot_list);')
+    if start<0 or not re.search(r'if \(ret\) \{[^}]*failed to boot from all boot devices[^}]*\bhang\(\);',text[start:],re.S):
+        raise ValueError('SPL fatal failure path changed')
+
 def symbols(text):
     names={line.split()[-1] for line in text.splitlines() if len(line.split())>=3}
     if not {'board_boot_order','ramboot_load_image'} <= names:
         raise ValueError('RAM SPL symbols absent')
-    bad=names & {'spl_mmc_load_image','spl_nand_load_image','spl_spi_load_image'}
+    bad=names & {'spl_mmc_load_image','spl_nand_load_image','spl_spi_load_image','spl_usb_load_image',
+                 'spl_sata_load_image','spl_nvme_load_image','spl_ufs_load_image','spl_nor_load_image','spl_net_load_image'}
     if bad:raise ValueError('storage SPL loader symbols: '+','.join(sorted(bad)))
+    registered={n for n in names if '_u_boot_list_2_spl_image_loader_2_' in n}
+    if len(registered)!=1 or not any('RAM' in n or 'ram' in n for n in registered):
+        raise ValueError('Expected exactly one registered RAM SPL loader: '+','.join(sorted(registered)))
 
 def selftest():
     good='\n'.join('CONFIG_'+k+'=y' for k in REQUIRED)
@@ -69,7 +105,13 @@ def selftest():
     try:patch('unexpected')
     except ValueError:pass
     else:raise AssertionError('missing anchor accepted')
-    symbols('00000000 T board_boot_order\n00000100 t ramboot_load_image\n')
+    fixture='#include <image.h>\n\t} else {\n\t\tulong u_boot_pos = spl_get_image_pos();\n\t\theader = map_sysmem(u_boot_pos, 0);\n\t\tret = spl_parse_image_header(spl_image, bootdev, header);\n\t}\n\n\treturn ret;\n}\n#if CONFIG_IS_ENABLED(RAM_DEVICE)'
+    patched=patch_ram_fit_only(fixture)
+    assert 'return -EINVAL;' in patched and 'spl_parse_image_header' not in patched
+    try:patch_ram_fit_only(patched)
+    except ValueError:pass
+    else:raise AssertionError('duplicate RAM patch accepted')
+    symbols('00000000 T board_boot_order\n00000100 t ramboot_load_image\n00000200 D _u_boot_list_2_spl_image_loader_2_RAM\n')
     try:symbols('00000000 T board_boot_order')
     except ValueError:pass
     else:raise AssertionError('missing RAM loader accepted')
@@ -90,8 +132,9 @@ def main():
         core=a.patch_source/'common/spl/spl.c'
         # Check the expected upstream failure path before changing the boot order.
         text=core.read_text()
-        if 'board_boot_order(spl_boot_list);' not in text or 'failed to boot from all boot devices' not in text:
-            raise SystemExit('SPL core anchors changed')
+        audit_core(text)
+        ram=a.patch_source/'common/spl/spl_ram.c'
+        ram.write_text(patch_ram_fit_only(ram.read_text()))
         path=a.patch_source/'arch/arm/mach-rockchip/spl-boot-order.c'
         path.write_text(patch(path.read_text()))
     if a.symbols:symbols(a.symbols.read_text())
