@@ -34,6 +34,8 @@ def check_symbols(text):
     forbidden={"g_dnl_register","dfu_init_env_entities","fastboot_init","rockusb_init","usb_stor_scan"}
     need(not names&forbidden,"Download or host symbols: "+str(names&forbidden))
     need("polaris_preboot_report" in names,"Halt-only diagnostic hook absent")
+    need("polaris_ppb_usb_serve" in names and "usb_gadget_register_driver" in names,"USB registration path absent")
+    # The late unconditional halt makes RAM loader unreachable; check no other registered loaders.
     SPL["symbols"](text)
 
 def dtprop(path,node,prop,typ="s"):
@@ -72,6 +74,28 @@ def patch(root):
     text=f.read_text()
     need(text.count('#include "rk3308-u-boot.dtsi"')==1 and "compile-only overlay" not in text,"Board overlay anchor changed")
     f.write_text(text+"\n"+(HERE/"dwc2-spl-reference.dtsi").read_text())
+    # USB needs initialized BSS and allocator. Move the halt hook from
+    # board_init_f to board_init_r after timer/malloc initialization.
+    f=root/"arch/arm/mach-rockchip/spl.c"
+    text=f.read_text()
+    early="\tpreloader_console_init();\n\tpolaris_preboot_report();\n\thang();"
+    marker='\tputs("POLARIS_PREBOOT_HALT_V1\\n");'
+    need(text.count(early)==1 and text.count(marker)==1,"Diagnostic anchors changed")
+    text=text.replace(early,"\tpreloader_console_init();")
+    text=text.replace(marker,"\tpolaris_ppb_usb_serve(report);\n"+marker)
+    # Copy headers into source directory for the adapter's local includes.
+    for name in ("preboot-usb-reference.h","preboot-ep0-reference.h","preboot-dwc2-gadget-reference.h"):
+        (f.parent/name).write_text((HERE/name).read_text())
+    anchor="noinline void polaris_preboot_report(void)"
+    need(text.count(anchor)==1,"Diagnostic definition changed")
+    text=text.replace(anchor,'#include "preboot-ep0-reference.h"\n#include "preboot-dwc2-gadget-reference.h"\n'+anchor)
+    f.write_text(text)
+    core=root/"common/spl/spl.c"
+    text=core.read_text()
+    anchor="\ttimer_init();\n\tif (CONFIG_IS_ENABLED(BLOBLIST))"
+    need(text.count(anchor)==1,"Late diagnostic anchor changed")
+    text=text.replace(anchor,"\ttimer_init();\n\t{ extern void polaris_preboot_report(void); polaris_preboot_report(); hang(); }\n\tif (CONFIG_IS_ENABLED(BLOBLIST))")
+    core.write_text(text)
 
 def main():
     p=argparse.ArgumentParser()
@@ -89,5 +113,5 @@ def main():
     if a.dtb:check_dt(a.dtb)
     print(json.dumps(dict(schema=1,state="compile-reference-only",controller="DWC2",board="ROCK Pi S",
           config_checked=True,linked_drivers_checked=bool(a.symbols),spl_dtb_checked=bool(a.dtb),
-          gadget_registered=False,usb_enumeration_verified=False,hardware_qualified=False,boot_allowed=False),indent=2))
+          gadget_registration_compiled=bool(a.symbols),gadget_registered=False,usb_enumeration_verified=False,hardware_qualified=False,boot_allowed=False),indent=2))
 if __name__=="__main__":main()

@@ -96,14 +96,19 @@ printf '%s\n' 'Halt-only reference ELF compiled; no hardware execution or boot a
 
 
 # Separate peripheral-driver SPL configuration, after halt-only UART audit.
-# No USB gadget identity or registration, no binary packaging or transfer.
+# No assigned USB identity, no binary packaging or transfer.
+gcc -std=c17 -O2 -Wall -Wextra -Werror "$here/test-preboot-ep0-reference.c" -o "$work/ep0-host"
+"$work/ep0-host"
+aarch64-linux-gnu-gcc -std=c17 -O2 -Wall -Wextra -Werror -static "$here/test-preboot-ep0-reference.c" -o "$work/ep0-arm64"
+qemu-aarch64 "$work/ep0-arm64"
 usbbuild="$work/usb-build"
 python3 "$here/audit-dwc2-spl-reference.py" --patch-source "$src"
 make -C "$src" O="$usbbuild" rock-pi-s-rk3308_defconfig
 "$src/scripts/kconfig/merge_config.sh" -m -O "$usbbuild" "$usbbuild/.config" "$here/spl-reference.config" "$here/dwc2-spl-reference.config"
 make -C "$src" O="$usbbuild" olddefconfig
 python3 "$here/audit-dwc2-spl-reference.py" --config "$usbbuild/.config"
-make -C "$src" O="$usbbuild" -j"$(nproc)" spl/u-boot-spl spl/u-boot-spl.dtb
+make -C "$src" O="$usbbuild" -j"$(nproc)" spl/u-boot-spl
+test -s "$usbbuild/spl/u-boot-spl.dtb"
 aarch64-linux-gnu-nm "$usbbuild/spl/u-boot-spl" > "$work/dwc2-symbols.txt"
 python3 "$here/audit-dwc2-spl-reference.py" --config "$usbbuild/.config" --symbols "$work/dwc2-symbols.txt" \
     --dtb "$usbbuild/spl/u-boot-spl.dtb" > "$out/dwc2-spl-evidence.json"
