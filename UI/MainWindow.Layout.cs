@@ -993,7 +993,7 @@ internal sealed partial class MainWindow
         };
         foreach(var t in new[]{start,capacity})t.TextChanged+=(_,_)=>confirmed.Checked=false;
         FormClosing+=(_,e)=>{if(busy){e.Cancel=true;MessageBox.Show("Дождитесь завершения операции. Не отключайте USB.");}};
-        Shown+=async(_,_)=>{if(uiTestMode)return;usbTimer.Start();await PollUsb();};
+        Shown+=async(_,_)=>{if(uiTestMode)return;usbTimer.Start();await PollUsb();if(!IsDisposed&&!Disposing)await CheckUpdateAtStartup();};
         usbTimer.Tick+=async(_,_)=>await PollUsb();
         FormClosed+=(_,_)=>{usbTimer.Stop();usbTimer.Dispose();};
         DiscoverForumLoader();UpdateLoaderStatus();

@@ -7,6 +7,8 @@ internal sealed partial class MainWindow
         var setup=Page("Подключение","Основные параметры драйвера и Loader находятся на главной. Здесь — обслуживание и расширенная диагностика USB.");
         var connectionSettings=Card(setup,"Настройки подключения","Изменить драйвер, автоматический режим или Loader можно без переходов в другие диалоги.");
         CardActions(connectionSettings).Controls.Add(Navigate("Открыть главную",0));
+        updateAction=Make("Проверить обновления",CheckAndInstallUpdate);
+        CardActions(Card(setup,"Обновление программы","Проверка GitHub при запуске. Установка только после подтверждения и отключения робота.")).Controls.Add(updateAction);
         var usb=CardActions(Card(setup,"Обслуживание Loader"));
         usb.Controls.Add(ForModel(Make("Подключить через libusb",AutoConnectLibUsb)));
         usb.Controls.Add(Make("Импорт Loader 2.11.143",ImportForumLoader));
