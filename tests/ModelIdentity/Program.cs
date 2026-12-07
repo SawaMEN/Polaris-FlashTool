@@ -12,6 +12,15 @@ foreach(string part in new[]{"home","rootfs","userdata"})
     {
         var entry=fs.List().SingleOrDefault(x=>x.Path==AccessPointIdentity.ConfigPath&&x.Kind=="Файл");
         Console.WriteLine(entry==null?"userdata hostapd.conf absent":AccessPointIdentity.Inspect(fs.Read(entry)));
+        var source=File.ReadAllBytes(Path.Combine(args[0],part+".img"));
+        var image=AccessPointImageCandidate.Build(source);
+        if(source.Where((x,i)=>x!=image.Image[i]).Count()!=1||image.Files<1||
+            image.OriginalSha256==image.CandidateSha256)throw new Exception("SSID image candidate not isolated.");
+        Console.WriteLine($"EXT2 candidate: one RAW byte at 0x{image.Offset:X}; {image.Files} ordinary files verified; no image published.");
+        bool rejected=false;
+        try{AccessPointImageCandidate.Build(image.Image);}
+        catch(InvalidDataException){rejected=true;}
+        if(!rejected)throw new Exception("Already modified userdata accepted.");
     }
     if(part!="home")continue;
     var list=fs.List();

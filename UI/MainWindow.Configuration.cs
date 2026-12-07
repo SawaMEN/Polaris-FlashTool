@@ -4,6 +4,37 @@ namespace PolarisFlashTool;
 
 internal sealed partial class MainWindow
 {
+    async Task PrepareAccessPointImage()
+    {
+        using var pick=new OpenFileDialog{Title="Выберите проверенный userdata.img из текущего дампа своего PVCR 5001",Filter="Образы IMG|*.img|Все файлы|*.*"};
+        if(pick.ShowDialog(this)!=DialogResult.OK)return;
+        if(!Ask("Создать отдельную копию userdata с изменением только одного байта SSID? "+
+            "Программа проверит файловое дерево, содержимое всех обычных файлов и весь RAW. "+
+            "Исходник не изменяется. Результат исследовательский, не разрешение на запись. Не используйте чужой userdata."))return;
+        var result=await Task.Run(()=>{
+            using var source=new FileStream(pick.FileName,FileMode.Open,FileAccess.Read,FileShare.Read);
+            if(source.Length!=AccessPointImageCandidate.Bytes)throw new InvalidDataException("Нужен RAW userdata размером 10 МиБ.");
+            byte[] bytes=new byte[AccessPointImageCandidate.Bytes];source.ReadExactly(bytes);
+            return AccessPointImageCandidate.Build(bytes);
+        });
+        using var folder=new FolderBrowserDialog{Description="Приватная локальная папка для образа и отчёта"};
+        if(folder.ShowDialog(this)!=DialogResult.OK)return;
+        string dir=Path.Combine(folder.SelectedPath,"PVCR5001-ssid-image-"+Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(dir);
+        string path=Path.Combine(dir,"userdata-ssid-5001.experimental.img");
+        using(var file=new FileStream(path+".partial",FileMode.CreateNew,FileAccess.Write,FileShare.None))
+        {await file.WriteAsync(result.Image);file.Flush(true);}
+        if(!(await Hash(path+".partial")).Equals(result.CandidateSha256,StringComparison.OrdinalIgnoreCase))
+            throw new IOException("Хеш сохранённой копии не совпадает.");
+        File.Move(path+".partial",path);
+        File.WriteAllText(Path.Combine(dir,"evidence.txt"),$"EXPERIMENTAL ONLY; NO WRITE AUTHORITY\r\n"+
+            $"RAW byte offset: 0x{result.Offset:X}; 6 -> 5\r\nOriginal SHA256: {result.OriginalSha256}\r\n"+
+            $"Candidate SHA256: {result.CandidateSha256}\r\nFormat: {result.Format}\r\nVerified ordinary files: {result.Files}\r\n"+
+            "Only hostapd SSID changed. Original remains unchanged. Runtime use not confirmed. No NAND write.");
+        Append("Создан исследовательский образ: "+path+"\r\nИзменён один байт, все обычные файлы проверены: "+result.Files+"\r\n");
+        SetOutcome("Копия userdata проверена. NAND не изменена.");
+    }
+
     async Task PrepareLocalAccessPointIdentity()
     {
         using var pick=new OpenFileDialog{Title="Выберите userdata.img из текущего дампа своего PVCR 5001",Filter="Образы IMG|*.img|Все файлы|*.*"};
