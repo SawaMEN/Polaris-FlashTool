@@ -75,6 +75,40 @@ internal static class WindowsUsbInventory
         }
         finally{SetupDiDestroyDeviceInfoList(set);}
     }
+    internal sealed record RuntimePort(string Instance,string Port);
+    internal static IReadOnlyList<RuntimePort> RuntimePorts(ushort vid,ushort pid)
+    {
+        if(vid==0||vid==65535||pid==0||pid==65535||vid==0x2207&&pid==0x330e)
+            throw new IOException("Invalid runtime USB VID/PID.");
+        string prefix=$"USB\\VID_{vid:X4}&PID_{pid:X4}";
+        IntPtr set=SetupDiGetClassDevsW(IntPtr.Zero,"USB",IntPtr.Zero,0x6);
+        if(set==Invalid)throw Error("SetupDiGetClassDevs");
+        try
+        {
+            var ports=new List<RuntimePort>();
+            for(uint i=0;;i++)
+            {
+                var d=new DevInfo{Size=(uint)Marshal.SizeOf<DevInfo>()};
+                if(!SetupDiEnumDeviceInfo(set,i,ref d))
+                {if(Marshal.GetLastWin32Error()==259)break;throw Error("SetupDiEnumDeviceInfo");}
+                var id=new StringBuilder(512);
+                if(!SetupDiGetDeviceInstanceIdW(set,ref d,id,(uint)id.Capacity,out _))throw Error("SetupDiGetDeviceInstanceId");
+                string instance=id.ToString();
+                if(!instance.StartsWith(prefix,StringComparison.OrdinalIgnoreCase)||instance.Length<=prefix.Length||
+                   instance[prefix.Length] is not ('&' or '\\')||
+                   !Property(set,ref d,4).Equals("usbser",StringComparison.OrdinalIgnoreCase))continue;
+                if(CM_Get_DevNode_Status(out uint status,out _,d.DevInst,0)!=0||(status&8)==0||(status&0x400)!=0)continue;
+                IntPtr key=SetupDiOpenDevRegKey(set,ref d,1,0,1,0x20019);
+                if(key==Invalid||key==IntPtr.Zero)continue;
+                using var safe=new SafeRegistryHandle(key,true);
+                using var registry=RegistryKey.FromHandle(safe);
+                string port=registry.GetValue("PortName")?.ToString()??"";
+                if(RuntimeComStream.ValidPort(port))ports.Add(new(instance,port.ToUpperInvariant()));
+            }
+            return ports;
+        }
+        finally{SetupDiDestroyDeviceInfoList(set);}
+    }
     static string Property(IntPtr set,ref DevInfo d,uint property)
     {
         byte[] buffer=new byte[8192];

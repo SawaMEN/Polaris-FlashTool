@@ -124,6 +124,8 @@ internal sealed partial class MainWindow
         nandActions.Controls.Add(Make("Сравнить физические дампы",()=>InspectPhysicalNand(true)));
         nandActions.Controls.Add(Make("Разделить Data и OOB",()=>InspectPhysicalNand(false,true)));
         nandActions.Controls.Add(Make("Проверить BCH",InspectLegacyEcc));
+        var runtime=Card(expert,"Собственный NAND Runtime (PRK1)","Экспериментальная проверка уже запущенного USB CDC ACM. Не загружает Loader и не записывает NAND.");
+        CardActions(runtime).Controls.Add(Make("Найти PRK1 и проверить геометрию",ProbeRuntimeCdc));
         var idb=Card(expert,"Загрузочная область IDB","Создание экспериментальных файлов не разрешает их запись.");
         var idbActions=CardActions(idb);
         idbActions.Controls.Add(DeviceButton("Проверить IDB / BCH (авто)",CollectLegacyIdbEvidence,ReadBackend.WinUsb,recheck:false));
