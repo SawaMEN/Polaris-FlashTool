@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256">
+  <title>Polaris Flash Tool — robot vacuum and flash</title>
+  <rect x="8" y="8" width="240" height="240" rx="54" fill="#164b91"/>
+  <circle cx="128" cy="128" r="85" fill="#f5f9ff"/>
+  <circle cx="128" cy="128" r="69" fill="#e1edfc"/>
+  <circle cx="128" cy="76" r="23" fill="#164b91"/>
+  <circle cx="128" cy="76" r="13" fill="#b8d7f4"/>
+  <path d="M137 99 97 155h27l-5 40 40-57h-27z" fill="#164b91"/>
+  <circle cx="128" cy="211" r="5" fill="#f5f9ff"/>
+</svg>

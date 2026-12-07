@@ -119,3 +119,17 @@ aarch64-linux-gnu-objdump -d --disassemble=board_init_r "$usbbuild/spl/u-boot-sp
 grep -Eq 'bl[[:space:]].*<polaris_preboot_report>' "$out/dwc2-board-init.txt"
 grep -Eq 'bl[[:space:]].*<hang>' "$out/dwc2-board-init.txt"
 cat "$out/dwc2-spl-evidence.json"
+
+# Standalone PVCR5001 topology candidate against the pinned U-Boot DT source.
+# This is not the reference board's active DT and is never passed to binman.
+aarch64-linux-gnu-gcc -E -x assembler-with-cpp -nostdinc -undef -D__DTS__ \
+    -I "$here" -I "$src/dts/upstream/src/arm64/rockchip" -I "$src/dts/upstream/include" \
+    -I "$src/include" "$here/pvcr5001-spl-reference.dts" -o "$work/pvcr5001-spl.dts"
+dtc -I dts -O dtb -o "$work/pvcr5001-spl.dtb" "$work/pvcr5001-spl.dts"
+original_args=()
+if [[ -n "${POLARIS_ORIGINAL_BOOT_ARCHIVE:-}" ]]; then
+    original_args=(--original-archive "$POLARIS_ORIGINAL_BOOT_ARCHIVE")
+fi
+python3 "$here/audit-pvcr5001-spl-reference.py" --dtb "$work/pvcr5001-spl.dtb" \
+    --reference-elf "$usbbuild/spl/u-boot-spl" "${original_args[@]}" > "$out/pvcr5001-spl-evidence.json"
+cat "$out/pvcr5001-spl-evidence.json"

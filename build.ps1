@@ -16,6 +16,19 @@ if (-not $exe -or -not ((& $exe --list-sdks) -match '^8\.')) {
 & $exe publish PolarisFlashTool.csproj -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true -p:EnableCompressionInSingleFile=true -p:PublishTrimmed=false -p:IncludeNativeLibrariesForSelfExtract=true -p:DebugType=None -p:DebugSymbols=false -o publish
 if ($LASTEXITCODE -ne 0) { throw 'Build failed' }
 if (!(Test-Path 'publish\PolarisFlashTool.exe')) { throw 'EXE not found' }
+# Validate the actual executable icon, not just the source ICO.
+Add-Type -AssemblyName System.Drawing
+$sourceIcon = New-Object System.Drawing.Icon (Join-Path $PSScriptRoot 'Assets/polaris.ico'),32,32
+$exeIcon = [System.Drawing.Icon]::ExtractAssociatedIcon((Resolve-Path 'publish/PolarisFlashTool.exe').Path)
+try {
+  if ($null -eq $exeIcon) { throw 'Executable icon missing' }
+  $sourceBitmap = $sourceIcon.ToBitmap()
+  $exeBitmap = $exeIcon.ToBitmap()
+  try {
+    $center = $exeBitmap.GetPixel([int]($exeBitmap.Width / 2), [int]($exeBitmap.Height / 2))
+    if ($center.B -le $center.R -or $center.A -eq 0) { throw 'Executable icon did not match PPB1 blue design' }
+  } finally { $sourceBitmap.Dispose(); $exeBitmap.Dispose() }
+} finally { $sourceIcon.Dispose(); if ($exeIcon) { $exeIcon.Dispose() } }
 
 $reports = Join-Path $PSScriptRoot '.cache\test-reports'
 New-Item -ItemType Directory -Force -Path $reports | Out-Null

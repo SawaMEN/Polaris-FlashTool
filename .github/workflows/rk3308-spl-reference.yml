@@ -3,6 +3,11 @@ on:
   push:
     paths:
       - 'native/rk3308/*spl-reference*'
+      - 'native/rk3308/pvcr5001-*.dts'
+      - 'native/rk3308/audit-stage1-bindings.py'
+      - 'native/rk3308/audit-stage1-memory.py'
+      - 'native/rk3308/compare-board-dt.py'
+      - 'native/rk3308/inspect-original-boot.py'
       - 'native/rk3308/*preboot-*-reference*'
       - 'native/rk3308/audit-stage1-ddr.py'
       - 'native/rk3308/inspect-rkbin.py'

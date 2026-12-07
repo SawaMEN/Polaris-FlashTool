@@ -1,0 +1,7 @@
+# PVCR 5001 preboot topology candidate
+
+Based on the original PVCR 5001 DTB SHA256 3d488000f0d529e481468e591c1dd5fe648b57b6511fb7faecdba4c4aee92277, not the PVCR 6001 donor. Compile the existing inactive Linux binding candidate against the pinned U-Boot RK3308 SoC source, add SPL retention markers and an inactive upstream DMC description. No ROCK Pi S regulators, UART pinmux or boot order; NAND, OTG, PHY, host controllers, UART and MMC remain disabled. The original archive is optional and is rechecked only if supplied, never claimed available to public CI.
+
+The audit checks inactive device bindings, compares reference ELF PT_LOAD including BSS against original payload ranges when the original archive is supplied and explicitly does not equate reference ELF placement with a board-specific linker plan. No candidate SPL executable is linked from this DT; no DTB or boot package exported. Need live DDR bank geometry and complete BL31 footprint, actual USB power/clock/PHY behavior, board-specific linker/stack/heap/DMA layout and assigned VID/PID. No activation or NAND write.
+
+The PPB1 previous CI failed at memcmp with enlarged output buffer: compare the 80-byte snapshot only. Other four workflows succeeded. The Windows application now embeds a multi-size blue-and-white robot vacuum icon (16/24/32/48/64/128/256 px) and uses the EXE icon for the main window. The SVG is the editable design reference; ICO is checked in. Unofficial project design, no official Polaris logo.

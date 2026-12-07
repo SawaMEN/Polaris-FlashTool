@@ -135,6 +135,7 @@ internal sealed partial class MainWindow : Form
     public MainWindow(EmbeddedTools embedded,bool uiTestMode=false)
     {
         assets=embedded;this.uiTestMode=uiTestMode;
+        Icon=System.Drawing.Icon.ExtractAssociatedIcon(Application.ExecutablePath)??System.Drawing.SystemIcons.Application;
         SuspendLayout();
         try{BuildInterface();}
         finally{ResumeLayout(true);}

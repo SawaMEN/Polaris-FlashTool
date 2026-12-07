@@ -1,0 +1,22 @@
+// SPDX-License-Identifier: GPL-2.0-only
+// Compile-only original-board topology candidate. No board activation.
+// Reuses the Linux inactive NAND/OTG candidate against pinned U-Boot SoC DT.
+#include "pvcr5001-stage1-candidate.dts"
+
+/ {
+    model = "Polaris PVCR 5001 - SPL TOPOLOGY RESEARCH ONLY";
+    compatible = "polaris,pvcr5001-unqualified", "rockchip,rk3308";
+    dmc: dmc@ff010000 {
+        compatible = "rockchip,rk3308-dmc";
+        reg = <0x0 0xff010000 0x0 0x10000>;
+        bootph-all;
+        status = "disabled";
+    };
+};
+&cru { bootph-all; };
+&grf { bootph-all; };
+&xin24m { bootph-all; };
+&usb2phy_grf { bootph-all; };
+&u2phy { bootph-all; };
+&u2phy_otg { bootph-all; /delete-property/ phy-supply; };
+&usb20_otg { bootph-all; };

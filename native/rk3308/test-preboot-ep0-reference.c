@@ -15,7 +15,7 @@ int main(void)
     assert(polaris_ep0_request(&s,0xc0,0x51,0,0,80,snap,out,sizeof(out))<0);
     assert(polaris_ep0_request(&s,0,9,1,0,0,snap,out,sizeof(out))==0&&s.configured==1);
     assert(polaris_ep0_request(&s,0xc0,0x51,0,0,80,snap,out,sizeof(out))==80);
-    assert(!memcmp(snap,out,sizeof(out)));
+    assert(!memcmp(snap,out,sizeof(snap)));
     assert(polaris_ep0_request(&s,0x40,0x51,0,0,80,snap,out,sizeof(out))<0);
     assert(polaris_ep0_request(&s,0,9,2,0,0,snap,out,sizeof(out))<0&&s.configured==1);
     assert(polaris_ep0_request(&s,0,9,0,0,0,snap,out,sizeof(out))==0&&!s.configured);
