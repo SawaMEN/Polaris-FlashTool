@@ -18,7 +18,7 @@ jobs:
       - name: Install native and AArch64 toolchains
         run: |
           sudo apt-get update
-          sudo apt-get install -y gcc-aarch64-linux-gnu libc6-dev-arm64-cross linux-libc-dev-arm64-cross qemu-user cpio
+          sudo apt-get install -y gcc-aarch64-linux-gnu libc6-dev-arm64-cross linux-libc-dev-arm64-cross qemu-user cpio python3-capstone
       - name: Build and test both architectures
         run: |
           mkdir -p out
@@ -44,6 +44,9 @@ jobs:
           python3 native/rk3308/inspect-loader-dispatch.py --self-test
           python3 native/rk3308/inspect-loader-dispatch.py --catalog loaders > out/loader-dispatch-evidence.json
           python3 -c 'import json; d=json.load(open("out/loader-dispatch-evidence.json")); print([(x["file"], [(v["view"],[(s["isa"],s["counts"],len(s["clusters"])) for s in v["instruction_views"]]) for v in x.get("views",[])]) for x in d["results"]])' 
+          /usr/bin/python3 native/rk3308/disassemble-loader.py --self-test
+          timeout 90s /usr/bin/python3 native/rk3308/disassemble-loader.py --catalog loaders > out/loader-disassembly-evidence.json
+          python3 -c 'import json; d=json.load(open("out/loader-disassembly-evidence.json")); print("Disassembly:",[(x["file"], [(v["view"],[(s["isa"],s["counts"]) for s in v["instruction_views"]]) for v in x.get("views",[])]) for x in d["results"]])'
           python3 native/rk3308/build-initramfs.py --init out/ram-init-aarch64 --agent out/mtd-probe-aarch64 --out out
           python3 native/rk3308/build-initramfs.py --init out/ram-init-aarch64 --agent out/mtd-probe-aarch64 --out out/repeat
           cmp out/initramfs.cpio.gz out/repeat/initramfs.cpio.gz
@@ -73,4 +76,5 @@ jobs:
             out/initramfs.json
             out/loader-chain-evidence.json
             out/loader-dispatch-evidence.json
+            out/loader-disassembly-evidence.json
             out/SHA256SUMS
