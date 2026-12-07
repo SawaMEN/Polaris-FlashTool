@@ -33,7 +33,7 @@ internal sealed partial class MainWindow
         if(NodeKey(nodes)!=expectedNode||nodes.Count!=1)throw new IOException("USB-устройство изменилось.");
         metadata.Add("Driver: "+nodes[0].Service+"; version: "+nodes[0].Version);
         metadata.Add("USB mode before test: "+usbMode+"; USB plug: "+cliUsbPlugCandidate);
-        metadata.Add("Read-only diagnostic; no RAM/NAND write or reset. No raw image included.");
+        metadata.Add("Read-only diagnostic; no RAM/NAND write or reset. No full raw image included. Bounded boot evidence may be saved locally.");
         if(File.Exists(dest)||File.Exists(dest+".partial"))throw new IOException("Выберите новое имя отчёта.");
         // Selecting an output path is enough for the explicit read-only action.
         confirmed.Checked=false;
@@ -142,6 +142,15 @@ internal sealed partial class MainWindow
                             string path=Path.Combine(Models.DirectoryFor(assets.Donors,donor),"catalog.json");
                             if(File.Exists(path))detail+="\r\n"+RecoveryHints.CompareNames(layout,DonorArchive.Load(path,donor));
                         }
+                    }
+                    if(model=="PVCR 5001"&&NativeDonorPolicy.Target(identity)&&
+                        gpt.State is (GptState.Agreed or GptState.SingleCopy)&&gpt.DiagnosticPartitions!=null)
+                    {
+                        string bootPath=dest+".boot-evidence.zip";
+                        status.Text="Повторная проверка оригинальных uboot, trust, boot…";
+                        await BootEvidenceCapture.Capture(bootPath,local,identity,gpt.DiagnosticPartitions,ReadChecked,()=>readStopRequested);
+                        detail+="\r\nСохранены uboot/trust/boot: 3/3, повторное чтение совпало. "+Path.GetFileName(bootPath)+
+                            ". Логические образы, не полный бэкап; архив может содержать индивидуальные параметры.";
                     }
                     Add(gpt.State==GptState.Agreed?DiagnosticState.Confirmed:DiagnosticState.Warning,detail);
                 }

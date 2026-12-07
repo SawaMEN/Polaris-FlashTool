@@ -37,6 +37,8 @@ internal sealed partial class MainWindow
                         using(var zip=new ZipArchive(file,ZipArchiveMode.Create,true))
                         {
                             if(File.Exists(report))zip.CreateEntryFromFile(report,"report.txt");
+                            if(File.Exists(report+".boot-evidence.zip"))
+                                zip.CreateEntryFromFile(report+".boot-evidence.zip","boot-evidence.zip",CompressionLevel.NoCompression);
                             using var writer=new StreamWriter(zip.CreateEntry("scope.txt").Open(),new UTF8Encoding(false));
                             writer.WriteLine("Automatic diagnostic: Rockchip CLI; native-only RAM/IMAGE-LBA/IDB probes not run.");
                             writer.WriteLine("Completed without failed checks: "+ok);
