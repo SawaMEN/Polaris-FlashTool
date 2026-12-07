@@ -12,6 +12,9 @@ internal sealed partial class MainWindow
         usb.Controls.Add(Make("Импорт Loader 2.11.143",ImportForumLoader));
         usb.Controls.Add(ForModel(Make("Сравнить другой Loader или драйвер",CompareLoaderHelp)));
         usb.Controls.Add(Make("Анализ всех Loader",AnalyzeAllLoaders));
+        CardActions(Card(setup,"Экспериментальный USBplug 2.11.143",
+            "Создание отдельного файла для исследования лимита чтения. Не загружает Loader, не изменяет текущий сеанс и не разрешает запись NAND."))
+            .Controls.Add(Make("Создать кандидат снятия 32 МиБ",ExportReadLimitCandidate));
         var connectionTests=CardActions(Card(setup,"Проверка компонентов"));
         connectionTests.Controls.Add(Make("Отчёт USB-драйвера",InspectWindowsDriver));
         connectionTests.Controls.Add(Make("Проверить режим USB plug",DetectUsbMode));
@@ -142,6 +145,29 @@ internal sealed partial class MainWindow
         CardActions(guarded).Controls.Add(ForRecovery(DeviceButton("Записать постоянный Loader",InstallPermanentLoader,ReadBackend.RockchipCli,recheck:false)));
     }
 
+
+    async Task ExportReadLimitCandidate()
+    {
+        string source=localForumLoader??throw new IOException("Оригинальный Loader 2.11.143 отсутствует.");
+        var result=await Task.Run(()=>{
+            using var f=File.OpenRead(source);
+            if(f.Length!=LoaderCatalog.ForumCandidate.Bytes)throw new IOException("Неожиданный размер Loader.");
+            byte[] data=new byte[LoaderCatalog.ForumCandidate.Bytes];f.ReadExactly(data);
+            return ReadLimitLoaderCandidate.Build(data);
+        });
+        string directory=Path.Combine(ReportsRoot(),"usbplug-read-limit-"+Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(directory);
+        string path=Path.Combine(directory,"rk3308-2.11.143-read-limit480M-RAM-EXPERIMENT.bin");
+        using(var file=new FileStream(path+".partial",FileMode.CreateNew,FileAccess.Write,FileShare.None))
+        {await file.WriteAsync(result.Bytes);file.Flush(true);}
+        File.Move(path+".partial",path);
+        string report="Только экспериментальный RAM Loader, аппаратно не проверен. Не импортировать как оригинальный Loader и не записывать постоянно.\r\n"+
+            "Исходный SHA256: "+LoaderCatalog.ForumCandidate.Sha256+"\r\nКандидат SHA256: "+result.Sha256+
+            "\r\nUSBplug SHA256: "+result.ComponentSha256+"\r\nЛимит: 0x"+result.Limit.ToString("X")+" секторов; запросы только в пределах фактической ёмкости.\r\n";
+        File.WriteAllText(Path.Combine(directory,"evidence.txt"),report);
+        Append(report+"Файл: "+path+"\r\n");ShowJournal(true);
+        SetOutcome("Кандидат создан и CRC проверена. На робот ничего не передано.");
+    }
 
     async Task AnalyzeAllLoaders()
     {

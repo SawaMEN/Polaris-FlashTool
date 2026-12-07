@@ -82,6 +82,7 @@ internal static class LoaderCatalog
             if(entry==null)throw new IOException("Embedded loader absent: "+choice.File);
             using var stream=entry.Open();using var buffer=new MemoryStream();stream.CopyTo(buffer);buffer.Position=0;
             var plan=Validate(buffer,choice);
+            if(choice==ForumCandidate)ReadLimitLoaderCandidate.SelfTest(buffer.ToArray());
             if(plan.Parts.Count!=2||plan.Parts[0].Request!=0x471||plan.Parts[1].Request!=0x472)throw new Exception("Unexpected real loader stages.");
         }
     }

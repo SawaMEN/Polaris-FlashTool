@@ -3,6 +3,7 @@ on:
   push:
     paths:
       - 'native/rk3308/inspect-read-limit.py'
+      - 'native/rk3308/build-read-limit-candidate.py'
       - 'native/rk3308/disassemble-loader.py'
       - 'native/rk3308/inspect-boot-chain.py'
       - 'native/rk3308/inspect-rkbin.py'
@@ -26,9 +27,15 @@ jobs:
           /usr/bin/python3 native/rk3308/inspect-read-limit.py --self-test
           timeout 180s /usr/bin/python3 native/rk3308/inspect-read-limit.py --catalog loaders > out/read-limit-evidence.json
           python3 -c 'import json; d=json.load(open("out/read-limit-evidence.json")); print(json.dumps([{"file":x["file"],"views":[{"view":v["view"],"constants":{k:s["count"] for k,s in v["limit_constants"].items()},"clusters":[{"init":c["initializer"],"global":c["initializer_global"],"same_global_cc_count":c["same_global_cc_count"],"guards":[{k:g[k] for k in ("load","compare","branch","condition","target","global_ref","same_relative_address")} for g in c["guards"]]} for c in v["clusters"] if c["cc_path_count"]>=2]} for v in x.get("views",[])]} for x in d["results"]],indent=2))'
+      - name: Independently construct exact read-limit candidate (no USB)
+        run: |
+          /usr/bin/python3 native/rk3308/build-read-limit-candidate.py --catalog loaders > out/read-limit-candidate.json
+          cat out/read-limit-candidate.json
       - uses: actions/upload-artifact@v4
         continue-on-error: true
         with:
           name: rk3308-read-limit-offline-evidence
-          path: out/read-limit-evidence.json
+          path: |
+            out/read-limit-evidence.json
+            out/read-limit-candidate.json
           retention-days: 7
