@@ -1,0 +1,31 @@
+name: RK3308 U-Boot SPL compile reference
+on:
+  push:
+    paths:
+      - 'native/rk3308/*spl-reference*'
+      - '.github/workflows/rk3308-spl-reference.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  compile:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install toolchain
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y gcc-aarch64-linux-gnu make bison flex swig python3-dev python3-setuptools python3-pyelftools python3-yaml python3-jsonschema python3-pycryptodome libssl-dev libgnutls28-dev device-tree-compiler bc
+      - name: Audit and compile reference ELF targets
+        run: |
+          python3 native/rk3308/audit-spl-reference.py --self-test
+          bash native/rk3308/build-spl-reference.sh out/spl-reference
+      - name: Publish audit evidence only
+        if: success()
+        continue-on-error: true
+        uses: actions/upload-artifact@v4
+        with:
+          name: rk3308-spl-reference-audit-not-bootable
+          path: out/spl-reference/
+          retention-days: 7
