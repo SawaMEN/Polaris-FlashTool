@@ -90,6 +90,42 @@ def guards(rows, data):
                           base=addr[0],offset=addr[1],register=reg,paths=branches))
     return sites
 
+def global_ref(data, at, register, field):
+    """Trace a single straight-line PC-relative definition, not live RAM.
+    Stop at any branch, unknown write, invalid instruction or scan boundary.
+    A page-aligned code base is assumed only for relative comparison."""
+    decoder=D['decoder']('aarch64')
+    decoder.detail=True
+    delta=field
+    def alias(reg):
+        return 'x'+reg[1:] if re.fullmatch(r'w(?:[0-9]|[12][0-9]|30)',reg) else reg
+    for off in range(at-4,max(-4,at-96),-4):
+        if off<0:break
+        ins=next(decoder.disasm(data[off:off+4],off,count=1),None)
+        if ins is None:break
+        row=(off,ins.size,ins.mnemonic,ins.op_str)
+        if D['branch'](row)[0]:break
+        try:
+            _,writes=ins.regs_access()
+        except (AttributeError,RuntimeError,D['cs'].CsError):
+            break
+        if register not in {alias(ins.reg_name(x)) for x in writes}:
+            continue
+        m,op=norm(row)
+        parts=op.split(',')
+        if parts[0]!=register:break
+        if m in ('adr','adrp') and len(parts)==2:
+            address=imm(parts[1])
+            if address is not None:
+                return dict(definition=off,mnemonic=m,relative_address=address+delta,
+                            instruction=D['decoded_row'](row))
+        if m=='add' and len(parts)==3 and re.fullmatch(r'x(?:[0-9]|[12][0-9]|30)',parts[1]):
+            amount=imm(parts[2])
+            if amount is not None and 0<=amount<4096:
+                delta+=amount;register=parts[1];continue
+        break
+    return None
+
 def report_view(data, name):
     rows=list(D['decoder']('aarch64',True).disasm_lite(data,0))
     init=initializers(rows)
@@ -101,8 +137,15 @@ def report_view(data, name):
         related=[x for x in guard if x['offset']==site['offset']]
         cc=[x for x in related if any(p['cc_constant_offsets'] for p in x['paths'])]
         if len(related)>=2:
+            origin=global_ref(data,site['store'],site['base'],site['offset'])
+            for g in related:
+                g['global_ref']=global_ref(data,g['load'],g['base'],g['offset'])
+                g['same_relative_address']=bool(origin and g['global_ref'] and
+                    origin['relative_address']==g['global_ref']['relative_address'])
+            matching=[g for g in related if g['same_relative_address'] and any(x['cc_constant_offsets'] for x in g['paths'])]
             clusters.append(dict(initializer=site,guard_count=len(related),cc_path_count=len(cc),
-                                 guards=related[:16],scope='same field displacement; base and reachability unproven'))
+                                 initializer_global=origin,same_global_cc_count=len(matching),
+                                 guards=related[:16],scope='straight-line relative global evidence; live mapping and reachability unproven'))
     counts={}
     for isa in ('aarch64','arm32','thumb','thumb-phase2'):
         phase=2 if isa=='thumb-phase2' else 0
@@ -167,6 +210,11 @@ def selftest():
     assert len(z)==1 and z[0]['offset']==0x5c4 and z[0]['paths'][0]['cc_constant_offsets']==[48],z
     assert not guards(g[:2]+[(40,4,'b.hs','#0x1000')],bytes(fixture))
     assert not initializers([(0,4,'mov','w9, #0x10000'),(4,4,'mov','w9, #1'),(8,4,'str','w9, [x8, #0x5c4]')])
+    # ADRP x8, page 0; mov w9, #0x10000; str w9,[x8,#0x5c4]
+    blob=struct.pack('<III',0x90000008,0x321003e9,0xb905c509)
+    got=global_ref(blob,8,'x8',0x5c4)
+    assert got and got['definition']==0 and got['relative_address']==0x5c4,got
+    assert global_ref(struct.pack('<III',0x90000008,0xd2800008,0xb905c509),8,'x8',0x5c4) is None
     print('Read limit offline pattern tests passed')
 
 def main():
