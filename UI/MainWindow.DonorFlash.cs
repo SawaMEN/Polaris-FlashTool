@@ -82,7 +82,7 @@ internal sealed partial class MainWindow
         try
         {
             long expanded=catalog.Entries.Sum(x=>x.Bytes);
-            long requiredSpace=checked(expanded+64L*1024*1024);
+            long requiredSpace=checked(expanded+64L*1024*1024+(!pilot&&cliWrite?.Named==false?0x5000L*512:0));
             if(new DriveInfo(Path.GetPathRoot(root)!).AvailableFreeSpace<requiredSpace)
                 throw new IOException($"Для извлечения восьми разделов и частичного бэкапа нужно не менее {requiredSpace/1048576} МиБ свободного места.");
             await Task.Run(()=>DonorArchive.Verify(zip,catalog,partsDir,s=>Append(s+"\r\n")));
@@ -318,6 +318,24 @@ internal sealed partial class MainWindow
                 if(!Ask("Повторное чтение первых 32 МиБ различается. Это повышает риск. Вы всё равно хотите продолжить экспериментальную запись?"))
                 {SetOutcome("Запись отменена; частичный бэкап сохранён.");return;}
             }
+            string? combinedPath=null,combinedHash=null;
+            bool combinedWritten=false;
+            if(cliWrite?.Named==false)
+            {
+                var ordered=matched.ToArray();
+                int mi=Array.FindIndex(ordered,x=>x.Range.Part.Name=="misc");
+                if(mi<0||mi+1>=ordered.Length||ordered[mi+1].Range.Part.Name!="boot")
+                    throw new IOException("Для WL необходим последовательный порядок misc/boot.");
+                foreach(var entry in ordered.Where(x=>x.Range.Part.Name!="boot"))
+                    if(entry.Range.Part.Start%DonorCliWrite.BlockSectors!=0)
+                        throw new IOException("WL: неподдерживаемый невыровненный раздел "+entry.Range.Part.Name);
+                var m=ordered[mi];var z=ordered[mi+1];
+                combinedPath=Path.Combine(root,"misc-boot-aligned.img");
+                combinedHash=await DonorCliWrite.BuildMiscBoot(combinedPath,Path.Combine(partsDir,m.Image.File),m.Image.Sha256,
+                    Path.Combine(partsDir,z.Image.File),z.Image.Sha256);
+                Journal("ALIGNED WL PLAN misc+boot LBA=0x4000 sectors=0x5000 SHA256="+combinedHash);
+                Append("WL: misc и boot объединены без заполнения и изменения GPT; LBA 0x4000, 0x5000 секторов.\r\n");
+            }
             string warning=
                 "Будут записаны ВСЕ 8 разделов PVCR 6001 в PVCR 5001 через wlx: uboot, trust, misc, boot, rootfs, recovery, userdata, home.\r\n"+
                 "Полной резервной копии нет: в предыдущих тестах выше 32 МиБ чтение возвращало 0xCC. Частичный файл не позволяет восстановить всю NAND.\r\n"+
@@ -327,6 +345,7 @@ internal sealed partial class MainWindow
             warning=warning.Replace("через wlx","через "+engine).Replace("команд wlx","команд "+engine);
             if(native)warning=warning.Replace("Успех CLI","Успех USB-команды")+
                 "\r\nНативный эксперимент использует логические сектора, а не физические страницы NAND/OOB; совместимость не доказана.";
+            if(combinedPath!=null)warning+="\r\nWL: misc и boot записываются одним выровненным диапазоном (7 команд для 8 разделов), проверяются раздельно.";
             if(!Ask(warning+"\r\n\r\nПродолжить запись?"))
             {SetOutcome("Запись отменена; частичный бэкап и донорские IMG сохранены.");return;}
             Journal("OPERATOR CONFIRMED "+(force?"FORCED ":"")+"EXPERIMENTAL CROSS-MODEL FLASH OF ALL 8 PARTITIONS");
@@ -346,8 +365,13 @@ internal sealed partial class MainWindow
                 sourceLock.Position=0;
                 await CheckTarget();
                 if(readStopRequested)throw new OperationCanceledException();
-                Journal("WRITE START "+name+" LBA=0x"+item.Range.Part.Start.ToString("X")+" sectors="+item.Range.Part.Sectors);
-                donorWriteAttempted=true;writeStarted=true;
+                bool coveredByCombined=combinedPath!=null&&name=="boot";
+                if(coveredByCombined&&!combinedWritten)throw new IOException("Combined write was not acknowledged.");
+                if(!coveredByCombined)
+                {
+                    Journal("WRITE START "+name+" LBA=0x"+item.Range.Part.Start.ToString("X")+" sectors="+item.Range.Part.Sectors);
+                    donorWriteAttempted=true;writeStarted=true;
+                }
                 if(native)
                 {
                     if(session is not IWriteTransport writer)throw new IOException("Нативная запись недоступна.");
@@ -374,11 +398,26 @@ internal sealed partial class MainWindow
                     }
                     sourceLock.Position=0;
                 }
-                else
+                else if(combinedPath!=null&&name=="misc")
+                {
+                    using var combinedLock=new FileStream(combinedPath,FileMode.Open,FileAccess.Read,FileShare.Read);
+                    if(combinedLock.Length!=0x5000L*512||
+                        !Convert.ToHexString(await SHA256.HashDataAsync(combinedLock)).Equals(combinedHash,StringComparison.OrdinalIgnoreCase))
+                        throw new IOException("Combined image changed before WL.");
+                    await CheckTarget();
+                    if(readStopRequested)throw new OperationCanceledException();
+                    Journal("ALIGNED WRITE START misc+boot LBA=0x4000 sectors=0x5000");
+                    string writeOutput=await Run(Target(cliWrite!.MiscBootArgs(combinedPath)));
+                    Journal("CLI OUTPUT "+writeOutput.Replace("\r"," ").Replace("\n"," | "));
+                    Journal("ALIGNED WRITE ACK misc+boot; both partitions require separate readback");
+                    combinedWritten=true;
+                }
+                else if(!coveredByCombined)
                 {
                     string writeOutput=await Run(Target(cliWrite!.Args(name,item.Range.Part.Start,item.Range.Part.Sectors,image)));
                     Journal("CLI OUTPUT "+writeOutput.Replace("\r"," ").Replace("\n"," | "));
                 }
+                else Journal("BOOT COVERED BY ACKNOWLEDGED ALIGNED WRITE; no second WL");
                 await CheckTarget();
                 Journal("WRITE COMMANDS COMPLETED "+name+"; "+engine);
                 completed++;

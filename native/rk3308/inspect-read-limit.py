@@ -28,7 +28,16 @@ def mem(s):
 def registers(row):
     m, op = norm(row)
     p = op.split(',',1)
-    return m, p[0], p[1] if len(p)==2 else ''
+    dst=p[0];arg=p[1] if len(p)==2 else ''
+    # Capstone 4 can emit the underlying ORR or MOVZ rather than MOV alias.
+    if m=='orr' and arg.startswith(('wzr,','xzr,')):
+        return 'mov',dst,arg.split(',',1)[1]
+    if m=='movz' and ',lsl#' in arg:
+        value,shift=arg.split(',lsl#',1)
+        n,k=imm(value),imm(shift)
+        if n is not None and k in (0,16,32,48):
+            return 'mov',dst,hex(n<<k)
+    return m,dst,arg
 
 def initializers(rows):
     results=[]
@@ -148,7 +157,9 @@ def selftest():
     struct.pack_into('<I',fixture,48,0x52801981) # mov w1,#0xcc
     rows=list(D['decoder']('aarch64',True).disasm_lite(bytes(fixture),0))
     a=initializers(rows)
-    assert a and a[0]['init']==0 and a[0]['offset']==0x5c4,a
+    assert a and a[0]['init']==0 and a[0]['offset']==0x5c4,(a,rows[:4])
+    assert initializers([(0,4,'orr','w9, wzr, #0x10000'),(4,4,'str','w9, [x8, #0x5c4]')])
+    assert initializers([(0,4,'movz','w9, #1, lsl #16'),(4,4,'str','w9, [x8, #0x5c4]')])
     # Guard fixture texts exercise same-displacement matcher independent
     # of assembler aliases.
     g=[(32,4,'ldr','w9, [x9, #0x5c4]'),(36,4,'cmp','w8, w9'),(40,4,'b.hs','#0x30')]

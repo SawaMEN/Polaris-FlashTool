@@ -42,10 +42,39 @@ internal sealed record DonorCliWrite(string Command,bool ExplicitLength)
         catch(IOException e){throw new IOException(e.Message+"\n"+result.Text,e);}
     }
     internal bool Named=>Command=="wlx";
+    internal const uint BlockSectors=0x200;
+    internal string[] MiscBootArgs(string path)
+    {
+        if(Named)throw new IOException("Combined misc/boot requires direct WL.");
+        var misc=NativeDonorPolicy.Layout["misc"];var boot=NativeDonorPolicy.Layout["boot"];
+        if(misc.Lba!=0x4000||misc.Sectors!=0x100||boot.Lba!=misc.Lba+misc.Sectors||boot.Sectors!=0x4f00)
+            throw new IOException("Combined range differs from exact donor layout.");
+        return ExplicitLength?[Command,"0x4000","0x5000",path]:[Command,"0x4000",path];
+    }
+    internal static async Task<string> BuildMiscBoot(string path,string misc,string miscSha,string boot,string bootSha)
+    {
+        using(var output=new FileStream(path+".partial",FileMode.CreateNew,FileAccess.Write,FileShare.None))
+        {
+            foreach(var input in new[]{(Path:misc,Sha:miscSha,Sectors:0x100),(Path:boot,Sha:bootSha,Sectors:0x4f00)})
+            {
+                using var source=new FileStream(input.Path,FileMode.Open,FileAccess.Read,FileShare.Read);
+                if(source.Length!=input.Sectors*512L||
+                    !Convert.ToHexString(await System.Security.Cryptography.SHA256.HashDataAsync(source)).Equals(input.Sha,StringComparison.OrdinalIgnoreCase))
+                    throw new IOException("Combined source image differs from catalog.");
+                source.Position=0;await source.CopyToAsync(output);
+            }
+            if(output.Length!=0x5000L*512)throw new IOException("Combined image length.");
+            output.Flush(true);
+        }
+        File.Move(path+".partial",path);
+        using var check=File.OpenRead(path);
+        return Convert.ToHexString(await System.Security.Cryptography.SHA256.HashDataAsync(check));
+    }
     internal string[] Args(string name,uint lba,uint sectors,string path)
     {
         if(!NativeDonorPolicy.Layout.TryGetValue(name,out var expected)||expected.Lba!=lba||expected.Sectors!=sectors)
             throw new IOException("Команда записи не соответствует проверенной карте разделов.");
+        if(!Named&&lba%BlockSectors!=0)throw new IOException("WL start not aligned to observed 0x200-sector block; plan a combined range first.");
         string Hex(uint n)=>"0x"+n.ToString("X",CultureInfo.InvariantCulture);
         return Named?[Command,name,path]:ExplicitLength?[Command,Hex(lba),Hex(sectors),path]:[Command,Hex(lba),path];
     }
@@ -63,5 +92,24 @@ internal sealed record DonorCliWrite(string Command,bool ExplicitLength)
         Reject(()=>Select("WriteLBA: WL <BeginSec> <Unknown>"));
         Reject(()=>a.Args("misc",0x4001,0x100,"x.img"));
         Reject(()=>b.Args("misc",0x4000,0x101,"x.img"));
+        Reject(()=>b.Args("boot",0x4100,0x4f00,"x.img"));
+        Reject(()=>c.MiscBootArgs("x.img"));
+        if(!b.MiscBootArgs("x.img").SequenceEqual(new[]{"wl","0x4000","0x5000","x.img"})||
+            !a.MiscBootArgs("x.img").SequenceEqual(new[]{"wl","0x4000","x.img"}))
+            throw new Exception("Combined aligned WL command");
+        string dir=Path.Combine(Path.GetTempPath(),"polaris-combined-"+Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(dir);
+        try
+        {
+            string m=Path.Combine(dir,"misc.img"),z=Path.Combine(dir,"boot.img"),outPath=Path.Combine(dir,"combined.img");
+            byte[] mb=new byte[0x100*512],zb=new byte[0x4f00*512];mb[^1]=0x23;zb[0]=0x45;zb[^1]=0x67;
+            File.WriteAllBytes(m,mb);File.WriteAllBytes(z,zb);
+            string hash=BuildMiscBoot(outPath,m,DeviceDiagnostic.Digest(mb),z,DeviceDiagnostic.Digest(zb)).GetAwaiter().GetResult();
+            byte[] bytes=File.ReadAllBytes(outPath);
+            if(bytes.Length!=0x5000*512||!bytes.AsSpan(0,mb.Length).SequenceEqual(mb)||
+                !bytes.AsSpan(mb.Length).SequenceEqual(zb)||hash!=DeviceDiagnostic.Digest(bytes))
+                throw new Exception("Combined image contents");
+        }
+        finally{Directory.Delete(dir,true);}
     }
 }
