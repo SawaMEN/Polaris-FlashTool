@@ -118,6 +118,7 @@ internal sealed partial class MainWindow
         Group(expert,"Разметка Parameter и GPT",("Проверить текст Parameter",InspectOfflineParameter),("Найти Parameter в дампе",FindParameterInDump),("Извлечь разделы по Parameter",SplitParameterDump),("Создать файлы ремонта GPT",ExportGptRepair));
         var nand=Card(expert,"Физическая NAND и ECC","Для исходных физических файлов с известной геометрией. Логический дамп USB не содержит OOB.");
         var nandActions=CardActions(nand);
+        nandActions.Controls.Add(Make("Определить возможный формат NAND по размеру",InspectPhysicalCandidates));
         nandActions.Controls.Add(Make("Карта маркеров Bad Blocks",()=>InspectPhysicalNand(false)));
         nandActions.Controls.Add(Make("Сравнить физические дампы",()=>InspectPhysicalNand(true)));
         nandActions.Controls.Add(Make("Разделить Data и OOB",()=>InspectPhysicalNand(false,true)));

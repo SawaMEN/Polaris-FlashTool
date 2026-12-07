@@ -44,6 +44,8 @@ internal sealed partial class MainWindow
             if(preparedIdentity is not null&&!DeviceDiagnostic.Same(preparedIdentity,identity))throw new IOException("USB-цель изменилась.");
             if(!DeviceDiagnostic.CanRead(identity))throw new IOException("Direct LBA не подтверждён.");
             notes.Add(identity.Summary());notes.Add("Transport: "+backend);notes.Add(native.Geometry?.Summary()??"Geometry unavailable");
+            notes.Add(PhysicalNandProfiles.Describe(identity.FlashId,native.Geometry));
+            if(NativeDonorPolicy.Target(identity))notes.Add(PhysicalNandProfiles.DonorAlignment());
             Stage("USB / Flash","confirmed","Native identity and geometry");
             async Task Check()
             {
