@@ -14,6 +14,7 @@ internal sealed partial class MainWindow
         var notes=new List<string>();var rows=new List<NativeResearchRow>();var stages=new List<object>();
         const int total=6;int done=0,planned=0;string? failure=null;
         byte[]? boardDtb=null;
+        var ramRows=new List<LoaderRamEvidence.Row>();bool ramStarted=false;
         bool memoryProbeStarted=false;
         confirmed.Checked=false;
         void Stage(string name,string state,string detail)
@@ -133,6 +134,13 @@ internal sealed partial class MainWindow
                 notes.Add("Loader file correlation (candidate base is a signature displacement, not approved address): "+
                     JsonSerializer.Serialize(correlations));
                 notes.Add("No free RAM region, executable entry, BL31, exception level, DTB handoff or safe EXEC_SDRAM support established.");
+                ramStarted=true;
+                await LoaderRamEvidence.Scan(window,native.InspectLoaderEvidenceRange,Check,()=>readStopRequested,row=>{
+                    ramRows.Add(row);
+                    ReportRead((uint)ramRows.Count,(uint)LoaderRamEvidence.Plan.Count,"диапазонов RAM");
+                });
+                notes.Add("Fixed RAM evidence: "+ramRows.Count+"/"+LoaderRamEvidence.Plan.Count+
+                    "; repeat/overlap confirmed. Uniform contents never imply free RAM.");
             }
             Stage("Storage / RAM",matched?"confirmed":"warning",matched?"Known RAM profile matched":"No known RAM profile matched");
         }
@@ -160,6 +168,12 @@ internal sealed partial class MainWindow
                     writer.Write(text);
                 }
                 Entry("report.txt",string.Join("\r\n\r\n",notes));
+                Entry("ram-evidence.json",JsonSerializer.Serialize(new{schema=1,started=ramStarted,
+                    planned=LoaderRamEvidence.Plan.Count,done=ramRows.Count,
+                    remaining=LoaderRamEvidence.Plan.Count-ramRows.Count,
+                    completed=ramStarted&&ramRows.Count==LoaderRamEvidence.Plan.Count&&failure==null,
+                    error=failure,scope="Fixed code window only; hashes and classifications, no raw RAM, no free-region or execution authority.",
+                    rows=ramRows},new JsonSerializerOptions{WriteIndented=true}));
                 if(boardDtb!=null)
                 {
                     using var output=zip.CreateEntry("live-boot.dtb",CompressionLevel.Optimal).Open();
