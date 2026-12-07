@@ -31,11 +31,12 @@ jobs:
         run: |
           /usr/bin/python3 native/rk3308/build-read-limit-candidate.py --catalog loaders > out/read-limit-candidate.json
           cat out/read-limit-candidate.json
-      - uses: actions/upload-artifact@v4
-        continue-on-error: true
-        with:
-          name: rk3308-read-limit-offline-evidence
-          path: |
-            out/read-limit-evidence.json
-            out/read-limit-candidate.json
-          retention-days: 7
+      - name: Record verified candidate metadata in run summary
+        run: |
+          {
+            echo '### Offline USBplug candidate (no hardware authorization)'
+            echo '~~~json'
+            cat out/read-limit-candidate.json
+            echo '~~~'
+            echo 'Detailed read-limit correlations are in the analysis step log. No binary or artifact upload.'
+          } >> "$GITHUB_STEP_SUMMARY"

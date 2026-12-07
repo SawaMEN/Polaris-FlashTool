@@ -10,6 +10,9 @@ internal static class ReadLimitLoaderCandidate
     internal const int InstructionOffset=0x169fc,ComponentOffset=0x494a,ComponentLength=167936;
     internal const uint Before=0x52a0002a,After=0x52a001ea,LimitSectors=0xf0000;
     const string ComponentSha="09f290ee6e960f91ede29af9aa5cf1b5237f7e9d250eb6cf0c3015b3d45bb72b";
+    // Independently computed by Python CI run 47791532386.
+    const string ExpectedCandidateSha="18f0a66c8f876d34306b9f9758181e21c0486d0f8a18f76fe3fc66d6c5ccbecb";
+    const string ExpectedComponentSha="5bb536aa31859f710be0f47cde989a15f222bccde06cdec3482762b7d6801198";
     internal sealed record Result(byte[] Bytes,string Sha256,string ComponentSha256,uint Limit);
     static string Hash(byte[] b)=>Convert.ToHexString(SHA256.HashData(b));
     static uint Crc(ReadOnlySpan<byte> b)
@@ -48,7 +51,11 @@ internal static class ReadLimitLoaderCandidate
         var parsed=RockchipContainer.Parse(check);
         if(parsed.Format!=info.Format||!parsed.Parts.SequenceEqual(info.Parts))
             throw new InvalidDataException("Container metadata changed.");
-        return new(result,Hash(result),Hash(encoded),LimitSectors);
+        string resultHash=Hash(result),componentHash=Hash(encoded);
+        if(!resultHash.Equals(ExpectedCandidateSha,StringComparison.OrdinalIgnoreCase)||
+            !componentHash.Equals(ExpectedComponentSha,StringComparison.OrdinalIgnoreCase))
+            throw new InvalidDataException("Candidate differs from independently verified Python output.");
+        return new(result,resultHash,componentHash,LimitSectors);
     }
     internal static void SelfTest(byte[] original)
     {
@@ -56,7 +63,12 @@ internal static class ReadLimitLoaderCandidate
         var a=Build(original);var b=Build(original);
         if(!a.Bytes.AsSpan().SequenceEqual(b.Bytes)||a.Sha256!=b.Sha256||a.Limit!=0xf0000||
             a.Bytes.AsSpan().SequenceEqual(original))throw new Exception("Candidate determinism");
-        void Reject(byte[] bytes){try{Build(bytes);}catch(IOException){return;}throw new Exception("Untrusted candidate accepted");}
+        void Reject(byte[] bytes)
+        {
+            try{Build(bytes);}
+            catch(Exception e) when(e is IOException or InvalidDataException){return;}
+            throw new Exception("Untrusted candidate accepted");
+        }
         Reject(a.Bytes);
         byte[] modified=original.ToArray();modified[ComponentOffset]^=1;Reject(modified);
     }
