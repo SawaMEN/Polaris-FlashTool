@@ -1,0 +1,86 @@
+/* SPDX-License-Identifier: MIT */
+/* Included after read-only MTD functions. No shell, writes or erase requests.
+ * Binary stdio transport prototype, not automatic USB binding. */
+#define WIRE_MAX (32u*4352u)
+static uint32_t wire_get(const unsigned char *p)
+{
+    return (uint32_t)p[0]|((uint32_t)p[1]<<8)|((uint32_t)p[2]<<16)|((uint32_t)p[3]<<24);
+}
+static void wire_put(unsigned char *p,uint32_t v)
+{
+    for(unsigned i=0;i<4;i++)p[i]=(unsigned char)(v>>(i*8));
+}
+static uint32_t wire_crc(const unsigned char *p,size_t n)
+{
+    uint32_t c=UINT32_MAX;
+    for(size_t i=0;i<n;i++){
+        c^=p[i];for(unsigned j=0;j<8;j++)c=(c>>1)^((c&1)?UINT32_C(0xedb88320):0);
+    }
+    return ~c;
+}
+/* Header: magic[4], version, opcode, status, reserved, request_id,
+ * payload_length, payload_crc32, header_crc32 over first 20 bytes. */
+static int wire_reply(unsigned op,unsigned status,uint32_t id,const unsigned char *data,uint32_t len)
+{
+    unsigned char h[24]={'P','R','K','1',1,(unsigned char)op,(unsigned char)status,0};
+    wire_put(h+8,id);wire_put(h+12,len);wire_put(h+16,wire_crc(data,len));wire_put(h+20,wire_crc(h,20));
+    return fwrite(h,1,sizeof(h),stdout)==sizeof(h)&&(!len||fwrite(data,1,len,stdout)==len)&&fflush(stdout)!=EOF?0:-1;
+}
+static int wire_serve(int fd,const struct mtd_info_user *initial,int simulated)
+{
+    struct mtd_info_user fixture={.type=MTD_NANDFLASH,.size=NOMINAL_BYTES,
+        .writesize=4096,.erasesize=262144,.oobsize=224};
+    const struct mtd_info_user *g=simulated?&fixture:initial;
+    if(!g||!geometry(g)){errno=EINVAL;return -1;}
+    unsigned char *out=malloc(WIRE_MAX);
+    if(!out){errno=ENOMEM;return -1;}
+    uint32_t previous=0;int result=-1;
+    for(;;){
+        unsigned char h[24],request[8];
+        size_t got=fread(h,1,sizeof(h),stdin);
+        if(!got&&feof(stdin)&&!ferror(stdin)){result=0;break;}
+        if(got!=sizeof(h)||memcmp(h,"PRK1",4)||h[4]!=1||h[6]||h[7]||
+           wire_get(h+20)!=wire_crc(h,20)){errno=EPROTO;break;}
+        uint32_t id=wire_get(h+8),len=wire_get(h+12);
+        unsigned op=h[5],status=0;uint32_t size=0;
+        if(!id||id<=previous||len>sizeof(request)||
+           fread(request,1,len,stdin)!=len||wire_get(h+16)!=wire_crc(request,len)){errno=EPROTO;break;}
+        previous=id;
+        if(!simulated&&check(fd,g)){wire_reply(op,3,id,NULL,0);break;}
+        if(op==1&&len==0){
+            /* Synthetic sessions must never be accepted as real NAND. */
+            wire_put(out,1);wire_put(out+4,simulated?1:0);size=8;
+        }else if(op==2&&len==0){
+            wire_put(out,g->size);wire_put(out+4,g->writesize);wire_put(out+8,g->oobsize);
+            wire_put(out+12,g->erasesize);wire_put(out+16,g->flags);size=20;
+        }else if(op==3&&len==8){
+            uint32_t page=wire_get(request),count=wire_get(request+4);
+            if(!range(g,page,count))status=2;
+            else{
+                size=count*(g->writesize+g->oobsize);
+                if(simulated){
+                    for(uint32_t i=0;i<size;i++)out[i]=(unsigned char)(page+i);
+                }else if(collect_pages(fd,g,page,count,out))status=3;
+            }
+        }else if(op==4&&len==8){
+            uint32_t block=wire_get(request),count=wire_get(request+4),total=g->size/g->erasesize;
+            if(!count||count>256||block>=total||count>total-block)status=2;
+            else{
+                size=count;
+                for(uint32_t i=0;i<count;i++){
+                    if(simulated)out[i]=(unsigned char)((block+i)%17==0);
+                    else{
+                        __kernel_loff_t a=(__kernel_loff_t)(block+i)*g->erasesize,b=a;
+                        int x=ioctl(fd,MEMGETBADBLOCK,&a),y=ioctl(fd,MEMGETBADBLOCK,&b);
+                        if(x!=y||(x!=0&&x!=1)){status=3;break;}
+                        out[i]=(unsigned char)x;
+                    }
+                }
+            }
+        }else status=1;
+        if(!simulated&&!status&&check(fd,g))status=3;
+        if(wire_reply(op,status,id,out,status?0:size)){errno=EIO;break;}
+        if(status==3){errno=EIO;break;}
+    }
+    free(out);return result;
+}

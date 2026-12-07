@@ -138,13 +138,13 @@ static int audit_ecc(int fd,const struct mtd_info_user *g,uint64_t page,uint64_t
     }
     return 0;
 }
-static int read_pages(int fd,const struct mtd_info_user *g,uint64_t page,uint64_t count)
+static int collect_pages(int fd,const struct mtd_info_user *g,uint64_t page,uint64_t count,unsigned char *a)
 {
     if(!range(g,page,count)){errno=ERANGE;return -1;}
     size_t stride=g->writesize+g->oobsize;
     size_t size=(size_t)count*stride;
-    unsigned char *a=malloc(size),*b=malloc(size);
-    if(!a||!b){free(a);free(b);errno=ENOMEM;return -1;}
+    unsigned char *b=malloc(size);
+    if(!b){errno=ENOMEM;return -1;}
     int result=-1;
     for(uint64_t i=0;i<count;i++){
         /* Complementary sentinels detect a driver leaving output untouched. */
@@ -153,12 +153,21 @@ static int read_pages(int fd,const struct mtd_info_user *g,uint64_t page,uint64_
            raw_page(fd,g,page+i,b+i*stride)||check(fd,g)) goto done;
         if(memcmp(a+i*stride,b+i*stride,stride)){errno=EIO;goto done;}
     }
-    /* No bytes published until every page in this bounded request agrees. */
-    if(fwrite(a,1,size,stdout)!=size||fflush(stdout)==EOF){errno=EIO;goto done;}
     result=0;
 done:
-    free(a);free(b);return result;
+    free(b);return result;
 }
+static int read_pages(int fd,const struct mtd_info_user *g,uint64_t page,uint64_t count)
+{
+    if(!range(g,page,count)){errno=ERANGE;return -1;}
+    size_t size=(size_t)count*(g->writesize+g->oobsize);
+    unsigned char *a=malloc(size);
+    if(!a){errno=ENOMEM;return -1;}
+    int result=collect_pages(fd,g,page,count,a);
+    if(!result&&(fwrite(a,1,size,stdout)!=size||fflush(stdout)==EOF)){errno=EIO;result=-1;}
+    free(a);return result;
+}
+#include "runtime-wire.h"
 static int map_blocks(int fd,const struct mtd_info_user *g)
 {
     if(check(fd,g)) return -1;
@@ -204,7 +213,8 @@ static int selftest(void)
 int main(int argc,char **argv)
 {
     if(argc==2&&!strcmp(argv[1],"--self-test")) return selftest();
-    int simple=argc==3&&(!strcmp(argv[1],"probe")||!strcmp(argv[1],"map"));
+    if(argc==2&&!strcmp(argv[1],"serve-test"))return wire_serve(-1,NULL,1);
+    int simple=argc==3&&(!strcmp(argv[1],"probe")||!strcmp(argv[1],"map")||!strcmp(argv[1],"serve"));
     int ranged=argc==5&&(!strcmp(argv[1],"read")||!strcmp(argv[1],"ecc"));
     if(!simple&&!ranged){
         fprintf(stderr,"usage: %s probe|map /dev/mtdNro\n"
@@ -224,6 +234,8 @@ int main(int argc,char **argv)
         result=fflush(stdout)==EOF?-1:0;
     }else if(!geometry(&g)){
         errno=EINVAL;
+    }else if(!strcmp(argv[1],"serve")){
+        result=wire_serve(fd,&g,0);
     }else if(!strcmp(argv[1],"map")){
         result=map_blocks(fd,&g);
     }else if(!strcmp(argv[1],"ecc")){

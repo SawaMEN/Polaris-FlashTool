@@ -3,6 +3,8 @@ on:
   push:
     paths:
       - 'native/rk3308/**'
+      - 'Core/NandRuntimeProtocol.cs'
+      - 'tests/RuntimeProtocol/**'
       - '.github/workflows/rk3308-runtime.yml'
   workflow_dispatch:
 permissions:
@@ -41,6 +43,13 @@ jobs:
           diff -u out/expected-list.txt out/initramfs-list.txt
           (cd out && sha256sum mtd-probe-aarch64 ram-init-aarch64 initramfs.cpio.gz initramfs.json > SHA256SUMS)
           cat out/SHA256SUMS >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '8.0.x'
+      - name: Test C# and native wire interoperability
+        run: |
+          timeout 90s dotnet run --project tests/RuntimeProtocol -- "$PWD/out/mtd-probe-host"
+          timeout 90s dotnet run --project tests/RuntimeProtocol -- qemu-aarch64 "$PWD/out/mtd-probe-aarch64"
       - name: Publish prototype (optional; repository quota may be exhausted)
         continue-on-error: true
         uses: actions/upload-artifact@v4

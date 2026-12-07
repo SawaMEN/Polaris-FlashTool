@@ -1,0 +1,92 @@
+using System.Buffers.Binary;
+namespace PolarisFlashTool;
+
+// Stream codec for an explicitly selected diagnostic runtime.
+// No USB selection, boot or write API. Synthetic sessions are rejected by default.
+internal sealed class NandRuntimeProtocol(Stream input,Stream output,bool allowSimulation=false)
+{
+    const int MaxPayload=32*4352;
+    uint id;bool failed,ready;
+    internal bool Simulation {get;private set;}
+    internal sealed record Geometry(uint Bytes,uint Page,uint Oob,uint Erase,uint Flags);
+    Geometry? geometry;
+    static uint Get(ReadOnlySpan<byte> b,int offset)=>BinaryPrimitives.ReadUInt32LittleEndian(b[offset..]);
+    static void Put(Span<byte> b,int offset,uint n)=>BinaryPrimitives.WriteUInt32LittleEndian(b[offset..],n);
+    internal static uint Crc(ReadOnlySpan<byte> data)
+    {
+        uint crc=uint.MaxValue;
+        foreach(byte b in data){crc^=b;for(int i=0;i<8;i++)crc=(crc>>1)^((crc&1)!=0?0xedb88320u:0);}
+        return ~crc;
+    }
+    internal static byte[] Frame(byte op,byte status,uint request,byte[] payload)
+    {
+        if(request==0||payload.Length>MaxPayload)throw new IOException("Invalid runtime frame.");
+        byte[] frame=new byte[24+payload.Length];"PRK1"u8.CopyTo(frame);
+        frame[4]=1;frame[5]=op;frame[6]=status;
+        Put(frame,8,request);Put(frame,12,(uint)payload.Length);Put(frame,16,Crc(payload));Put(frame,20,Crc(frame.AsSpan(0,20)));
+        payload.CopyTo(frame,24);return frame;
+    }
+    byte[] Exchange(byte op,byte[] payload,int expected)
+    {
+        if(failed)throw new IOException("Runtime session invalidated.");
+        try
+        {
+            uint request=checked(++id);
+            output.Write(Frame(op,0,request,payload));output.Flush();
+            byte[] header=new byte[24];input.ReadExactly(header);
+            if(!header.AsSpan(0,4).SequenceEqual("PRK1"u8)||header[4]!=1||header[5]!=op||header[7]!=0||
+               Get(header,8)!=request||Get(header,20)!=Crc(header.AsSpan(0,20)))throw new IOException("Runtime header mismatch.");
+            uint len=Get(header,12);
+            if(len>MaxPayload||header[6]!=0&&len!=0||header[6]==0&&len!=expected)throw new IOException("Runtime response length mismatch.");
+            byte[] data=new byte[(int)len];input.ReadExactly(data);
+            if(Get(header,16)!=Crc(data)||header[6]!=0)throw new IOException("Runtime checksum or status failure.");
+            return data;
+        }
+        catch{failed=true;throw;}
+    }
+    internal Geometry Connect()
+    {
+        if(ready||failed)throw new IOException("Runtime connection already used.");
+        try
+        {
+            byte[] hello=Exchange(1,[],8);uint mode=Get(hello,4);
+            if(Get(hello,0)!=1||mode>1||mode==1&&!allowSimulation)throw new IOException("Unapproved or simulated runtime.");
+            Simulation=mode==1;byte[] g=Exchange(2,[],20);
+            var value=new Geometry(Get(g,0),Get(g,4),Get(g,8),Get(g,12),Get(g,16));
+            if(value.Bytes!=536870912||value.Page!=4096||value.Oob is not (224 or 256)||value.Erase!=262144)
+                throw new IOException("Unexpected NAND candidate geometry.");
+            ready=true;geometry=value;return value;
+        }
+        catch{failed=true;throw;}
+    }
+    static byte[] Range(uint first,uint count){byte[] b=new byte[8];Put(b,0,first);Put(b,4,count);return b;}
+    internal byte[] Read(uint page,uint count)
+    {
+        var g=geometry??throw new IOException("Runtime handshake required.");
+        if(!ready||failed||count==0||count>32||(ulong)page+count>g.Bytes/g.Page)throw new IOException("Invalid runtime read range.");
+        return Exchange(3,Range(page,count),checked((int)(count*(g.Page+g.Oob))));
+    }
+    internal byte[] BadBlocks(uint block,uint count)
+    {
+        var g=geometry??throw new IOException("Runtime handshake required.");
+        if(!ready||failed||count==0||count>256||(ulong)block+count>g.Bytes/g.Erase)throw new IOException("Invalid runtime block range.");
+        byte[] b=Exchange(4,Range(block,count),(int)count);
+        if(b.Any(x=>x>1)){failed=true;throw new IOException("Unknown bad-block status.");}return b;
+    }
+    internal static void SelfTest()
+    {
+        if(Crc("123456789"u8)!=0xcbf43926)throw new Exception("Runtime CRC");
+        byte[] hello=new byte[8];Put(hello,0,1);Put(hello,4,1);
+        byte[] g=new byte[20];Put(g,0,536870912);Put(g,4,4096);Put(g,8,224);Put(g,12,262144);
+        using var source=new MemoryStream(Frame(1,0,1,hello).Concat(Frame(2,0,2,g)).Concat(Frame(3,0,3,new byte[4320])).Concat(Frame(4,0,4,new byte[]{1,0})).ToArray());
+        using var output=new MemoryStream();var session=new NandRuntimeProtocol(source,output,true);
+        if(session.Connect().Oob!=224||!session.Simulation||session.Read(0,1).Length!=4320||!session.BadBlocks(0,2).SequenceEqual(new byte[]{1,0}))
+            throw new Exception("Runtime handshake");
+        void Reject(Action a){try{a();}catch(IOException){return;}throw new Exception("Invalid runtime accepted");}
+        Reject(()=>session.Read(131071,2));
+        using var fake=new MemoryStream(Frame(1,0,1,hello));Reject(()=>new NandRuntimeProtocol(fake,Stream.Null).Connect());
+        byte[] corrupt=Frame(1,0,1,hello);corrupt[^1]^=1;
+        using var broken=new MemoryStream(corrupt);var bad=new NandRuntimeProtocol(broken,Stream.Null,true);
+        Reject(()=>bad.Connect());Reject(()=>bad.Connect());
+    }
+}
