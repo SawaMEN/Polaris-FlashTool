@@ -2,7 +2,8 @@
 # SPDX-License-Identifier: MIT
 # Compile-only upstream reference; never produce or upload a MaskROM package.
 set -euo pipefail
-test "$#" -eq 1
+test "$#" -eq 2
+rkbin="$(realpath "$2")"
 here="$(cd "$(dirname "$0")" && pwd)"
 out="$(realpath -m "$1")"
 mkdir -p "$out"
@@ -35,4 +36,7 @@ install -m 0644 "$build/.config" "$out/reference.config"
 git -C "$src" diff > "$out/source.patch"
 printf '%s\n' "$revision" > "$out/upstream-commit.txt"
 sha256sum "$build/spl/u-boot-spl" "$build/u-boot" | sed "s|$build/||" > "$out/elf-SHA256SUMS"
+python3 "$here/inspect-rkbin.py" --catalog "$here/../../loaders" --rkbin "$rkbin" \
+    --elf spl "$build/spl/u-boot-spl" --elf u-boot "$build/u-boot" > "$out/boot-chain-evidence.json"
 cat "$out/audit.txt"
+cat "$out/boot-chain-evidence.json"
