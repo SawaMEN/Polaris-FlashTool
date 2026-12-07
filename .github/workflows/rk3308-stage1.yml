@@ -38,6 +38,7 @@ jobs:
           python3 native/rk3308/compare-board-dt.py --self-test
           python3 native/rk3308/audit-stage1-memory.py --self-test
           python3 native/rk3308/audit-stage1-ddr.py --self-test
+          python3 native/rk3308/audit-stage1-layout.py --self-test
       - name: Compile guarded Rockchip kernel
         run: bash native/rk3308/build-stage1-kernel.sh out
       - name: Build and verify unified inactive research kit
@@ -47,6 +48,7 @@ jobs:
             qemu-aarch64 "out/$name-aarch64" --self-test
           done
           python3 native/rk3308/build-initramfs.py --init out/ram-init-aarch64 --agent out/mtd-probe-aarch64 --cdc out/cdc-gadget-aarch64 --out out
+          python3 native/rk3308/audit-stage1-layout.py --image out/Image-rk3308-COMPILE-ONLY --initramfs out/initramfs.cpio.gz > out/board-layout-evidence.json
           python3 native/rk3308/runtime-kit.py --source out --output out/rk3308-research-kit-NOT-BOOTABLE.zip
           python3 native/rk3308/runtime-kit.py --verify out/rk3308-research-kit-NOT-BOOTABLE.zip > out/kit-evidence.json
           python3 native/rk3308/runtime-kit.py --source out --output out/repeat.zip
@@ -72,5 +74,6 @@ jobs:
             out/board-bindings-evidence.json
             out/board-memory-evidence.json
             out/board-ddr-image-evidence.json
+            out/board-layout-evidence.json
             out/kit-evidence.json
             out/rk3308-research-kit-NOT-BOOTABLE.zip
