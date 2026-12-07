@@ -13,6 +13,8 @@ on:
       - 'native/rk3308/inspect-rkbin.py'
       - 'native/rk3308/audit-usb-reference.py'
       - 'native/rk3308/inspect-ddr-handoff.py'
+      - 'native/rk3308/inspect-ddr-diagnostics.py'
+      - 'native/rk3308/audit-spl-placement.py'
       - 'native/rk3308/inspect-boot-chain.py'
       - 'loaders/**'
       - '.github/workflows/rk3308-spl-reference.yml'

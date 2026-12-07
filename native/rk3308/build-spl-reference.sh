@@ -143,3 +143,8 @@ python3 "$here/audit-spl-placement.py" --elf "$usbbuild/spl/u-boot-spl" \
     --gd-offsets "$usbbuild/include/generated/generic-asm-offsets.h" \
     "${original_args[@]}" > "$out/spl-placement-evidence.json"
 cat "$out/spl-placement-evidence.json"
+
+# Extract diagnostic strings from hash/CRC-checked vendor DDR stages, no execution.
+python3 "$here/inspect-ddr-diagnostics.py" --self-test
+python3 "$here/inspect-ddr-diagnostics.py" --catalog "$here/../../loaders" > "$out/ddr-diagnostics-evidence.json"
+python3 -c 'import json,sys;d=json.load(open(sys.argv[1]));print("DDR diagnostic views:",[(x["loader"],[(p["stage"],p["diagnostic_views"]) for p in x.get("components",[])]) for x in d["loaders"]])' "$out/ddr-diagnostics-evidence.json"
