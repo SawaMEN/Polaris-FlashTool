@@ -130,7 +130,7 @@ internal sealed class WinUsbTransport:INativeRockUsb
         throw new IOException("WinUSB недоступен. Используйте встроенный CLI. "+string.Join("; ",errors));
     }
     static bool IsTarget(string text)=>Regex.IsMatch(text,@"(?i)vid_2207&pid_330e(?=[&#\\]|$)");
-    static IEnumerable<string> Enumerate(Guid guid)
+    internal static IEnumerable<string> Enumerate(Guid guid)
     {
         IntPtr set=SetupDiGetClassDevs(ref guid,IntPtr.Zero,IntPtr.Zero,0x12);
         if(set==new IntPtr(-1))throw Error("SetupDiGetClassDevs");

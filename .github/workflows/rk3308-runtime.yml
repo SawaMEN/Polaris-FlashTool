@@ -4,6 +4,7 @@ on:
     paths:
       - 'native/rk3308/**'
       - 'Core/NandRuntimeProtocol.cs'
+      - 'Core/PrebootReport.cs'
       - 'Core/LoaderComponentEvidence.cs'
       - 'Core/LoaderRamCorrelation.cs'
       - 'tests/RuntimeProtocol/**'
@@ -74,6 +75,9 @@ jobs:
           dotnet-version: '8.0.x'
       - name: Test C# and native wire interoperability
         run: |
+          gcc -std=c17 -O2 -Wall -Wextra -Werror native/rk3308/test-preboot-usb-reference.c -o out/ppb-fixture
+          out/ppb-fixture > out/ppb-fixture.bin
+          timeout 90s dotnet run --project tests/RuntimeProtocol -- --ppb-fixture "$PWD/out/ppb-fixture.bin"
           timeout 90s dotnet run --project tests/RuntimeProtocol -- "$PWD/out/mtd-probe-host"
           timeout 90s dotnet run --project tests/RuntimeProtocol -- qemu-aarch64 "$PWD/out/mtd-probe-aarch64"
       - name: Publish prototype (optional; repository quota may be exhausted)

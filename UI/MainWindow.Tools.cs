@@ -25,6 +25,9 @@ internal sealed partial class MainWindow
         connectionTests.Controls.Add(Make("Проверить режим USB plug",DetectUsbMode));
         connectionTests.Controls.Add(Make("Проверить компоненты программы",CheckRuntime));
         CardActions(Card(setup,"NAND Runtime (исследование)","Подключение к уже запущенному CDC Runtime по локальному профилю. Не загружает ядро на плату.")).Controls.Add(Make("Найти Runtime USB и собрать отчёт",DiagnoseRuntimeCdc));
+        var ppbActions=CardActions(Card(setup,"PPB1 — предзагрузочная диагностика","Чтение уже запущенного диагностического SPL через назначенный WinUSB-профиль или импорт отчёта. Не загружает SPL."));
+        ppbActions.Controls.Add(Make("Прочитать PPB1 через WinUSB",DiagnosePrebootUsb));
+        ppbActions.Controls.Add(Make("Импорт отчёта PPB1",ImportPrebootReport));
         comLogAction=Make("Журнал контроллера USB",ExportComLog);connectionTests.Controls.Add(comLogAction);
         connectionTests.Controls.Add(Make("Анализ обмена ComLog (PCAP)",AnalyzeComLogCapture));
         CardActions(Card(setup,"Помощь")).Controls.Add(Make("Инструкция подключения",ConnectionHelp));

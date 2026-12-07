@@ -1,6 +1,12 @@
 using System.Diagnostics;
 using PolarisFlashTool;
 NandRuntimeProtocol.SelfTest();
+PrebootReport.SelfTest();
+if(args.Length==2&&args[0]=="--ppb-fixture"){
+    var r=PrebootReport.Parse(File.ReadAllBytes(args[1]));
+    if(r.ReportedBytes!=536870912||r.BootAllowed)throw new Exception("C / C# PPB1 fixture");
+    Console.WriteLine("C / C# PPB1 interoperability OK (synthetic only)");return;
+}
 if(args.Length<1)throw new Exception("Expected agent executable or qemu plus executable");
 var start=new ProcessStartInfo(args[0]){UseShellExecute=false,RedirectStandardInput=true,RedirectStandardOutput=true};
 foreach(string arg in args.Skip(1))start.ArgumentList.Add(arg);
