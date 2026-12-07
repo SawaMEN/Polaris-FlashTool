@@ -31,6 +31,7 @@ internal static class LoaderRamCorrelation
                     throw new IOException("Loader component changed.");
                 results.Add(Assess(a.Choice.File,part.Name,"raw",data,observed,profile));
                 results.Add(Assess(a.Choice.File,part.Name,"sector-rc4-hypothesis",LoaderComponentInspector.SectorView(data),observed,profile));
+                results.Add(Assess(a.Choice.File,part.Name,"continuous-rc4-hypothesis",LoaderComponentInspector.ContinuousView(data),observed,profile));
             }
         }
         return results;

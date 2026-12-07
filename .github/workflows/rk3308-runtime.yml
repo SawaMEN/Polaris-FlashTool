@@ -4,6 +4,8 @@ on:
     paths:
       - 'native/rk3308/**'
       - 'Core/NandRuntimeProtocol.cs'
+      - 'Core/LoaderComponentEvidence.cs'
+      - 'Core/LoaderRamCorrelation.cs'
       - 'tests/RuntimeProtocol/**'
       - '.github/workflows/rk3308-runtime.yml'
   workflow_dispatch:
@@ -50,6 +52,13 @@ jobs:
           timeout 90s /usr/bin/python3 native/rk3308/inspect-loader-tables.py --catalog loaders > out/loader-table-evidence.json
           python3 -c 'import json; d=json.load(open("out/loader-table-evidence.json")); print("Table evidence:",[(x["file"],[(v["view"],v["known_profile_signatures"]["unique_pair_256_apart"],[(s["isa"],s["table_count"]) for s in v["instruction_views"]]) for v in x.get("views",[])]) for x in d["results"]])'
           python3 -c 'import json; d=json.load(open("out/loader-disassembly-evidence.json")); print("Disassembly:",[(x["file"], [(v["view"],[(s["isa"],s["counts"]) for s in v["instruction_views"]]) for v in x.get("views",[])]) for x in d["results"]])'
+          mkdir -p out/reference
+          upstream=https://raw.githubusercontent.com/u-boot/u-boot/ece349ade2973e220f524ce59e59711cc919263f
+          curl --fail --location --retry 2 --max-time 30 "$upstream/drivers/usb/gadget/f_rockusb.c" -o out/reference/f_rockusb.c
+          curl --fail --location --retry 2 --max-time 30 "$upstream/arch/arm/include/asm/arch-rockchip/f_rockusb.h" -o out/reference/f_rockusb.h
+          /usr/bin/python3 native/rk3308/compare-rockusb-reference.py --self-test
+          /usr/bin/python3 native/rk3308/compare-rockusb-reference.py --catalog loaders --source out/reference/f_rockusb.c --header out/reference/f_rockusb.h > out/rockusb-reference-evidence.json
+          python3 -c 'import json; d=json.load(open("out/rockusb-reference-evidence.json")); print("Reference SDRAM:",[r for r in d["reference"] if r["opcode"] in (23,24,25)]); print("Reference table matches:",[(r["file"],[(v["view"],len(v["reference_layout_matches"])) for v in r["views"]]) for r in d["results"]])'
           python3 native/rk3308/build-initramfs.py --init out/ram-init-aarch64 --agent out/mtd-probe-aarch64 --out out
           python3 native/rk3308/build-initramfs.py --init out/ram-init-aarch64 --agent out/mtd-probe-aarch64 --out out/repeat
           cmp out/initramfs.cpio.gz out/repeat/initramfs.cpio.gz
@@ -81,4 +90,5 @@ jobs:
             out/loader-dispatch-evidence.json
             out/loader-disassembly-evidence.json
             out/loader-table-evidence.json
+            out/rockusb-reference-evidence.json
             out/SHA256SUMS
