@@ -1,4 +1,4 @@
-# Polaris RK3308 temporary NAND runtime (stage 1)
+# Polaris RK3308 temporary NAND runtime (stage 0/1)
 
 This directory contains a **Linux AArch64 userspace prototype**, not a bootable MaskROM Loader. It does not get added to the Windows Loader catalog. No upload, execution on the robot or flash command is automated.
 
@@ -28,7 +28,7 @@ Sources: [Linux Rockchip NFC driver](https://github.com/torvalds/linux/blob/mast
 ## Acceptance gates
 
 - [x] Source-level read-only MTD prototype and self-tests.
-- [ ] Native and AArch64 CI green.
+- [x] Native and AArch64 executable tests passed on run 47747796148; artifact upload failed (quota).
 - [ ] Verified temporary boot chain and board DT.
 - [ ] Verified USB/UART runtime transport.
 - [ ] Real NAND ID/geometry and independent raw pages.
@@ -37,3 +37,9 @@ Sources: [Linux Rockchip NFC driver](https://github.com/torvalds/linux/blob/mast
 - [ ] Physical write implementation and separate hardware validation.
 
 No production Windows write policy is changed by this prototype.
+
+## RAM root filesystem (stage 0)
+
+The build now creates a deterministic gzip/newc initramfs containing only static AArch64 /init, /bin/mtd-probe and console/null device nodes. PID 1 runs the agent's hardware-free self-test, prints POLARIS_RAM_READY_V1 (or FAILED), then waits. No shell, storage probe, mounts, automatic reboot or fallback. Archive listing and repeatability are tested independently in CI; artifact upload is optional so a quota failure cannot hide successful compilation. The kernel and board DT are NOT included. This is not a BOOT/LDR file and must not be sent to MaskROM.
+
+For the first boot, use an independently built storage-disabled kernel. check-boot-config.py audits a conservative subset of a kernel .config for the QEMU virt stage. boot-test-qemu.py accepts that kernel/config and the initramfs, starts QEMU with no virtual disks or network, waits for the readiness marker, and records the boot log. Config audit and emulation do not establish safe hardware initialization or prove the supplied .config belongs to the kernel. Full QEMU boot awaits a matching kernel Image. On RK3308, a later board-specific boot path requires verified DDR, BL31, SPL/U-Boot, RAM load addresses, console, DT and no flash-backed environment, storage fallback or unsafe kernel initialization. The 2025 U-Boot RAM-boot series is a reference, not a confirmed Polaris boot path: https://lists.denx.de/pipermail/u-boot/2025-August/595680.html. Stage 0 intentionally excludes NAND; stage 1 enables it only after review.
