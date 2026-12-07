@@ -1,1 +1,5 @@
-Eight user-provided partition images. Same sizes as PVCR 6001; trust.img and misc.img SHA256 match; six differ. Absolute LBA and hardware compatibility unknown. ZIP: 96882902 bytes; SHA256 bcacdd46acdc1ec76b88165cb4bf47633ffd440c5a7f51b4acdc0810bd475bdf.
+# PVCR 5004
+
+[← Доноры](../README.md)
+
+Восемь донорских разделов; размеры совпадают с 6001, по SHA-256 совпадают trust и misc. Точные значения — в catalog.json. Полная аппаратная совместимость не установлена.

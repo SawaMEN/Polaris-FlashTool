@@ -1,1 +1,5 @@
-Reserved for inspection of the original PVCR 5003 dump; no images received yet. Verified recovery packages belong separately in firmware/ after review.
+# PVCR 5003
+
+[← Доноры](../README.md)
+
+Оригинальные образы пока отсутствуют. Для исследования необходимы маркировка платы, отчёт USB и проверенная резервная копия. Не подменять оригинал архивом 5004/6001.

@@ -1,7 +1,7 @@
-# Драйвер Rockusb для Windows x64
+# USB-драйверы
 
-Polaris Flash Tool устанавливает встроенный Rockusb 5.14 из окна подключения. Windows проверяет подпись пакета и применяет драйвер к подходящим устройствам по правилам Plug and Play.
+[← Главная](../README.md)
 
-В `rockusb-x64/` лежат оригинальные INF, CAT и SYS для Windows 10/11 x64 из пакета DriverAssistant 5.14. Контрольные суммы записаны в `catalog.json`. Сборка и программа проверяют файлы перед использованием.
+Rockusb 5.14 x64 (INF/CAT/SYS в rockusb-x64) проверяется по catalog.json и включается в EXE. Windows устанавливает драйвер по PnP с проверкой подписи. Также доступны WinUSB, libusb-win32 и libusbK; отдельный helper требует согласия и UAC для установки совместимого пакета.
 
-В `PolarisFlashTool.exe` входят три файла Rockusb. Сборка берёт их напрямую из репозитория.
+Не отключайте проверку подписи или используйте произвольные фильтры. На конкретном устройстве проверяйте фактический активный драйвер. [Подключение](../docs/usage.md) · [Технический архив](https://github.com/SawaMEN/Polaris-FlashTool/blob/b31e693f1c976ba716e80ee95a2d9f6f2e257aed/docs/windows-usb-recovery.md).
