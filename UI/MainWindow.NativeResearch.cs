@@ -15,6 +15,9 @@ internal sealed partial class MainWindow
         const int total=6;int done=0,planned=0;string? failure=null;
         byte[]? boardDtb=null;
         var ramRows=new List<LoaderRamEvidence.Row>();bool ramStarted=false;
+        IReadOnlyList<LoaderRamCorrelation.Result> anchorCorrelations=Array.Empty<LoaderRamCorrelation.Result>();
+        IReadOnlyList<LoaderRamCorrelation.Result> neighborhoodCorrelations=Array.Empty<LoaderRamCorrelation.Result>();
+        string? neighborhoodHash=null;bool correlationComplete=false;
         bool memoryProbeStarted=false;
         confirmed.Checked=false;
         void Stage(string name,string state,string detail)
@@ -129,16 +132,23 @@ internal sealed partial class MainWindow
                 await Check();
                 var window=await native.InspectLoaderCodeWindow();
                 await Check();
-                var correlations=await Task.Run(()=>LoaderRamCorrelation.Compare(window,loaders));
+                anchorCorrelations=await Task.Run(()=>LoaderRamCorrelation.Compare(window,loaders));
                 notes.Add($"RAM code window 0x{LoaderRamCorrelation.Address:X8}, {window.Length} bytes, double read SHA256={DeviceDiagnostic.Digest(window)}");
                 notes.Add("Loader file correlation (candidate base is a signature displacement, not approved address): "+
-                    JsonSerializer.Serialize(correlations));
+                    JsonSerializer.Serialize(anchorCorrelations));
                 notes.Add("No free RAM region, executable entry, BL31, exception level, DTB handoff or safe EXEC_SDRAM support established.");
                 ramStarted=true;
-                await LoaderRamEvidence.Scan(window,native.InspectLoaderEvidenceRange,Check,()=>readStopRequested,row=>{
+                var neighborhood=await LoaderRamEvidence.Scan(window,native.InspectLoaderEvidenceRange,Check,()=>readStopRequested,row=>{
                     ramRows.Add(row);
                     ReportRead((uint)ramRows.Count,(uint)LoaderRamEvidence.Plan.Count,"диапазонов RAM");
                 });
+                await Check();
+                neighborhoodHash=DeviceDiagnostic.Digest(neighborhood);
+                neighborhoodCorrelations=await Task.Run(()=>LoaderRamCorrelation.CompareNeighborhood(neighborhood,loaders));
+                correlationComplete=true;
+                notes.Add("Verified 4 KiB Loader correlation: "+
+                    neighborhoodCorrelations.Count(x=>x.State=="exact-window-match")+" exact candidate views; "+
+                    neighborhoodCorrelations.Count(x=>x.State=="window-differs")+" differing candidate views. No execution authority.");
                 notes.Add("Fixed RAM evidence: "+ramRows.Count+"/"+LoaderRamEvidence.Plan.Count+
                     "; repeat/overlap confirmed. Uniform contents never imply free RAM.");
             }
@@ -174,6 +184,13 @@ internal sealed partial class MainWindow
                     completed=ramStarted&&ramRows.Count==LoaderRamEvidence.Plan.Count&&failure==null,
                     error=failure,scope="Fixed code window only; hashes and classifications, no raw RAM, no free-region or execution authority.",
                     rows=ramRows},new JsonSerializerOptions{WriteIndented=true}));
+                Entry("loader-ram-correlation.json",JsonSerializer.Serialize(new{schema=1,
+                    completed=correlationComplete,anchorAddress=LoaderRamCorrelation.Address,anchorBytes=LoaderRamCorrelation.Length,
+                    anchor=anchorCorrelations,neighborhoodAddress=LoaderRamEvidence.NeighborhoodAddress,
+                    neighborhoodBytes=LoaderRamEvidence.NeighborhoodLength,neighborhoodSha256=neighborhoodHash,
+                    neighborhood=neighborhoodCorrelations,error=failure,execAllowed=false,
+                    scope="Only repeated, overlapping diagnostic reads; candidate base is signature displacement, not a load or execution address. No raw bytes."},
+                    new JsonSerializerOptions{WriteIndented=true}));
                 if(boardDtb!=null)
                 {
                     using var output=zip.CreateEntry("live-boot.dtb",CompressionLevel.Optimal).Open();

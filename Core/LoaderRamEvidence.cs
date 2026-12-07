@@ -5,12 +5,14 @@ namespace PolarisFlashTool;
 // Not a DRAM map, memory allocator or proof of writable/free RAM.
 internal static class LoaderRamEvidence
 {
+    internal const uint NeighborhoodAddress=0x03012000;
+    internal const int NeighborhoodLength=4096;
     internal sealed record Range(uint Address,int Bytes);
     internal sealed record Row(uint Address,int Bytes,string FirstSha256,string SecondSha256,
         string Content,bool Repeat,bool Overlap);
     internal static IReadOnlyList<Range> Plan {get;}=Array.AsReadOnly(new Range[]{
         new(LoaderRamCorrelation.Address,LoaderRamCorrelation.Length),
-        new(0x03012000,4096),
+        new(NeighborhoodAddress,NeighborhoodLength),
         new(0x03012280,64),
         new(0x03012380,64),
         new(0x03012400,1024),
@@ -20,7 +22,7 @@ internal static class LoaderRamEvidence
     static string Digest(byte[] bytes)=>Convert.ToHexString(SHA256.HashData(bytes));
     static string Content(byte[] b)=>b.All(x=>x==0)?"all-00":b.All(x=>x==255)?"all-FF":
         b.All(x=>x==0xcc)?"all-CC":b.All(x=>x==b[0])?"uniform-other":"mixed";
-    internal static async Task Scan(byte[] anchor,Func<uint,int,Task<byte[]>> read,Func<Task> check,
+    internal static async Task<byte[]> Scan(byte[] anchor,Func<uint,int,Task<byte[]>> read,Func<Task> check,
         Func<bool> cancelled,Action<Row> publish)
     {
         if(anchor.Length!=LoaderRamCorrelation.Length)throw new IOException("Invalid code window anchor.");
@@ -53,6 +55,8 @@ internal static class LoaderRamEvidence
             if(!repeat||!overlap||content=="all-CC")throw new IOException("RAM evidence unstable, inconsistent or CC-filled; scan stopped.");
             known.Add((r.Address,a));
         }
+        // Return only after every repeat and overlapping range was checked.
+        return known.Single(k=>k.Address==NeighborhoodAddress&&k.Bytes.Length==NeighborhoodLength).Bytes;
     }
     internal static void SelfTest()
     {
@@ -64,7 +68,8 @@ internal static class LoaderRamEvidence
         byte[] anchor=fixture.AsSpan((int)(LoaderRamCorrelation.Address-start),LoaderRamCorrelation.Length).ToArray();
         var rows=new List<Row>();int calls=0;
         Task<byte[]> Read(uint a,int n){calls++;return Task.FromResult(fixture.AsSpan((int)(a-start),n).ToArray());}
-        Scan(anchor,Read,()=>Task.CompletedTask,()=>false,rows.Add).GetAwaiter().GetResult();
+        var complete=Scan(anchor,Read,()=>Task.CompletedTask,()=>false,rows.Add).GetAwaiter().GetResult();
+        if(!complete.AsSpan().SequenceEqual(fixture))throw new Exception("Verified RAM neighborhood");
         if(rows.Count!=Plan.Count||calls!=2*Plan.Count||rows.Any(r=>!r.Repeat||!r.Overlap)||
             Allowed(start,4095)||Allowed(start-4,4)||Plan.Any(r=>r.Address<RockUsbRamProtocol.RamStart||
             (ulong)r.Address+(uint)r.Bytes>RockUsbRamProtocol.RamEnd))throw new Exception("RAM evidence plan");
