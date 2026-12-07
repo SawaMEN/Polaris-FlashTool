@@ -221,6 +221,19 @@ internal sealed class WinUsbReadTransport: IWriteTransport,IReadMethodTransport,
         }
         return probes;
     });
+    internal Task<byte[]> InspectLoaderCodeWindow()=>Task.Run(()=>{
+        if(allowWrite||allowRamPatch||Mode!="Loader"||initial==null||transport.IsMaskrom&&!transport.IsUsbPlugCandidate)
+            throw new IOException("Read-only Loader code inspection unavailable.");
+        if(cancelled())throw new OperationCanceledException();
+        ReadTransportSelector.CheckNode(node,WindowsUsbInventory.ScanFast());
+        var ram=new RockUsbRamProtocol(transport);
+        byte[] a=ram.Read(LoaderRamCorrelation.Address,LoaderRamCorrelation.Length);
+        if(cancelled())throw new OperationCanceledException();
+        byte[] b=ram.Read(LoaderRamCorrelation.Address,LoaderRamCorrelation.Length);
+        ReadTransportSelector.CheckNode(node,WindowsUsbInventory.ScanFast());
+        if(!a.AsSpan().SequenceEqual(b))throw new IOException("Loader code window is unstable.");
+        return a;
+    });
     public Task<byte[]> ReadRam(uint address,int length)=>Task.Run(()=>{
         if(!allowRamPatch||allowWrite||Mode!="Loader"||initial==null||
             transport.IsMaskrom&&!transport.IsUsbPlugCandidate)

@@ -121,6 +121,19 @@ internal sealed partial class MainWindow
                 matched|=match!=null;
                 notes.Add($"RAM profile {f.Profile.Id}: check1 0x{f.Profile.Check1Address:X8}={Convert.ToHexString(f.Check1)}, check2 0x{f.Profile.Check2Address:X8}={Convert.ToHexString(f.Check2)}, limit 0x{f.Profile.LimitAddress:X8}=0x{f.CurrentLimit:X8}; match={match!=null}");
             }
+            // Compare only the fixed, known diagnostic code window after
+            // both live signatures are independently confirmed. Never execute.
+            if(matched)
+            {
+                await Check();
+                var window=await native.InspectLoaderCodeWindow();
+                await Check();
+                var correlations=await Task.Run(()=>LoaderRamCorrelation.Compare(window,loaders));
+                notes.Add($"RAM code window 0x{LoaderRamCorrelation.Address:X8}, {window.Length} bytes, double read SHA256={DeviceDiagnostic.Digest(window)}");
+                notes.Add("Loader file correlation (candidate base is a signature displacement, not approved address): "+
+                    JsonSerializer.Serialize(correlations));
+                notes.Add("No free RAM region, executable entry, BL31, exception level, DTB handoff or safe EXEC_SDRAM support established.");
+            }
             Stage("Storage / RAM",matched?"confirmed":"warning",matched?"Known RAM profile matched":"No known RAM profile matched");
         }
         catch(Exception e)

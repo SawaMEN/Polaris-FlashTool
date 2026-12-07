@@ -40,8 +40,11 @@ def validate(items):
     need(not AUDIT(items['kernel.config'].decode()), 'Kernel config gate failed')
     need(items['kernel-release.txt'].decode().strip().startswith('6.12.121'), 'Kernel version mismatch')
     need(items['source-sha256.txt'].decode().strip() == PIN, 'Kernel source pin mismatch')
-    board = json.loads(items['board-skeleton-evidence.json'])
-    need(board.get('status') == 'software-description-only-not-board-certification', 'Invalid skeleton evidence')
+    evidence = json.loads(items['board-skeleton-evidence.json'])
+    need(isinstance(evidence, dict) and set(evidence) == {'board'}, 'Unexpected skeleton evidence envelope')
+    board = evidence['board']
+    need(isinstance(board, dict) and board.get('schema') == 1 and
+         board.get('status') == 'software-description-only-not-board-certification', 'Invalid skeleton evidence')
     selected = board['selected']
     for node in ('/nand-controller@ff4b0000','/usb@ff400000','/usb@ff440000','/usb@ff450000',
                  '/mmc@ff480000','/mmc@ff490000','/serial@ff0a0000','/serial@ff0b0000',
