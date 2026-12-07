@@ -1,0 +1,54 @@
+name: RK3308 stage0 full kernel emulation
+on:
+  push:
+    paths:
+      - 'native/rk3308/**'
+      - '.github/workflows/rk3308-stage0.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  qemu-stage0:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install build tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y gcc-aarch64-linux-gnu libc6-dev-arm64-cross linux-libc-dev-arm64-cross qemu-system-arm qemu-user bc bison flex libssl-dev libelf-dev curl xz-utils
+      - name: Build static RAM payload
+        run: |
+          mkdir -p out
+          aarch64-linux-gnu-gcc -std=c17 -O2 -Wall -Wextra -Werror -static native/rk3308/mtd-probe.c -o out/mtd-probe-aarch64
+          aarch64-linux-gnu-gcc -std=c17 -O2 -Wall -Wextra -Werror -static native/rk3308/ram-init.c -o out/ram-init-aarch64
+          qemu-aarch64 out/mtd-probe-aarch64 --self-test
+          qemu-aarch64 out/ram-init-aarch64 --self-test
+          python3 native/rk3308/build-initramfs.py --init out/ram-init-aarch64 --agent out/mtd-probe-aarch64 --out out
+      - name: Build pinned Linux kernel with no storage
+        run: bash native/rk3308/build-stage0-kernel.sh out
+      - name: Boot real ARM64 kernel in QEMU virt
+        run: |
+          python3 native/rk3308/boot-test-qemu.py --kernel out/Image-qemu-stage0 --config out/kernel.config --initramfs out/initramfs.cpio.gz --log out/qemu-boot.txt
+          (cd out && sha256sum Image-qemu-stage0 kernel.config initramfs.cpio.gz > boot-SHA256SUMS)
+          cat out/boot-SHA256SUMS >> "$GITHUB_STEP_SUMMARY"
+      - name: Show boot log
+        if: always()
+        run: |
+          if [ -f out/qemu-boot.txt ]; then tail -n 100 out/qemu-boot.txt; fi
+      - name: Publish emulator-only build
+        if: always()
+        continue-on-error: true
+        uses: actions/upload-artifact@v4
+        with:
+          name: qemu-stage0-not-rk3308-loader
+          retention-days: 7
+          path: |
+            out/Image-qemu-stage0
+            out/kernel.config
+            out/kernel-release.txt
+            out/source-sha256.txt
+            out/initramfs.cpio.gz
+            out/initramfs.json
+            out/boot-SHA256SUMS
+            out/qemu-boot.txt

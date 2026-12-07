@@ -47,3 +47,9 @@ For the first boot, use an independently built storage-disabled kernel. check-bo
 
 ## ECC request semantics
 Linux `mtdchar_read_ioctl` copies actual returned `len` and `ooblen` and request ECC counters back even for EUCLEAN/EBADMSG. Reference: [mtdchar.c](https://github.com/torvalds/linux/blob/master/drivers/mtd/mtdchar.c), [mtd-abi.h](https://github.com/torvalds/linux/blob/master/include/uapi/mtd/mtd-abi.h). All data reads are bounded and read-only; kernel initialization and actual chip mapping remain unvalidated.
+
+## Full stage 0 kernel emulation
+
+The earlier initramfs workflow passed on run 47749266805. The new separate workflow builds Linux 6.12.121 from the kernel.org archive with a pinned SHA-256 from https://www.kernel.org/pub/linux/kernel/v6.x/sha256sums.asc, using allnoconfig plus stage0.config, audits the resulting configuration, and tests the actual kernel and initramfs in QEMU virt. This is an emulator-only kernel, NOT an RK3308 board Image, not a Rockchip Loader and not suitable for USB upload. The image is intentionally storage-disabled. A fixed source and build metadata improve reproducibility; toolchain versions are still runner-dependent. A successful QEMU test confirms the RAM userspace path, not DDR, BL31, pinmux or NAND on a real board.
+
+U-Boot reference for RK3308 requires Rockchip DDR/TPL and BL31 (see https://docs.u-boot.org/en/v2025.07/board/rockchip/rockchip.html). The documented DDR589 v2.07 and BL31 v2.26 are reference candidates only; the working Polaris RAM Loader used a different packaged configuration. Do not select blobs by SoC name alone. The RAM boot patch series is an upstream reference (https://lists.u-boot-project.org/pipermail/u-boot/2025-February/581227.html); no board-specific Polaris boot image is produced. Next requirements: establish exact board DRAM, verified UART/pinmux, trusted stage placement, and a RAM-only U-Boot path without persistent environment or storage fallback.
