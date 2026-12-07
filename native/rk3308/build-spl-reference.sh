@@ -133,3 +133,13 @@ fi
 python3 "$here/audit-pvcr5001-spl-reference.py" --dtb "$work/pvcr5001-spl.dtb" \
     --reference-elf "$usbbuild/spl/u-boot-spl" "${original_args[@]}" > "$out/pvcr5001-spl-evidence.json"
 cat "$out/pvcr5001-spl-evidence.json"
+
+# Inspect the actual reference linker footprint and fixed PPB1 DMA BSS object.
+python3 "$here/audit-spl-placement.py" --self-test
+aarch64-linux-gnu-nm -n -S --defined-only "$usbbuild/spl/u-boot-spl" > "$work/dwc2-sized-symbols.txt"
+python3 "$here/audit-spl-placement.py" --elf "$usbbuild/spl/u-boot-spl" \
+    --symbols "$work/dwc2-sized-symbols.txt" --config "$usbbuild/.config" \
+    --dtb "$usbbuild/spl/u-boot-spl.dtb" \
+    --gd-offsets "$usbbuild/include/generated/generic-asm-offsets.h" \
+    "${original_args[@]}" > "$out/spl-placement-evidence.json"
+cat "$out/spl-placement-evidence.json"

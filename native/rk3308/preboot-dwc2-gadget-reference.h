@@ -11,7 +11,9 @@ static volatile unsigned short ppb_vid,ppb_pid;
 static struct polaris_ep0 ppb_state;
 static struct usb_request *ppb_req;
 static unsigned char ppb_snapshot[80];
-static unsigned char *ppb_buffer;
+/* Dedicated BSS buffer; linked size/address are checked from ELF. */
+static unsigned char ppb_buffer[ALIGN(POLARIS_EP0_CAPACITY,ARCH_DMA_MINALIGN)]
+    __aligned(ARCH_DMA_MINALIGN);
 static bool ppb_pending;
 static void ppb_complete(struct usb_ep *ep,struct usb_request *req)
 {
@@ -25,8 +27,6 @@ static int ppb_bind(struct usb_gadget *g)
 {
     ppb_req=usb_ep_alloc_request(g->ep0,0);
     if(!ppb_req)return -ENOMEM;
-    ppb_buffer=memalign(ARCH_DMA_MINALIGN,ALIGN(POLARIS_EP0_CAPACITY,ARCH_DMA_MINALIGN));
-    if(!ppb_buffer){usb_ep_free_request(g->ep0,ppb_req);ppb_req=NULL;return -ENOMEM;}
     ppb_req->buf=ppb_buffer;
     ppb_req->complete=ppb_complete;
     return 0;
@@ -36,7 +36,7 @@ static void ppb_unbind(struct usb_gadget *g)
     /* Reference halts rather than reusing a request that may be in flight. */
     if(ppb_pending)hang();
     if(ppb_req)usb_ep_free_request(g->ep0,ppb_req);
-    free(ppb_buffer);ppb_req=NULL;ppb_buffer=NULL;
+    ppb_req=NULL;
 }
 static int ppb_setup(struct usb_gadget *g,const struct usb_ctrlrequest *ctrl)
 {

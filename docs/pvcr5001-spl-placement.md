@@ -1,0 +1,7 @@
+# PVCR 5001 SPL placement evidence
+
+All five workflows for 67c1703 passed, including Windows icon verification and the inactive Polaris DT candidate. This next step uses the actual linked DWC2 reference ELF, not guessed board addresses.
+
+PPB1 now uses a dedicated cache-line-aligned BSS object sized for the largest descriptor. The audit checks its linked size, alignment, inclusion in BSS and PT_LOAD and 32-bit address bounds. The upstream DWC2 request and setup buffers still use the heap. The report extracts linked image/BSS spans, a hypothetical appended DTB span, allocator envelopes from resolved Kconfig plus generated GD size when available, stack tops and potential overlaps. It never interprets stack size checks as a proven lower bound. Original BL31 payload intervals 0x40000..0x4c800 and 0xfff82000..0xfff84000 and U-Boot 0x600000..0x6a8018 are the previously checked original archive evidence, not full runtime reservations. If the archive is supplied it is rechecked, otherwise report marks the baseline as not rechecked. The reference ELF, DTB and address intervals are not an approved board layout.
+
+The separate board-specific linker configuration remains blocked by actual DDR banks, firmware runtime footprint, stack high-water bounds and DWC2 allocator/DMA validation. No package is built or exported, no USB VID/PID assigned, no boot or NAND operation authorized. Synthetic tests exercise DMA alignment/extent and overlaps; CI reports reference memory evidence only.
