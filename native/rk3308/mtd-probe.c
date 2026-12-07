@@ -35,6 +35,7 @@ static int geometry(const struct mtd_info_user *g)
 }
 static int range(const struct mtd_info_user *g,uint64_t page,uint64_t count)
 {
+    if(!geometry(g))return 0;
     uint64_t pages=g->size/g->writesize;
     return count>0&&count<=MAX_PAGES&&page<pages&&count<=pages-page;
 }
@@ -70,15 +71,71 @@ static int check(int fd,const struct mtd_info_user *initial)
     if(!same(initial,&now)){errno=EIO;return -1;}
     return 0;
 }
-static int raw_page(int fd,const struct mtd_info_user *g,uint64_t page,unsigned char *out)
+/* MEMREAD returns actual lengths and per-request ECC statistics. */
+static int validate_read(const struct mtd_read_req *req,uint64_t len,uint64_t oob,
+                         int status,int error,int raw)
+{
+    if(status<0&&!(error==EUCLEAN&&!raw&&req->ecc_stats.corrected_bitflips>0)){
+        errno=error;return -1;
+    }
+    if(req->len!=len||req->ooblen!=oob||req->ecc_stats.uncorrectable_errors||
+       (raw&&(req->ecc_stats.corrected_bitflips||req->ecc_stats.max_bitflips))){
+        errno=EIO;return -1;
+    }
+    return 0;
+}
+static int read_page(int fd,const struct mtd_info_user *g,uint64_t page,unsigned char *out,
+                     int raw,struct mtd_read_req_ecc_stats *stats)
 {
     struct mtd_read_req req={0};
     req.start=page*g->writesize;
-    req.len=g->writesize;req.ooblen=g->oobsize;
-    req.usr_data=(uintptr_t)out;req.usr_oob=(uintptr_t)(out+g->writesize);
-    req.mode=MTD_OPS_RAW;
-    if(ioctl(fd,MEMREAD,&req)<0) return -1;
-    if(req.ecc_stats.uncorrectable_errors){errno=EIO;return -1;}
+    req.len=g->writesize;req.ooblen=raw?g->oobsize:0;
+    req.usr_data=(uintptr_t)out;req.usr_oob=raw?(uintptr_t)(out+g->writesize):0;
+    req.mode=raw?MTD_OPS_RAW:MTD_OPS_PLACE_OOB;
+    int status=ioctl(fd,MEMREAD,&req),error=errno;
+    if(stats)*stats=req.ecc_stats;
+    return validate_read(&req,g->writesize,raw?g->oobsize:0,status,error,raw);
+}
+static int raw_page(int fd,const struct mtd_info_user *g,uint64_t page,unsigned char *out)
+{
+    return read_page(fd,g,page,out,1,NULL);
+}
+static uint64_t bitdiff(const unsigned char *a,const unsigned char *b,size_t n)
+{
+    uint64_t bits=0;
+    for(size_t i=0;i<n;i++)bits+=(unsigned)__builtin_popcount((unsigned)(a[i]^b[i]));
+    return bits;
+}
+static int audit_ecc(int fd,const struct mtd_info_user *g,uint64_t page,uint64_t count)
+{
+    if(!range(g,page,count)){errno=ERANGE;return -1;}
+    unsigned char raw_a[4352],raw_b[4352],corrected_a[4096],corrected_b[4096];
+    size_t stride=g->writesize+g->oobsize;
+    if(puts("page,raw_repeat,corrected_repeat,raw_vs_corrected_bits,corrected_a,max_a,uncorrectable_a,corrected_b,max_b,uncorrectable_b,state")==EOF)return -1;
+    for(uint64_t i=0;i<count;i++){
+        struct mtd_read_req_ecc_stats a={0},b={0};
+        memset(raw_a,0x55,stride);memset(raw_b,0xaa,stride);
+        memset(corrected_a,0x55,g->writesize);memset(corrected_b,0xaa,g->writesize);
+        if(check(fd,g)||raw_page(fd,g,page+i,raw_a)||raw_page(fd,g,page+i,raw_b)||check(fd,g))return -1;
+        if(memcmp(raw_a,raw_b,stride)){errno=EIO;return -1;}
+        int first=read_page(fd,g,page+i,corrected_a,0,&a),error=errno;
+        if(first<0){
+            if(printf("%" PRIu64 ",1,0,,%u,%u,%u,,,,corrected-read-error\n",page+i,a.corrected_bitflips,a.max_bitflips,a.uncorrectable_errors)<0||fflush(stdout)==EOF){errno=EIO;return -1;}
+            errno=error;return -1;
+        }
+        int second=read_page(fd,g,page+i,corrected_b,0,&b);error=errno;
+        if(second<0){
+            if(printf("%" PRIu64 ",1,0,,%u,%u,%u,%u,%u,%u,corrected-repeat-error\n",page+i,a.corrected_bitflips,a.max_bitflips,a.uncorrectable_errors,b.corrected_bitflips,b.max_bitflips,b.uncorrectable_errors)<0||fflush(stdout)==EOF){errno=EIO;return -1;}
+            errno=error;return -1;
+        }
+        if(check(fd,g))return -1;
+        int equal=!memcmp(corrected_a,corrected_b,g->writesize);
+        if(printf("%" PRIu64 ",1,%d,%" PRIu64 ",%u,%u,%u,%u,%u,%u,%s\n",page+i,equal,
+                  bitdiff(raw_a,corrected_a,g->writesize),a.corrected_bitflips,a.max_bitflips,a.uncorrectable_errors,
+                  b.corrected_bitflips,b.max_bitflips,b.uncorrectable_errors,equal?"observed":"unstable")<0||
+           fflush(stdout)==EOF){errno=EIO;return -1;}
+        if(!equal){errno=EIO;return -1;}
+    }
     return 0;
 }
 static int read_pages(int fd,const struct mtd_info_user *g,uint64_t page,uint64_t count)
@@ -128,6 +185,15 @@ static int selftest(void)
        range(&g,UINT64_MAX,1)||number("18446744073709551615",&v)||
        v!=UINT64_MAX||!number("18446744073709551616",&v)||!number("-1",&v)||
        !number(" 1",&v)||!number("1x",&v)||!number("",&v)) return 1;
+    struct mtd_read_req req={.len=4096,.ooblen=224};
+    if(validate_read(&req,4096,224,0,0,1))return 1;
+    req.len=4095;if(!validate_read(&req,4096,224,0,0,1))return 1;
+    req.len=4096;req.ooblen=0;req.ecc_stats.corrected_bitflips=2;req.ecc_stats.max_bitflips=2;
+    if(validate_read(&req,4096,0,-1,EUCLEAN,0)||!validate_read(&req,4096,0,-1,EUCLEAN,1))return 1;
+    req.ecc_stats.uncorrectable_errors=1;
+    if(!validate_read(&req,4096,0,-1,EBADMSG,0)||!validate_read(&req,4096,0,0,0,0))return 1;
+    const unsigned char x[]={0,255,1},y[]={255,0,0};
+    if(bitdiff(x,y,sizeof(x))!=17)return 1;
     g.oobsize=256;if(!geometry(&g))return 1;
     g.oobsize=128;if(geometry(&g))return 1;
     g.oobsize=224;g.size=486539264;if(geometry(&g))return 1;
@@ -138,13 +204,14 @@ static int selftest(void)
 int main(int argc,char **argv)
 {
     if(argc==2&&!strcmp(argv[1],"--self-test")) return selftest();
-    if(argc<3 || (((strcmp(argv[1],"probe")&&strcmp(argv[1],"map"))||
-       argc!=3) && (strcmp(argv[1],"read")||argc!=5))){
+    int simple=argc==3&&(!strcmp(argv[1],"probe")||!strcmp(argv[1],"map"));
+    int ranged=argc==5&&(!strcmp(argv[1],"read")||!strcmp(argv[1],"ecc"));
+    if(!simple&&!ranged){
         fprintf(stderr,"usage: %s probe|map /dev/mtdNro\n"
-                       "       %s read /dev/mtdNro PAGE COUNT (1..32)\n",argv[0],argv[0]);return 2;
+                       "       %s read|ecc /dev/mtdNro PAGE COUNT (1..32)\n",argv[0],argv[0]);return 2;
     }
     uint64_t page=0,count=0;
-    if(!strcmp(argv[1],"read")&&(number(argv[3],&page)||number(argv[4],&count)))return 2;
+    if(ranged&&(number(argv[3],&page)||number(argv[4],&count)))return 2;
     int fd=open_readonly(argv[2]);
     if(fd<0){perror("read-only MTD open");return 1;}
     struct mtd_info_user g={0};
@@ -159,6 +226,8 @@ int main(int argc,char **argv)
         errno=EINVAL;
     }else if(!strcmp(argv[1],"map")){
         result=map_blocks(fd,&g);
+    }else if(!strcmp(argv[1],"ecc")){
+        result=audit_ecc(fd,&g,page,count);
     }else{
         result=read_pages(fd,&g,page,count);
     }
