@@ -4,6 +4,43 @@ namespace PolarisFlashTool;
 
 internal sealed partial class MainWindow
 {
+    async Task PrepareLocalModelIdentity()
+    {
+        using var source=new OpenFileDialog{Title="Выберите home.img из текущего дампа своего PVCR 5001",Filter="Образы IMG|*.img|Все файлы|*.*"};
+        if(source.ShowDialog(this)!=DialogResult.OK)return;
+        if(!Ask("Создать локальные экспериментальные копии .sys.conf / .sys_backup.conf только из собственного текущего образа? "+
+            "Изменится лишь ProductKey PVCR-6001 → PVCR-5001. Влияние на SSID и облачную привязку ещё не подтверждено. "+
+            "Конфигурации могут содержать ключи: не отправляйте их в чат или GitHub. NAND и исходный образ не изменяются."))return;
+        var files=await Task.Run(()=>{
+            using var fs=FirmwareFileSystem.Open(source.FileName);
+            var list=fs.List();
+            var results=new List<(string Name,byte[] Before,byte[] After)>();
+            foreach(string name in new[]{".sys.conf",".sys_backup.conf"})
+            {
+                var f=list.SingleOrDefault(x=>x.Path=="/robot/config/run/"+name&&x.Kind=="Файл");
+                if(f==null&&name==".sys_backup.conf")continue;
+                if(f==null||f.Size<=0||f.Size>65536)throw new IOException("Не найдена подходящая конфигурация "+name);
+                byte[] original=fs.Read(f);
+                results.Add((name,original,ModelIdentityCandidate.Build(original)));
+            }
+            return results;
+        });
+        using var folder=new FolderBrowserDialog{Description="Локальная приватная папка для копий конфигурации"};
+        if(folder.ShowDialog(this)!=DialogResult.OK)return;
+        string directory=Path.Combine(folder.SelectedPath,"PVCR5001-identity-candidate-"+Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(directory);
+        foreach(var f in files)
+        {
+            File.WriteAllBytes(Path.Combine(directory,f.Name+".original"),f.Before);
+            File.WriteAllBytes(Path.Combine(directory,f.Name+".candidate"),f.After);
+        }
+        string report="Офлайн-кандидат; только ProductKey PVCR-6001 → PVCR-5001. Не проверено на роботе. "+
+            "Robot_type, SSID, ключи и прочие поля сохранены побайтно. Не применять до проверки источника SSID.\r\n";
+        File.WriteAllText(Path.Combine(directory,"README.txt"),report);
+        Append(report+"Копии конфигурации: "+files.Count+"; "+directory+"\r\n");
+        SetOutcome("Кандидаты созданы локально; NAND не изменена.");
+    }
+
     async Task AnalyzeDonorModelIdentity()
     {
         if(!await EnsurePlugin("PVCR 6001"))return;

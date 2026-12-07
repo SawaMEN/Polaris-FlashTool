@@ -82,6 +82,9 @@ internal sealed partial class MainWindow
         CardActions(Card(firmware,"Идентификация модели и Wi-Fi",
             "Поиск PVCR-6001, PVCR-5001 и ссылок на настройки точки доступа. Только анализ донорских образов."))
             .Controls.Add(Make("Найти источник имени точки доступа",AnalyzeDonorModelIdentity));
+        CardActions(Card(firmware,"Локальная адаптация ProductKey",
+            "Создаёт отдельные экспериментальные конфигурации из собственного home.img. Без изменения образа или NAND."))
+            .Controls.Add(Make("Подготовить конфигурацию PVCR 5001",PrepareLocalModelIdentity));
         Group(firmware,"Доступные образы",("Сравнить 5004 и 6001",CompareDonors));
         var library=Card(firmware,"Плагины данных","Архивы подключаются из папки plugins или рядом с EXE. При необходимости программа предложит скачать их.");
         var list=new DataGridView{ReadOnly=true,AllowUserToAddRows=false,AllowUserToDeleteRows=false,AllowUserToResizeRows=false,

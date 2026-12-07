@@ -1,0 +1,60 @@
+name: PVCR 6001 model identity analysis
+on:
+  push:
+    paths:
+      - 'Firmware/ModelIdentity*.cs'
+      - 'Firmware/FirmwareFileSystem.cs'
+      - 'tests/ModelIdentity/**'
+      - '.github/workflows/model-identity.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  inspect:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          lfs: false
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '8.0.x'
+      - name: Fetch and verify published donor archive
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir -p "$RUNNER_TEMP/model-identity"
+          gh release download data-plugins --repo "$GITHUB_REPOSITORY" --pattern PVCR-6001-blocks.zip --dir "$RUNNER_TEMP/model-identity"
+          cd "$RUNNER_TEMP/model-identity"
+          echo '27f458f7a7b768c1af9c6485d61563ea04bc64be776086d437d13194c20c6a96  PVCR-6001-blocks.zip' | sha256sum -c -
+          python3 - <<'PY'
+          import hashlib, zipfile
+          entries = {
+              "home.img": (308264448, "63fcd17a91af254127a3f74b5ebbf6197b2f4b516a301006d05f336752af5b7f"),
+              "rootfs.img": (134217728, "7ab6cd1d2532cd9c9df6e22a3563819d6664ab73a7a7cd2d33fc8a49fc6e864b"),
+              "userdata.img": (10485760, "e5106cbedbf10736b24e6fb0a29204e5028b239062a737cf42990a52b7ca2aef"),
+          }
+          with zipfile.ZipFile("PVCR-6001-blocks.zip") as z:
+              for name, (size, digest) in entries.items():
+                  matches = [e for e in z.infolist() if e.filename == name]
+                  if len(matches) != 1 or matches[0].file_size != size:
+                      raise ValueError("Unexpected image metadata")
+                  h = hashlib.sha256()
+                  with z.open(matches[0]) as src, open(name, "xb") as dst:
+                      left = size
+                      while left:
+                          b = src.read(min(left, 1024*1024))
+                          if not b:
+                              raise ValueError("Truncated image")
+                          dst.write(b); h.update(b); left -= len(b)
+                      if src.read(1) or h.hexdigest() != digest:
+                          raise ValueError("Image hash mismatch")
+          PY
+      - name: Inspect verified images using production reader
+        run: |
+          dotnet run --project tests/ModelIdentity/ModelIdentity.csproj -c Release -- "$RUNNER_TEMP/model-identity"
+      - name: Remove temporary images
+        if: always()
+        run: rm -rf "$RUNNER_TEMP/model-identity"
