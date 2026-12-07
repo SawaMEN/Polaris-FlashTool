@@ -19,7 +19,7 @@ internal sealed partial class MainWindow
     readonly Label transportSummary=new(){AutoSize=true};
     readonly Label flashSummary=new(){AutoSize=true};
     readonly Label backupDestination=new(){AutoSize=true};
-    readonly Label donorAvailability=new(){AutoSize=true};
+    readonly Label donorAvailability=new(){AutoSize=true,MaximumSize=new Size(650,0)};
     Button? prepareAction,forceDonorAction,pilotDonorAction,nativeDonorAction;
     bool useDefaultBackupFolder=true;
     readonly CheckBox automaticFolder=new(){Text="Сохранять автоматически в папку резервных копий",AutoSize=true,Checked=true};
@@ -69,6 +69,20 @@ internal sealed partial class MainWindow
     Button? connectAction;
     FlowLayoutPanel? deviceActions;
     readonly Dictionary<Button,ReadBackend?> deviceButtons=new();
+    // The donor workflow owns RAM loading while the firmware page is open.
+    // Generic automatic connection must not race a Rockusb driver change.
+    static bool PauseAutomaticForDonor(int page,string? model)=>page==3&&model=="PVCR 5001";
+    static bool NeedsDonorColdStart(bool rawMaskrom,bool ramAttempted,bool sameResident,bool driverChanged)=>
+        rawMaskrom?ramAttempted:driverChanged||!sameResident;
+    static string? DonorPreparationBlocker(bool busy,string? model,RecoveryHints.UsbState usb,bool ramLock,bool writeAttempt,bool quarantined)=>
+        busy?"Выполняется другая операция.":
+        model!="PVCR 5001"?"Выберите PVCR 5001.":
+        ramLock?"После RAM-патча полностью обесточьте плату и перезапустите программу.":
+        writeAttempt?"Запись уже запускалась. Проверьте operation.txt; автоматического повтора нет.":
+        quarantined?"CLI заблокирован после сбоя. Проверьте журнал и перезапустите программу.":
+        usb==RecoveryHints.UsbState.Missing?"Подключите один RK3308 в MaskROM.":
+        usb==RecoveryHints.UsbState.Multiple?"Отключите остальные RK3308.":
+        usb==RecoveryHints.UsbState.Unknown?"Ожидается определение USB-устройства. Если не исчезает — проверьте драйвер.":null;
     static bool CanConnect(bool model,RecoveryHints.UsbState usb)=>model&&usb==RecoveryHints.UsbState.Ready;
     static bool CanOperate(bool model,RecoveryHints.UsbState usb,bool verified)=>CanConnect(model,usb)&&verified;
     RecoveryIdentity? preparedIdentity;
@@ -366,20 +380,16 @@ internal sealed partial class MainWindow
         bool donorReady=!busy&&canOperate&&model=="PVCR 5001"&&activeBackend==ReadBackend.RockchipCli&&
             !ramRepairWriteLock&&!donorWriteAttempted&&loadedRamNode==nodeSnapshot&&loadedRamChoice!=null&&
             preparedIdentity!=null&&CliBootState.CanForceDonor6001(true,ReadBackend.RockchipCli,usbMode,cliUsbPlugCandidate,ramRepairWriteLock,loadedRamChoice,preparedIdentity);
-        bool canPrepareDonor=!busy&&model=="PVCR 5001"&&!ramRepairWriteLock&&!donorWriteAttempted&&
-            usbState is not (RecoveryHints.UsbState.Missing or RecoveryHints.UsbState.Multiple or RecoveryHints.UsbState.Unknown);
-        if(forceDonorAction!=null)forceDonorAction.Enabled=canPrepareDonor;
+        string? donorBlocker=DonorPreparationBlocker(busy,model,usbState,ramRepairWriteLock,donorWriteAttempted,cliQuarantined);
+        if(forceDonorAction!=null)forceDonorAction.Enabled=donorBlocker==null;
         if(nativeDonorAction!=null)nativeDonorAction.Enabled=!busy&&canOperate&&model=="PVCR 5001"&&!donorWriteAttempted&&
             preparedIdentity!=null&&NativeDonorPolicy.CanUse(displayedRamNode!=null&&displayedRamNode==nodeSnapshot,
                 activeBackend??ReadBackend.RockchipCli,usbMode,cliUsbPlugCandidate,ramRepairWriteLock,displayedRamChoice,preparedIdentity);
         if(pilotDonorAction!=null)pilotDonorAction.Enabled=donorReady&&preparedIdentity!=null&&loadedRamChoice!=null&&
             CliBootState.CanPilotDonorMisc(true,ReadBackend.RockchipCli,usbMode,cliUsbPlugCandidate,ramRepairWriteLock,loadedRamChoice,preparedIdentity);
-        donorAvailability.Text=donorReady?"Готово к проверке комплекта 6001 и подтверждению эксперимента.":
-            model!="PVCR 5001"?"Эксперимент доступен только для PVCR 5001.":
-            ramRepairWriteLock?"Нужен новый сеанс после полного обесточивания и перезапуска программы.":
-            donorWriteAttempted?"Запись уже запускалась. Проверьте operation.txt.":
-            "Программа подготовит Rockusb и Loader автоматически. Если в RAM уже неизвестный Loader, потребуется холодный MaskROM.";
-        donorAvailability.ForeColor=donorReady?Color.FromArgb(20,117,84):Muted;
+        donorAvailability.Text=donorBlocker??(donorReady?"Готово к проверке комплекта 6001 и подтверждению эксперимента.":
+            "Нажмите кнопку: программа подготовит Rockusb до передачи Loader. Если RAM уже занята, мастер проведёт через холодный MaskROM и продолжит подготовку. На этой странице автоматическая загрузка приостановлена.");
+        donorAvailability.ForeColor=donorBlocker==null&&donorReady?Color.FromArgb(20,117,84):Muted;
         int completed=canOperate?2:driverReady||usbState==RecoveryHints.UsbState.Missing&&stagedDriver==true?1:0;
         stageProgress.Text=$"Подготовка: {completed}/2 • осталось {2-completed}";
         stageProgress.ForeColor=Muted;
@@ -452,7 +462,7 @@ internal sealed partial class MainWindow
             connection.ForeColor=usbState==RecoveryHints.UsbState.Ready?Color.FromArgb(20,117,84):Muted;
             // Auto mode keeps a working supported driver; if absent, bind
             // verified Rockusb once per attached device. No retry loop or NAND write.
-            if(automaticConnection.Checked&&RequestedDriver==null&&nodes.Count==1&&
+            if(automaticConnection.Checked&&!PauseAutomaticForDonor(pageIndex,modelSelect.SelectedItem as string)&&RequestedDriver==null&&nodes.Count==1&&
                 usbState is (RecoveryHints.UsbState.DriverMissing or RecoveryHints.UsbState.Unsupported)&&
                 autoDriverAttemptedInstance!=nodes[0].Instance&&!cliQuarantined&&!readStopRequested)
             {
@@ -469,7 +479,7 @@ internal sealed partial class MainWindow
                 catch(Exception e){lastAdvice="Автоматическая установка остановлена. Выберите драйвер и нажмите «Подключить / применить».";Append("Драйвер: "+e.Message+"\r\n");SetOutcome(lastAdvice);}
                 finally{busy=false;operationProgress.Visible=false;EnableInputs(true);}
             }
-            if(automaticConnection.Checked&&!connectionReady&&modelSelect.SelectedItem is string&&
+            if(automaticConnection.Checked&&!PauseAutomaticForDonor(pageIndex,modelSelect.SelectedItem as string)&&!connectionReady&&modelSelect.SelectedItem is string&&
                 usbState==RecoveryHints.UsbState.Ready&&autoProbedNode!=key&&!cliQuarantined&&!readStopRequested&&
                 (RequestedDriver==null||RequestedDriver.Equals(activeDriverService,StringComparison.OrdinalIgnoreCase)))
             {
@@ -494,7 +504,7 @@ internal sealed partial class MainWindow
                 finally{autoProbedNode=nodeSnapshot??key;busy=false;operationProgress.Visible=false;EnableInputs(true);}
             }
         }
-        catch{if(!IsDisposed&&!Disposing&&!busy){connection.Text="Не удалось проверить USB";connection.ForeColor=Muted;usbState=RecoveryHints.UsbState.Unknown;lastAdvice="Не удалось прочитать состояние USB. Откройте проверку драйвера.";InvalidateUsb();confirmed.Checked=false;nodeSnapshot=null;autoProbedNode=null;}}
+        catch{if(!IsDisposed&&!Disposing&&!busy){connection.Text="Не удалось проверить USB";connection.ForeColor=Muted;usbState=RecoveryHints.UsbState.Unknown;lastAdvice="Не удалось прочитать состояние USB. Откройте проверку драйвера.";InvalidateUsb();confirmed.Checked=false;nodeSnapshot=null;autoProbedNode=null;RefreshActionState();}}
         finally{pollRunning=false;}
     }
     async Task InstallDriverStage()
@@ -542,47 +552,86 @@ internal sealed partial class MainWindow
             Append("Выбранный Loader применяется только при новом входе в исходный MaskROM; работающий Loader не заменяется.\r\n");
         await ConnectStage();
     }
-    async Task PrepareAndForceDonor6001()
+    async Task<IReadOnlyList<WindowsUsbDevice>> PrepareDonorRockusb(IReadOnlyList<WindowsUsbDevice> nodes)
     {
-        if(SelectedModel()!="PVCR 5001"||ramRepairWriteLock||donorWriteAttempted)
-            throw new IOException("Этот эксперимент требует PVCR 5001 и нового сеанса без RAM-патча или ранее начатой записи.");
-        var nodes=await Task.Run(WindowsUsbInventory.Scan);
-        if(nodes.Count!=1)throw new IOException("Подключите один RK3308.");
-        string instance=nodes[0].Instance;
-        bool driverChanged=false;
+        if(nodes.Count!=1)throw new IOException("Подключите ровно один RK3308.");
         if(!StagedUsbDriver.IsActive(nodes[0],"Rockusb"))
         {
-            if(!Ask("Для записи 6001 программа переключит текущий RK3308 на Rockusb. Windows может запросить разрешение. NAND пока не записывается. Продолжить?"))
-            {SetOutcome("Подготовка отменена.");return;}
+            if(!Ask("Для записи 6001 нужен Rockusb. Программа переключит драйвер текущего RK3308; возможен запрос UAC. NAND пока не записывается. Продолжить?"))
+                throw new OperationCanceledException();
+            string instance=nodes[0].Instance;
             nodes=await ChangeUsbDriver(nodes,"Rockusb");
             if(nodes.Count!=1||!instance.Equals(nodes[0].Instance,StringComparison.OrdinalIgnoreCase))
                 throw new IOException("После смены драйвера USB-цель не подтверждена.");
-            driverChanged=true;
-            loadedRamChoice=null;loadedRamNode=null;loadedRamUsbPlug=false;
+            loadedRamChoice=null;loadedRamNode=null;loadedRamUsbPlug=false;displayedRamChoice=null;displayedRamNode=null;
         }
         activeBackend=ReadTransportSelector.Select(nodes);
         usbState=RecoveryHints.Classify(nodes);
         if(activeBackend!=ReadBackend.RockchipCli||usbState!=RecoveryHints.UsbState.Ready)
             throw new IOException("Не удалось подготовить Rockusb.");
+        activeDriverService=nodes[0].Service;
         nodeSnapshot=NodeKey(nodes);
         await DetectUsbMode();
         if(NodeKey(await Task.Run(WindowsUsbInventory.Scan))!=nodeSnapshot)
             throw new IOException("USB-устройство изменилось при определении режима.");
-        bool rawMaskrom=usbMode=="MaskROM"&&!cliUsbPlugCandidate;
-        if(!rawMaskrom&&(driverChanged||loadedRamChoice==null||loadedRamNode!=NodeKey(nodes)))
-            throw new IOException("В устройстве уже запущен Loader, происхождение которого не подтверждено. Полностью обесточьте плату, войдите в MaskROM через SW3 и снова нажмите эту кнопку.");
+        return nodes;
+    }
+
+    async Task<IReadOnlyList<WindowsUsbDevice>> RestartDonorInMaskrom()
+    {
+        // Keep the action busy across both prompts: PollUsb cannot download a
+        // loader between the confirmed detach and the fresh Rockusb probe.
+        status.Text="Подготовка 1/3: холодный MaskROM";
+        Append("Донорская запись: требуется холодный MaskROM; NAND ещё не записывалась.\r\n");
+        if(!Ask("В RAM уже мог остаться Loader после другого подключения. Отключите USB, аккумулятор и внешнее питание этой платы. Оставьте её отключённой и нажмите «Да» для проверки отсутствия RK3308. «Нет» отменяет эксперимент."))
+            throw new OperationCanceledException();
+        if((await Task.Run(WindowsUsbInventory.Scan)).Count!=0)
+            throw new IOException("RK3308 всё ещё определяется. Полностью обесточьте плату и повторите подготовку; NAND не записывалась.");
+        autoRamAttempted=false;ramLoaderTransferConfirmed=false;
+        loadedRamChoice=null;loadedRamNode=null;loadedRamUsbPlug=false;displayedRamChoice=null;displayedRamNode=null;
+        autoProbedNode=null;nodeSnapshot=null;boundaryReadLimitDetected=false;suspectMemory=false;
+        InvalidateUsb();confirmed.Checked=false;
+        if(!Ask("Подключите ту же плату PVCR 5001 через SW3 в исходном MaskROM. Другие RK3308 должны быть отключены. Когда Windows обнаружит устройство, нажмите «Да». Мастер продолжит подготовку, а запись NAND потребует отдельного подтверждения."))
+            throw new OperationCanceledException();
+        var nodes=await Task.Run(WindowsUsbInventory.Scan);
+        if(nodes.Count!=1)throw new IOException("После холодного запуска должен определяться ровно один RK3308.");
+        nodes=await PrepareDonorRockusb(nodes);
+        if(usbMode!="MaskROM"||cliUsbPlugCandidate)
+            throw new IOException("Исходный MaskROM после обесточивания не подтверждён. RAM Loader не передавался; NAND не записывалась.");
+        return nodes;
+    }
+
+    async Task PrepareAndForceDonor6001()
+    {
+        if(SelectedModel()!="PVCR 5001"||ramRepairWriteLock||donorWriteAttempted||cliQuarantined)
+            throw new IOException("Этот эксперимент требует PVCR 5001 и нового сеанса без RAM-патча, блокировки CLI или ранее начатой записи.");
         try
         {
+            var nodes=await Task.Run(WindowsUsbInventory.Scan);
+            if(nodes.Count!=1)throw new IOException("Подключите один RK3308.");
+            bool driverChanged=!StagedUsbDriver.IsActive(nodes[0],"Rockusb");
+            status.Text="Подготовка 1/3: Rockusb и режим USB";
+            nodes=await PrepareDonorRockusb(nodes);
+            bool rawMaskrom=usbMode=="MaskROM"&&!cliUsbPlugCandidate;
+            bool sameResident=loadedRamNode==NodeKey(nodes)&&
+                (loadedRamChoice==LoaderCatalog.Choices[0]||loadedRamChoice==LoaderCatalog.ForumCandidate);
+            if(NeedsDonorColdStart(rawMaskrom,autoRamAttempted,sameResident,driverChanged))
+            {
+                nodes=await RestartDonorInMaskrom();
+                rawMaskrom=true;
+            }
             if(rawMaskrom)
             {
-                // Prefer the loader used by the earlier cross-model experiment.
-                // Do not change the user's persistent automatic/manual preference.
+                // Use the known experimental candidate, not an earlier
+                // automatic/manual choice for a different USB backend.
                 operationLoaderOverride=LoaderCatalog.Choices[0];
-                Append("Автоподготовка донорской прошивки: временный DDR589 2.06.136. RAM-исправление не выполняется.\r\n");
+                Append("Автоподготовка донорской прошивки: временный DDR589 2.06.136 после проверки Rockusb. RAM-исправление не выполняется.\r\n");
             }
+            status.Text="Подготовка 2/3: временный Loader и проверка памяти";
             await PrepareConnectionCore(rawMaskrom,null,modeAlreadyDetected:true);
             if(!connectionReady||preparedIdentity==null)
                 throw new IOException("Подключение для записи не подтверждено. Проверьте журнал.");
+            status.Text="Подготовка 3/3: GPT, донорский архив и подтверждение";
             await UseDevice(ForceDonor6001To5001,recheck:false);
         }
         finally
@@ -953,6 +1002,22 @@ internal sealed partial class MainWindow
         string absent=Path.Combine(Path.GetTempPath(),"Polaris-ui-"+Guid.NewGuid().ToString("N"));
         using var window=new MainWindow(new EmbeddedTools(absent,absent,absent,absent,absent),uiTestMode:true);
         window.VerifyConstructedUi();
+        if(!PauseAutomaticForDonor(3,"PVCR 5001")||PauseAutomaticForDonor(0,"PVCR 5001")||PauseAutomaticForDonor(3,"PVCR 5003")||
+            !NeedsDonorColdStart(false,true,false,true)||!NeedsDonorColdStart(true,true,false,false)||
+            !NeedsDonorColdStart(false,true,true,true)||NeedsDonorColdStart(true,false,false,true)||
+            NeedsDonorColdStart(false,true,true,false)||!NeedsDonorColdStart(false,false,false,false))
+            throw new Exception("Donor connection handoff policy.");
+        if(DonorPreparationBlocker(false,"PVCR 5001",RecoveryHints.UsbState.Ready,false,false,false)!=null||
+            DonorPreparationBlocker(false,"PVCR 5001",RecoveryHints.UsbState.DriverMissing,false,false,false)!=null||
+            DonorPreparationBlocker(false,"PVCR 5001",RecoveryHints.UsbState.Missing,false,false,false)==null||
+            DonorPreparationBlocker(false,"PVCR 5001",RecoveryHints.UsbState.Unknown,false,false,false)==null||
+            DonorPreparationBlocker(false,"PVCR 5001",RecoveryHints.UsbState.Multiple,false,false,false)==null||
+            DonorPreparationBlocker(true,"PVCR 5001",RecoveryHints.UsbState.Ready,false,false,false)==null||
+            DonorPreparationBlocker(false,"PVCR 5003",RecoveryHints.UsbState.Ready,false,false,false)==null||
+            DonorPreparationBlocker(false,"PVCR 5001",RecoveryHints.UsbState.Ready,true,false,false)==null||
+            DonorPreparationBlocker(false,"PVCR 5001",RecoveryHints.UsbState.Ready,false,true,false)==null||
+            DonorPreparationBlocker(false,"PVCR 5001",RecoveryHints.UsbState.Ready,false,false,true)==null)
+            throw new Exception("Donor preparation blocker policy.");
         var node=new WindowsUsbDevice("test","RK3308","WinUSB","test","1","test.inf",8,null);
         if(ChooseDriver(node,null)!="WinUSB"||ChooseDriver(node,"Rockusb")!="Rockusb"||
             ChooseDriver(node with{Service="unknown"},null)!="Rockusb"||window.taskSelectors.Count==0||
