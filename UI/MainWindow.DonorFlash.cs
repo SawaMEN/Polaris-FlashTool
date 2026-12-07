@@ -70,9 +70,9 @@ internal sealed partial class MainWindow
         try
         {
             long expanded=catalog.Entries.Sum(x=>x.Bytes);
-            long required=checked(expanded+64L*1024*1024);
-            if(new DriveInfo(Path.GetPathRoot(root)!).AvailableFreeSpace<required)
-                throw new IOException($"Для извлечения восьми разделов и частичного бэкапа нужно не менее {required/1048576} МиБ свободного места.");
+            long requiredSpace=checked(expanded+64L*1024*1024);
+            if(new DriveInfo(Path.GetPathRoot(root)!).AvailableFreeSpace<requiredSpace)
+                throw new IOException($"Для извлечения восьми разделов и частичного бэкапа нужно не менее {requiredSpace/1048576} МиБ свободного места.");
             await Task.Run(()=>DonorArchive.Verify(zip,catalog,partsDir,s=>Append(s+"\r\n")));
             Append("Донорский архив и все восемь IMG проверены по SHA-256.\r\n");
             if(!native)
