@@ -2,11 +2,17 @@ using PolarisFlashTool;
 
 ModelIdentityEvidence.SelfTest();
 ModelIdentityCandidate.SelfTest();
+AccessPointIdentity.SelfTest();
 if(args.Length!=1)throw new Exception("Usage: verified-partition-directory");
 foreach(string part in new[]{"home","rootfs","userdata"})
 {
     using var fs=FirmwareFileSystem.Open(Path.Combine(args[0],part+".img"));
     Console.WriteLine(ModelIdentityEvidence.Analyze(fs,part));
+    if(part=="userdata")
+    {
+        var entry=fs.List().SingleOrDefault(x=>x.Path==AccessPointIdentity.ConfigPath&&x.Kind=="Файл");
+        Console.WriteLine(entry==null?"userdata hostapd.conf absent":AccessPointIdentity.Inspect(fs.Read(entry)));
+    }
     if(part!="home")continue;
     var list=fs.List();
     foreach(string name in new[]{".sys.conf",".sys_backup.conf"})

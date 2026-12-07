@@ -85,6 +85,9 @@ internal sealed partial class MainWindow
         CardActions(Card(firmware,"Локальная адаптация ProductKey",
             "Создаёт отдельные экспериментальные конфигурации из собственного home.img. Без изменения образа или NAND."))
             .Controls.Add(Make("Подготовить конфигурацию PVCR 5001",PrepareLocalModelIdentity));
+        CardActions(Card(firmware,"Имя точки доступа PVCR 5001",
+            "Отдельный кандидат hostapd.conf из собственного userdata.img; только SSID, без ProductKey и записи NAND."))
+            .Controls.Add(Make("Подготовить исправление SSID",PrepareLocalAccessPointIdentity));
         Group(firmware,"Доступные образы",("Сравнить 5004 и 6001",CompareDonors));
         var library=Card(firmware,"Плагины данных","Архивы подключаются из папки plugins или рядом с EXE. При необходимости программа предложит скачать их.");
         var list=new DataGridView{ReadOnly=true,AllowUserToAddRows=false,AllowUserToDeleteRows=false,AllowUserToResizeRows=false,

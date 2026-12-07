@@ -4,6 +4,30 @@ namespace PolarisFlashTool;
 
 internal sealed partial class MainWindow
 {
+    async Task PrepareLocalAccessPointIdentity()
+    {
+        using var pick=new OpenFileDialog{Title="Выберите userdata.img из текущего дампа своего PVCR 5001",Filter="Образы IMG|*.img|Все файлы|*.*"};
+        if(pick.ShowDialog(this)!=DialogResult.OK)return;
+        if(!Ask("Создать локальную копию hostapd.conf с заменой только префикса SSID PVCR-6001 на PVCR-5001? "+
+            "Суффикс, пароль и другие поля сохраняются. Возможна генерация SSID при запуске. NAND и исходный образ не изменяются. "+
+            "Конфигурация может содержать пароль, не публикуйте её."))return;
+        var pair=await Task.Run(()=>{
+            using var fs=FirmwareFileSystem.Open(pick.FileName);
+            var entry=fs.List().SingleOrDefault(x=>x.Path==AccessPointIdentity.ConfigPath&&x.Kind=="Файл");
+            if(entry==null||entry.Size<=0||entry.Size>65536)throw new IOException("Не найден /bin/hostapd.conf в userdata.");
+            byte[] original=fs.Read(entry);
+            return (Original:original,Candidate:AccessPointIdentity.Build(original));
+        });
+        using var folder=new FolderBrowserDialog{Description="Приватная локальная папка для конфигураций Wi-Fi"};
+        if(folder.ShowDialog(this)!=DialogResult.OK)return;
+        string dir=Path.Combine(folder.SelectedPath,"PVCR5001-ssid-candidate-"+Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(dir);
+        File.WriteAllBytes(Path.Combine(dir,"hostapd.conf.original"),pair.Original);
+        File.WriteAllBytes(Path.Combine(dir,"hostapd.conf.candidate"),pair.Candidate);
+        File.WriteAllText(Path.Combine(dir,"README.txt"),"Только кандидат SSID; ProductKey не изменён. Не подтверждено, что файл используется при запуске. Не публиковать пароль. Не готовая прошивка.");
+        Append("SSID-кандидат: "+dir+"\r\nNAND не изменена.\r\n");SetOutcome("Локальная копия SSID подготовлена.");
+    }
+
     async Task PrepareLocalModelIdentity()
     {
         using var source=new OpenFileDialog{Title="Выберите home.img из текущего дампа своего PVCR 5001",Filter="Образы IMG|*.img|Все файлы|*.*"};

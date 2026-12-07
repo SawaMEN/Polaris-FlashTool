@@ -9,6 +9,7 @@
     <Compile Include="../../Firmware/FirmwareFileSystem.cs" Link="FirmwareFileSystem.cs"/>
     <Compile Include="../../Firmware/ModelIdentityEvidence.cs" Link="ModelIdentityEvidence.cs"/>
     <Compile Include="../../Firmware/ModelIdentityCandidate.cs" Link="ModelIdentityCandidate.cs"/>
+    <Compile Include="../../Firmware/AccessPointIdentity.cs" Link="AccessPointIdentity.cs"/>
     <Compile Include="../../Core/RawImageGuard.cs" Link="RawImageGuard.cs"/>
   </ItemGroup>
 </Project>
