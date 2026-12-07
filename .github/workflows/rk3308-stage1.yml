@@ -36,6 +36,7 @@ jobs:
           python3 native/rk3308/check-stage1-config.py --self-test
           python3 native/rk3308/board-evidence.py --self-test
           python3 native/rk3308/compare-board-dt.py --self-test
+          python3 native/rk3308/audit-stage1-memory.py --self-test
       - name: Compile guarded Rockchip kernel
         run: bash native/rk3308/build-stage1-kernel.sh out
       - name: Build and verify unified inactive research kit
@@ -68,5 +69,6 @@ jobs:
             out/board-skeleton-evidence.json
             out/board-port-evidence.json
             out/board-bindings-evidence.json
+            out/board-memory-evidence.json
             out/kit-evidence.json
             out/rk3308-research-kit-NOT-BOOTABLE.zip

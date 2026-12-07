@@ -106,7 +106,12 @@ def summarize(blob):
             entry=dict(path=path,status=effective_status(path,nodes),no_map='no-map' in props,reusable='reusable' in props)
             rp=nodes['/reserved-memory']
             if 'reg' in props and rp.get('ranges')==b'' and counts(rp)==(a,s):
-                entry['ranges']=intervals(props['reg'],a,s)
+                # Vendor DRM placeholder: disabled and entirely zero, not a reservation.
+                raw=props['reg']
+                if entry['status']=='inactive' and len(raw)==(a+s)*4 and not any(raw):
+                    entry['disabled_zero_placeholder']=True
+                else:
+                    entry['ranges']=intervals(raw,a,s)
             else:entry['unresolved']=True
             reserved.append(entry)
         # Compare physical addresses only for directly rooted controllers.

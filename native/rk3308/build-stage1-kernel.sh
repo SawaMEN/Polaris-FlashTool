@@ -50,6 +50,8 @@ dtc -I dts -O dtb -o "$work/pvcr5001-candidate.dtb" "$work/pvcr5001-candidate.dt
 python3 "$here/audit-stage1-bindings.py" --dtb "$work/pvcr5001-candidate.dtb" \
   --kernel-source "$src" "${board_args[@]}" > "$out/board-bindings-evidence.json"
 cat "$out/board-bindings-evidence.json"
+python3 "$here/audit-stage1-memory.py" "${board_args[@]}" > "$out/board-memory-evidence.json"
+cat "$out/board-memory-evidence.json"
 make -C "$src" O="$build" -j"$(nproc)" Image
 install -m 0644 "$build/arch/arm64/boot/Image" "$out/Image-rk3308-COMPILE-ONLY"
 install -m 0644 "$build/.config" "$out/kernel.config"
