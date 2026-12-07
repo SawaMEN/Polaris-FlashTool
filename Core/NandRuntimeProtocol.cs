@@ -7,9 +7,11 @@ internal sealed class NandRuntimeProtocol(Stream input,Stream output,bool allowS
 {
     const int MaxPayload=32*4352;
     uint id;bool failed,ready;
+    readonly object gate=new();
     internal bool Simulation {get;private set;}
     internal sealed record Geometry(uint Bytes,uint Page,uint Oob,uint Erase,uint Flags);
     Geometry? geometry;
+    internal sealed record EccPage(uint Page,uint DataBitDifferences,uint CorrectedA,uint MaxA,uint CorrectedB,uint MaxB);
     static uint Get(ReadOnlySpan<byte> b,int offset)=>BinaryPrimitives.ReadUInt32LittleEndian(b[offset..]);
     static void Put(Span<byte> b,int offset,uint n)=>BinaryPrimitives.WriteUInt32LittleEndian(b[offset..],n);
     internal static uint Crc(ReadOnlySpan<byte> data)
@@ -46,6 +48,10 @@ internal sealed class NandRuntimeProtocol(Stream input,Stream output,bool allowS
     }
     internal Geometry Connect()
     {
+        lock(gate)return ConnectCore();
+    }
+    Geometry ConnectCore()
+    {
         if(ready||failed)throw new IOException("Runtime connection already used.");
         try
         {
@@ -62,28 +68,66 @@ internal sealed class NandRuntimeProtocol(Stream input,Stream output,bool allowS
     static byte[] Range(uint first,uint count){byte[] b=new byte[8];Put(b,0,first);Put(b,4,count);return b;}
     internal byte[] Read(uint page,uint count)
     {
+        lock(gate)return ReadCore(page,count);
+    }
+    byte[] ReadCore(uint page,uint count)
+    {
         var g=geometry??throw new IOException("Runtime handshake required.");
         if(!ready||failed||count==0||count>32||(ulong)page+count>g.Bytes/g.Page)throw new IOException("Invalid runtime read range.");
         return Exchange(3,Range(page,count),checked((int)(count*(g.Page+g.Oob))));
     }
     internal byte[] BadBlocks(uint block,uint count)
     {
+        lock(gate)return BadBlocksCore(block,count);
+    }
+    byte[] BadBlocksCore(uint block,uint count)
+    {
         var g=geometry??throw new IOException("Runtime handshake required.");
         if(!ready||failed||count==0||count>256||(ulong)block+count>g.Bytes/g.Erase)throw new IOException("Invalid runtime block range.");
         byte[] b=Exchange(4,Range(block,count),(int)count);
         if(b.Any(x=>x>1)){failed=true;throw new IOException("Unknown bad-block status.");}return b;
+    }
+    internal IReadOnlyList<EccPage> Ecc(uint page,uint count)
+    {
+        lock(gate)
+        {
+            var g=geometry??throw new IOException("Runtime handshake required.");
+            if(!ready||failed||count==0||count>32||(ulong)page+count>g.Bytes/g.Page)
+                throw new IOException("Invalid ECC range.");
+            byte[] data=Exchange(5,Range(page,count),checked((int)count*24));
+            var rows=new List<EccPage>();
+            for(int i=0;i<count;i++)
+            {
+                int at=i*24;
+                var row=new EccPage(Get(data,at),Get(data,at+4),Get(data,at+8),Get(data,at+12),Get(data,at+16),Get(data,at+20));
+                if(row.Page!=page+(uint)i||row.DataBitDifferences>g.Page*8||
+                    row.MaxA>row.CorrectedA||row.MaxB>row.CorrectedB)
+                {failed=true;throw new IOException("Invalid ECC evidence.");}
+                rows.Add(row);
+            }
+            return rows.AsReadOnly();
+        }
     }
     internal static void SelfTest()
     {
         if(Crc("123456789"u8)!=0xcbf43926)throw new Exception("Runtime CRC");
         byte[] hello=new byte[8];Put(hello,0,1);Put(hello,4,1);
         byte[] g=new byte[20];Put(g,0,536870912);Put(g,4,4096);Put(g,8,224);Put(g,12,262144);
-        using var source=new MemoryStream(Frame(1,0,1,hello).Concat(Frame(2,0,2,g)).Concat(Frame(3,0,3,new byte[4320])).Concat(Frame(4,0,4,new byte[]{1,0})).ToArray());
+        byte[] ecc=new byte[24];Put(ecc,0,7);Put(ecc,4,1);Put(ecc,8,2);Put(ecc,12,1);
+        using var source=new MemoryStream(Frame(1,0,1,hello).Concat(Frame(2,0,2,g)).Concat(Frame(3,0,3,new byte[4320])).Concat(Frame(4,0,4,new byte[]{1,0})).Concat(Frame(5,0,5,ecc)).ToArray());
         using var output=new MemoryStream();var session=new NandRuntimeProtocol(source,output,true);
         if(session.Connect().Oob!=224||!session.Simulation||session.Read(0,1).Length!=4320||!session.BadBlocks(0,2).SequenceEqual(new byte[]{1,0}))
             throw new Exception("Runtime handshake");
         void Reject(Action a){try{a();}catch(IOException){return;}throw new Exception("Invalid runtime accepted");}
+        if(session.Ecc(7,1).Single()!=new EccPage(7,1,2,1,0,0))throw new Exception("Runtime ECC evidence");
         Reject(()=>session.Read(131071,2));
+        Reject(()=>session.Ecc(131071,2));
+        byte[] wrong=(byte[])ecc.Clone();Put(wrong,0,8);
+        using var wrongSource=new MemoryStream(Frame(1,0,1,hello).Concat(Frame(2,0,2,g)).Concat(Frame(5,0,3,wrong)).ToArray());
+        using var wrongOutput=new MemoryStream();var wrongSession=new NandRuntimeProtocol(wrongSource,wrongOutput,true);
+        wrongSession.Connect();Reject(()=>wrongSession.Ecc(7,1));
+        long written=wrongOutput.Length;Reject(()=>wrongSession.Read(0,1));
+        if(wrongOutput.Length!=written)throw new Exception("Runtime failed session reused");
         using var fake=new MemoryStream(Frame(1,0,1,hello));Reject(()=>new NandRuntimeProtocol(fake,Stream.Null).Connect());
         byte[] corrupt=Frame(1,0,1,hello);corrupt[^1]^=1;
         using var broken=new MemoryStream(corrupt);var bad=new NandRuntimeProtocol(broken,Stream.Null,true);

@@ -167,6 +167,25 @@ static int read_pages(int fd,const struct mtd_info_user *g,uint64_t page,uint64_
     if(!result&&(fwrite(a,1,size,stdout)!=size||fflush(stdout)==EOF)){errno=EIO;result=-1;}
     free(a);return result;
 }
+/* Successful records only; any short/unstable/uncorrectable read aborts
+ * the complete request before its evidence is published. */
+static int ecc_evidence(int fd,const struct mtd_info_user *g,uint32_t page,uint32_t values[6])
+{
+    unsigned char raw_a[4352],raw_b[4352],a[4096],b[4096];
+    struct mtd_read_req_ecc_stats first={0},second={0};
+    size_t stride=g->writesize+g->oobsize;
+    memset(raw_a,0x55,stride);memset(raw_b,0xaa,stride);
+    memset(a,0x55,g->writesize);memset(b,0xaa,g->writesize);
+    if(check(fd,g)||raw_page(fd,g,page,raw_a)||raw_page(fd,g,page,raw_b)||check(fd,g))return -1;
+    if(memcmp(raw_a,raw_b,stride)){errno=EIO;return -1;}
+    if(read_page(fd,g,page,a,0,&first)||read_page(fd,g,page,b,0,&second)||check(fd,g))return -1;
+    if(memcmp(a,b,g->writesize)||first.max_bitflips>first.corrected_bitflips||
+       second.max_bitflips>second.corrected_bitflips){errno=EIO;return -1;}
+    values[0]=page;values[1]=(uint32_t)bitdiff(raw_a,a,g->writesize);
+    values[2]=first.corrected_bitflips;values[3]=first.max_bitflips;
+    values[4]=second.corrected_bitflips;values[5]=second.max_bitflips;
+    return 0;
+}
 #include "runtime-wire.h"
 static int map_blocks(int fd,const struct mtd_info_user *g)
 {

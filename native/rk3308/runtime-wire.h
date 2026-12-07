@@ -34,7 +34,7 @@ static int wire_serve(int fd,const struct mtd_info_user *initial,int simulated)
     if(!g||!geometry(g)){errno=EINVAL;return -1;}
     unsigned char *out=malloc(WIRE_MAX);
     if(!out){errno=ENOMEM;return -1;}
-    uint32_t previous=0;int result=-1;
+    uint32_t previous=0;int result=-1;unsigned phase=0;
     for(;;){
         unsigned char h[24],request[8];
         size_t got=fread(h,1,sizeof(h),stdin);
@@ -43,9 +43,12 @@ static int wire_serve(int fd,const struct mtd_info_user *initial,int simulated)
            wire_get(h+20)!=wire_crc(h,20)){errno=EPROTO;break;}
         uint32_t id=wire_get(h+8),len=wire_get(h+12);
         unsigned op=h[5],status=0;uint32_t size=0;
-        if(!id||id<=previous||len>sizeof(request)||
+        if(!id||previous==UINT32_MAX||id!=previous+1||len>sizeof(request)||
            fread(request,1,len,stdin)!=len||wire_get(h+16)!=wire_crc(request,len)){errno=EPROTO;break;}
         previous=id;
+        if((phase==0&&op!=1)||(phase==1&&op!=2)||(phase==2&&op<3)){
+            (void)wire_reply(op,2,id,NULL,0);errno=EPROTO;break;
+        }
         if(!simulated&&check(fd,g)){wire_reply(op,3,id,NULL,0);break;}
         if(op==1&&len==0){
             /* Synthetic sessions must never be accepted as real NAND. */
@@ -77,10 +80,22 @@ static int wire_serve(int fd,const struct mtd_info_user *initial,int simulated)
                     }
                 }
             }
+        }else if(op==5&&len==8){
+            uint32_t page=wire_get(request),count=wire_get(request+4);
+            if(!range(g,page,count))status=2;
+            else{
+                size=count*24u;
+                for(uint32_t i=0;i<count;i++){
+                    uint32_t values[6]={page+i,1,1,1,1,1};
+                    if(!simulated&&ecc_evidence(fd,g,page+i,values)){status=3;break;}
+                    for(unsigned k=0;k<6;k++)wire_put(out+i*24u+k*4u,values[k]);
+                }
+            }
         }else status=1;
         if(!simulated&&!status&&check(fd,g))status=3;
         if(wire_reply(op,status,id,out,status?0:size)){errno=EIO;break;}
-        if(status==3){errno=EIO;break;}
+        if(status){errno=status==3?EIO:EPROTO;break;}
+        if(phase<2)phase++;
     }
     free(out);return result;
 }

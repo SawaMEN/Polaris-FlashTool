@@ -14,6 +14,10 @@ try
     var data=session.Read(131040,32);
     if(data.Length!=32*4320||data.Where((b,i)=>b!=(byte)(131040+i)).Any())throw new Exception("Cross-language data");
     if(!session.BadBlocks(0,34).SequenceEqual(Enumerable.Range(0,34).Select(i=>(byte)(i%17==0?1:0))))throw new Exception("Cross-language bad blocks");
+    var ecc=session.Ecc(131040,32);
+    if(ecc.Count!=32||ecc.Where((row,i)=>row.Page!=131040u+(uint)i||row.DataBitDifferences!=1||
+        row.CorrectedA!=1||row.MaxA!=1||row.CorrectedB!=1||row.MaxB!=1).Any())
+        throw new Exception("Cross-language ECC evidence");
     p.StandardInput.Close();
     if(!p.WaitForExit(5000)||p.ExitCode!=0)throw new Exception("Agent exit");
     Console.WriteLine("C# / C runtime wire interoperability OK (synthetic only)");
