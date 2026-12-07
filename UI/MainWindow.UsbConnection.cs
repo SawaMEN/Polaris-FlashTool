@@ -63,6 +63,7 @@ internal sealed partial class MainWindow
     }
     async Task<IReadTransport> OpenReadTransport(string temp,ReadBackend? required=null,bool allowWrite=false,bool allowRamPatch=false)
     {
+        if(allowWrite&&ramRepairWriteLock)throw new IOException("Запись запрещена после экспериментальной RAM-модификации.");
         if(allowWrite&&suspectMemory)throw new IOException("Запись запрещена: обнаружен подозрительный заполнитель памяти.");
         if(allowWrite&&allowRamPatch)throw new IOException("Flash write and RAM patch sessions must remain separate.");
         // Only Instance, Service and Ready are needed for transport binding.

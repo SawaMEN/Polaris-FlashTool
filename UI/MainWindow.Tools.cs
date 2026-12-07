@@ -15,6 +15,9 @@ internal sealed partial class MainWindow
         CardActions(Card(setup,"Экспериментальный USBplug 2.11.143",
             "Создание отдельного файла для исследования лимита чтения. Не загружает Loader, не изменяет текущий сеанс и не разрешает запись NAND."))
             .Controls.Add(Make("Создать кандидат снятия 32 МиБ",ExportReadLimitCandidate));
+        CardActions(Card(setup,"Проверка чтения модифицированным Loader",
+            "Только PVCR 5001 / Rockusb. Контрольные чтения, холодный MaskROM и два полных прохода. Без записи NAND."))
+            .Controls.Add(ForModel(Make("Проверить снятие 32 МиБ и создать дамп",TestReadLimitCandidate)));
         var connectionTests=CardActions(Card(setup,"Проверка компонентов"));
         connectionTests.Controls.Add(Make("Отчёт USB-драйвера",InspectWindowsDriver));
         connectionTests.Controls.Add(Make("Проверить режим USB plug",DetectUsbMode));

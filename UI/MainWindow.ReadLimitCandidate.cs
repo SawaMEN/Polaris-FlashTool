@@ -1,0 +1,169 @@
+namespace PolarisFlashTool;
+
+internal sealed partial class MainWindow
+{
+    // Do not register this candidate as an original catalog Loader.
+    async Task TestReadLimitCandidate()
+    {
+        if(SelectedModel()!="PVCR 5001"||cliQuarantined||ramRepairWriteLock||donorWriteAttempted)
+            throw new IOException("Нужен новый сеанс PVCR 5001 без ранее начатой записи или RAM-эксперимента.");
+        if(localForumLoader==null)throw new IOException("Нет оригинального Loader 2.11.143.");
+        var candidate=await Task.Run(()=>{
+            using var f=File.OpenRead(localForumLoader);
+            if(f.Length!=LoaderCatalog.ForumCandidate.Bytes)throw new IOException("Размер оригинального Loader изменился.");
+            byte[] data=new byte[LoaderCatalog.ForumCandidate.Bytes];f.ReadExactly(data);
+            return ReadLimitLoaderCandidate.Build(data);
+        });
+        var nodes=await Task.Run(WindowsUsbInventory.ScanFast);
+        if(nodes.Count!=1||ReadTransportSelector.Select(nodes)!=ReadBackend.RockchipCli)
+            throw new IOException("Для этого эксперимента сначала подключите один PVCR 5001 через Rockusb и оригинальный 2.11.143.");
+        string root=AutomaticBackupRoot();Directory.CreateDirectory(root);
+        if(new DriveInfo(Path.GetPathRoot(root)!).AvailableFreeSpace<OperationLimits.CaptureSpace(950272L*512,false))
+            throw new IOException("Недостаточно места для двойного чтения.");
+        if(!Ask("Проверить экспериментальный Loader 2.11.143 с изменённым лимитом чтения? "+
+            "Сначала проверим текущие данные, затем потребуется холодный MaskROM. "+
+            "Программа передаст Loader только в RAM, не будет записывать NAND и не будет перезагружать робот. "+
+            "Работоспособность кандидата на плате ещё не доказана. Продолжить?"))return;
+        automaticConnection.Checked=false;
+        string dir=Path.Combine(root,"PVCR-5001-read-limit-experiment-"+Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(dir);
+        string temp=Path.Combine(dir,"transport-temp");Directory.CreateDirectory(temp);
+        string journal=Path.Combine(dir,"capture.txt");
+        void Log(string text){File.AppendAllText(journal,text+"\r\n");Append(text+"\r\n");}
+        string file=Path.Combine(dir,"read-limit480M-RAM-EXPERIMENT.bin");
+        using(var f=new FileStream(file,FileMode.CreateNew,FileAccess.Write,FileShare.None))
+        {await f.WriteAsync(candidate.Bytes);f.Flush(true);}
+        Log("EXPERIMENTAL READ ONLY; candidate SHA256 "+candidate.Sha256+
+            "; current NAND contents, not original pre-flash firmware.");
+        RecoveryIdentity before;
+        byte[][] low;
+        uint[] lowAddresses=[0,8192];
+        uint[] highAddresses=[65536,0x49000,950208];
+        stopRead.Enabled=true;
+        try
+        {
+            using(var old=await OpenReadTransport(temp,ReadBackend.RockchipCli))
+            {
+                before=await old.Identity();
+                if(!CliBootState.DonorIdentity(LoaderCatalog.ForumCandidate,before))
+                    throw new IOException("Исходный профиль 2.11.143 не подтверждён.");
+                low=new byte[lowAddresses.Length][];
+                for(int i=0;i<lowAddresses.Length;i++)
+                {
+                    low[i]=await old.Read(lowAddresses[i],64);
+                    var repeat=await old.Read(lowAddresses[i],64);
+                    if(low[i].Length!=32768||!low[i].AsSpan().SequenceEqual(repeat)||ReadComparison.CcSectors(low[i])>0||
+                        low[i].AsSpan().IndexOfAnyExcept(low[i][0])<0)
+                        throw new IOException("Исходное чтение не подтверждено.");
+                }
+                if(low[0].AsSpan().SequenceEqual(low[1]))throw new IOException("Исходные адреса не различаются.");
+                foreach(uint address in highAddresses)
+                {
+                    byte[] a=await old.Read(address,64),b=await old.Read(address,64);
+                    if(a.Length!=32768||!a.AsSpan().SequenceEqual(b)||ReadComparison.CcSectors(a)!=64)
+                        throw new IOException("Исходное ограничение не подтверждено на LBA "+address+".");
+                }
+                if(!DeviceDiagnostic.Same(before,await old.Identity()))throw new IOException("Исходная USB-цель изменилась.");
+            }
+            Log("BASELINE OK: two distinct low ranges; three repeatable CC ranges above boundary");
+            if(readStopRequested)throw new OperationCanceledException();
+            if(!Ask("Полностью отключите USB, аккумулятор и внешнее питание этой платы. Оставьте её отключённой и нажмите «Да»."))return;
+            if((await Task.Run(WindowsUsbInventory.ScanFast)).Count!=0)
+                throw new IOException("Отключение RK3308 не подтверждено.");
+            InvalidateUsb();confirmed.Checked=false;
+            loadedRamChoice=null;loadedRamNode=null;loadedRamUsbPlug=false;displayedRamChoice=null;displayedRamNode=null;
+            if(!Ask("Подключите ту же плату через SW3 в исходном MaskROM, к тому же USB-порту с Rockusb. Нажмите «Да» после обнаружения Windows."))return;
+            var fresh=await StableUsbNodes();
+            if(fresh.Count!=1||ReadTransportSelector.Select(fresh)!=ReadBackend.RockchipCli)
+                throw new IOException("Нужен Rockusb в исходном MaskROM.");
+            await Identify();
+            if(usbMode!="MaskROM"||cliUsbPlugCandidate||location!=before.Location)
+                throw new IOException("Свежий MaskROM или прежний USB LocationID не подтверждён.");
+            ReadTransportSelector.CheckNode(fresh[0],await Task.Run(WindowsUsbInventory.ScanFast));
+            if(readStopRequested)throw new OperationCanceledException();
+            using(var source=new FileStream(file,FileMode.Open,FileAccess.Read,FileShare.Read))
+            {
+                var plan=RamBootPlan.Read(source);
+                if(!plan.Sha256.Equals(candidate.Sha256,StringComparison.OrdinalIgnoreCase))
+                    throw new IOException("Экспериментальный файл изменился.");
+                // Lock all existing recovery paths for this application lifetime
+                // before transmission. Never record the candidate as stock.
+                ramRepairWriteLock=true;suspectMemory=true;autoRamAttempted=true;
+                Log("RAM TRANSFER START; NO NAND WRITE AUTHORITY");
+                var outcome=CliBootState.DownloadResult(await Run(Target("db",file)));
+                if(outcome=="skip")throw new IOException("CLI пропустил передачу; результат не подтверждён.");
+                Log("RAM TRANSFER ACK; no automatic retry");
+            }
+            InvalidateUsb();
+            var after=await StableUsbNodes();
+            if(ReadTransportSelector.Select(after)!=ReadBackend.RockchipCli)
+                throw new IOException("После загрузки изменился транспорт.");
+            await Identify();
+            if(location!=before.Location||!CliBootState.CanRead(usbMode,cliUsbPlugCandidate))
+                throw new IOException("Новый USB plug не подтверждён.");
+            using var session=await OpenReadTransport(temp,ReadBackend.RockchipCli);
+            var initial=await session.Identity();
+            async Task Check()
+            {
+                if(!DeviceDiagnostic.Same(before,await session.Identity()))
+                    throw new IOException("Идентичность NAND изменилась.");
+            }
+            if(!DeviceDiagnostic.Same(before,initial))throw new IOException("Новый Loader вернул другой аппаратный профиль.");
+            var samples=new List<byte[]>(low);
+            for(int i=0;i<lowAddresses.Length;i++)
+            {
+                byte[] a=await session.Read(lowAddresses[i],64),b=await session.Read(lowAddresses[i],64);
+                if(!a.AsSpan().SequenceEqual(low[i])||!b.AsSpan().SequenceEqual(low[i]))
+                    throw new IOException("Данные ниже границы изменились.");
+            }
+            foreach(uint address in highAddresses)
+            {
+                byte[] a=await session.Read(address,64),b=await session.Read(address,64);
+                if(a.Length!=32768||!a.AsSpan().SequenceEqual(b)||ReadComparison.CcSectors(a)>0)
+                    throw new IOException("Ограничение или нестабильность сохраняется на LBA "+address+".");
+                if(samples.Any(x=>x.AsSpan().SequenceEqual(a)))
+                    throw new IOException("Одинаковые выборки разных адресов: возможна неверная адресация.");
+                samples.Add(a);Log("HIGH READ MATCH LBA "+address+" SHA256 "+DeviceDiagnostic.Digest(a));
+            }
+            // At least one informative high sample is required; erased space
+            // may otherwise look like repeatable successful reading.
+            if(samples.Skip(low.Length).All(x=>x.AsSpan().IndexOfAnyExcept(x[0])<0))
+                throw new IOException("Все верхние выборки однородны; чтение не доказано.");
+            await Check();Log("PROBES PASS; starting two independent full logical reads");
+            void Progress(int phase,uint done,uint total)
+            {
+                ulong all=(ulong)total*2,completed=(ulong)(phase-1)*total+done;
+                operationProgress.Style=ProgressBarStyle.Continuous;operationProgress.Value=(int)(completed*100/all);
+                status.Text=$"Чтение {phase}/2: {completed:N0}/{all:N0}; осталось {all-completed:N0} сект.";
+            }
+            NativeCaptureResult result;
+            string mapPath=Path.Combine(dir,"logical-read-map.csv");
+            using(var stream=new FileStream(mapPath+".partial",FileMode.CreateNew,FileAccess.Write,FileShare.None))
+            using(var map=new StreamWriter(stream))
+            {
+                result=await NativeCapture.RunAsync(dir,initial.Capacity,session.ChunkSectors,session.Read,Check,
+                    ()=>readStopRequested,Progress,Log,map);
+                map.Flush();stream.Flush(true);
+            }
+            File.Move(mapPath+".partial",mapPath);
+            // No normal backup manifest: do not confer recovery/write authority.
+            File.Move(Path.Combine(dir,"full-dump.img"),Path.Combine(dir,"experimental-read-limit-verified.img"));
+            Log("EXPERIMENTAL CAPTURE VERIFIED; bytes="+result.Bytes+"; SHA256="+result.Sha256+
+                "; no recovery authority");
+            SetOutcome("Полное двойное чтение подтверждено. Экспериментальный дамп сохранён.");
+        }
+        catch
+        {
+            string final=Path.Combine(dir,"full-dump.img");
+            if(File.Exists(final)&&!File.Exists(final+".partial"))File.Move(final,final+".partial");
+            Log("EXPERIMENT STOPPED; no automatic retry, no NAND write, no reboot");
+            throw;
+        }
+        finally
+        {
+            stopRead.Enabled=false;InvalidateUsb();confirmed.Checked=false;
+            operationProgress.Value=0;operationProgress.Style=ProgressBarStyle.Blocks;
+            Append("Файлы эксперимента: "+dir+"\r\nДля обычной работы после передачи кандидата необходим холодный MaskROM и новый запуск программы.\r\n");
+        }
+    }
+}
