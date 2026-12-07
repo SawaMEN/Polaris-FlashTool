@@ -138,7 +138,10 @@ def audit(usb471,usb472,ddr,bl31,uboot,config):
     cfg=RK["read"](config,1024*1024).decode()
     fitaddr=[x.split("=",1)[1] for x in cfg.splitlines() if x.startswith("CONFIG_SPL_LOAD_FIT_ADDRESS=")]
     need(len(fitaddr)==1,"Missing reference FIT staging address")
-    addr=int(fitaddr[0],0);fitend=addr+len(usb472)-start
+    addr=int(fitaddr[0],0);fitbytes=len(usb472)-start
+    need(40<=fitbytes<=32*1024*1024 and 0<addr<2**64-fitbytes,
+         "Reference FIT staging size/address invalid")
+    fitend=addr+fitbytes
     ranges=[(r["name"],r["load"],r["load"]+r["memsz"]) for r in records if r["load"] is not None and "memsz" in r]
     collisions=[]
     for i,(name,a,b) in enumerate(ranges):
@@ -149,7 +152,7 @@ def audit(usb471,usb472,ddr,bl31,uboot,config):
                 boot_allowed=False,hardware_qualified=False,usb471=dict(bytes=len(usb471),sha256=sha(usb471)),
                 usb472=dict(bytes=len(usb472),sha256=sha(usb472)),spl_prefix_bytes=start,
                 fit_header_bytes=total,fit_default=default,images=records,
-                reference_fit_staging=[addr,fitend],linked_range_collisions=collisions,
+                reference_fit_staging=[addr,fitend],fit_staging_bytes=fitbytes,linked_range_collisions=collisions,
                 note="Static addresses only. BSS/relocation/stack/reserved RAM and board wiring still unqualified. No binary published.")
 
 def selftest():

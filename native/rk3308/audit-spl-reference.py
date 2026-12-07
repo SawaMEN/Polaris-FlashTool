@@ -81,6 +81,16 @@ def remove_generic_ram_loader(text):
         raise ValueError('Generic RAM module build anchor changed')
     return text.replace(anchor,'# Research reference: only Rockchip ramboot_load_image is linked.')
 
+# Exact pinned source replacement. No patch if upstream drifts.
+ROCKCHIP_RAM_OLD = "static ulong ramboot_load_read(struct spl_load_info *load, ulong sector,\n\t\t\t       ulong count, void *buf)\n{\n\tulong addr = IF_ENABLED_INT(CONFIG_SPL_LOAD_FIT,\n\t\t\t\t    CONFIG_SPL_LOAD_FIT_ADDRESS);\n\n\tmemcpy(buf, map_sysmem(addr + sector, 0), count);\n\treturn count;\n}\n\nstatic int ramboot_load_image(struct spl_image_info *spl_image,\n\t\t\t      struct spl_boot_device *bootdev)\n{\n\tstruct legacy_img_hdr *header;\n\tulong addr = IF_ENABLED_INT(CONFIG_SPL_LOAD_FIT,\n\t\t\t\t    CONFIG_SPL_LOAD_FIT_ADDRESS);\n\tulong image_pos = binman_sym(ulong, payload, image_pos);\n\tulong size = binman_sym(ulong, payload, size);\n\n\tif (addr == CFG_SYS_SDRAM_BASE || addr == CONFIG_SPL_TEXT_BASE)\n\t\treturn -ENODEV;\n\n\tif (image_pos != BINMAN_SYM_MISSING && size != BINMAN_SYM_MISSING) {\n\t\theader = map_sysmem(image_pos, 0);\n\t\tif (image_get_magic(header) == FDT_MAGIC) {\n\t\t\tmemmove(map_sysmem(addr, 0), header, size);\n\t\t\tmemset(header, 0, sizeof(*header));\n\t\t}\n\t}\n\n\theader = map_sysmem(addr, 0);\n\tif (image_get_magic(header) == FDT_MAGIC) {\n\t\tstruct spl_load_info load;\n\n\t\tspl_load_init(&load, ramboot_load_read, NULL, 1);\n\t\treturn spl_load_simple_fit(spl_image, &load, 0, header);\n\t}\n\n\treturn -ENODEV;\n}\n\n"
+ROCKCHIP_RAM_NEW = "/* Compile-only reference: reads must remain within the binman FIT payload.\n * This bounds the source, not the FIT destination addresses or board RAM. */\nstruct polaris_fit_window {\n\tulong address;\n\tulong size;\n};\n\nstatic ulong ramboot_load_read(struct spl_load_info *load, ulong sector,\n\t\t\t       ulong count, void *buf)\n{\n\tconst struct polaris_fit_window *window = load->priv;\n\n\tif (!window || sector > window->size || count > window->size - sector)\n\t\treturn 0;\n\tif (!count)\n\t\treturn 0;\n\tmemcpy(buf, map_sysmem(window->address + sector, count), count);\n\treturn count;\n}\n\nstatic int ramboot_load_image(struct spl_image_info *spl_image,\n\t\t\t      struct spl_boot_device *bootdev)\n{\n\tulong addr = IF_ENABLED_INT(CONFIG_SPL_LOAD_FIT,\n\t\t\t\t    CONFIG_SPL_LOAD_FIT_ADDRESS);\n\tulong image_pos = binman_sym(ulong, payload, image_pos);\n\tulong size = binman_sym(ulong, payload, size);\n\tconst void *header;\n\tstruct polaris_fit_window window = { addr, size };\n\tstruct spl_load_info load;\n\n\tif (addr == CFG_SYS_SDRAM_BASE || addr == CONFIG_SPL_TEXT_BASE)\n\t\treturn -ENODEV;\n\n\t/* No fallback to a pre-existing, unbounded FIT at the staging address. */\n\tif (image_pos == BINMAN_SYM_MISSING || size == BINMAN_SYM_MISSING ||\n\t    size < sizeof(struct fdt_header) || size > 32UL * 1024 * 1024 ||\n\t    image_pos > ~0UL - size || addr > ~0UL - size)\n\t\treturn -EINVAL;\n\tif (image_pos < addr + size && addr < image_pos + size)\n\t\treturn -EINVAL;\n\n\theader = map_sysmem(image_pos, size);\n\tif (fdt_check_header(header) || fdt_totalsize(header) > size ||\n\t    fdt_totalsize(header) < sizeof(struct fdt_header))\n\t\treturn -EINVAL;\n\n\tmemmove(map_sysmem(addr, size), header, size);\n\theader = map_sysmem(addr, size);\n\tspl_load_init(&load, ramboot_load_read, &window, 1);\n\treturn spl_load_simple_fit(spl_image, &load, 0, (void *)header);\n}\n\n"
+
+def bound_rockchip_fit(text):
+    if text.count(ROCKCHIP_RAM_OLD)!=1 or text.count('#include <image.h>')!=1:
+        raise ValueError('Rockchip FIT reader source changed')
+    return text.replace(ROCKCHIP_RAM_OLD, ROCKCHIP_RAM_NEW).replace(
+        '#include <image.h>', '#include <image.h>\n#include <linux/libfdt.h>\n#include <errno.h>')
+
 def audit_core(text):
     # Verify the boot list is preinitialized to NONE and the search
     # terminates at the first NONE. Preserve the upstream fatal path.
@@ -125,6 +135,15 @@ def selftest():
     try:symbols('00000000 T board_boot_order')
     except ValueError:pass
     else:raise AssertionError('missing RAM loader accepted')
+    fixture='#include <image.h>\n'+ROCKCHIP_RAM_OLD
+    bounded=bound_rockchip_fit(fixture)
+    assert 'count > window->size - sector' in bounded
+    assert 'fdt_check_header(header)' in bounded
+    assert 'image_pos < addr + size && addr < image_pos + size' in bounded
+    assert 'spl_load_init(&load, ramboot_load_read, &window, 1)' in bounded
+    try:bound_rockchip_fit(bounded)
+    except ValueError:pass
+    else:raise AssertionError('duplicate bounded FIT patch accepted')
     print('SPL reference audit self-test passed')
 
 def main():
@@ -150,6 +169,7 @@ def main():
         rockchip=a.patch_source/'arch/arm/mach-rockchip/spl.c'
         if 'SPL_LOAD_IMAGE_METHOD("RAM", 0, BOOT_DEVICE_RAM, ramboot_load_image);' not in rockchip.read_text():
             raise ValueError('Rockchip RAM registration changed')
+        rockchip.write_text(bound_rockchip_fit(rockchip.read_text()))
         path=a.patch_source/'arch/arm/mach-rockchip/spl-boot-order.c'
         path.write_text(patch(path.read_text()))
     if a.symbols:symbols(a.symbols.read_text())
