@@ -66,3 +66,6 @@ python3 "$here/audit-usb-reference.py" \
     --ddr "$ddr" --bl31 "$bl31" --uboot "$build/u-boot-nodtb.bin" --config "$build/.config" \
     > "$out/usb-reference-evidence.json"
 cat "$out/usb-reference-evidence.json"
+python3 "$here/inspect-ddr-handoff.py" --catalog "$here/../../loaders" --rkbin "$rkbin" \
+    --usb471 "$package/u-boot-rockchip-usb471.bin" > "$out/ddr-handoff-evidence.json"
+python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); print("DDR provenance:",[(x["loader"],x["state"],x.get("pinned_ddr_matches",[])) for x in d["loaders"]])' "$out/ddr-handoff-evidence.json"

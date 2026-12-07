@@ -5,6 +5,7 @@ on:
       - 'native/rk3308/*spl-reference*'
       - 'native/rk3308/inspect-rkbin.py'
       - 'native/rk3308/audit-usb-reference.py'
+      - 'native/rk3308/inspect-ddr-handoff.py'
       - 'native/rk3308/inspect-boot-chain.py'
       - 'loaders/**'
       - '.github/workflows/rk3308-spl-reference.yml'
@@ -30,7 +31,7 @@ jobs:
           git -C "$RUNNER_TEMP/rkbin" config remote.origin.partialclonefilter blob:none
           git -C "$RUNNER_TEMP/rkbin" fetch --depth=1 --filter=blob:none origin "$revision"
           git -C "$RUNNER_TEMP/rkbin" sparse-checkout init --no-cone
-          git -C "$RUNNER_TEMP/rkbin" sparse-checkout set --no-cone /RKBOOT/RK3308MINIALL.ini /RKTRUST/RK3308TRUST.ini /bin/rk33/rk3308_ddr_589MHz_uart2_m1_v2.11.bin /bin/rk33/rk3308_usbplug_v1.46.bin /bin/rk33/rk3308_miniloader_v1.43.bin /bin/rk33/rk3308_bl31_v2.28.elf
+          git -C "$RUNNER_TEMP/rkbin" sparse-checkout set --no-cone /RKBOOT/RK3308MINIALL.ini /RKTRUST/RK3308TRUST.ini /bin/rk33/rk3308_ddr_393MHz_uart2_m1_v2.11.bin /bin/rk33/rk3308_ddr_393MHz_uart4_m0_v2.11.bin /bin/rk33/rk3308_ddr_451MHz_uart2_m1_v2.11.bin /bin/rk33/rk3308_ddr_451MHz_uart4_m0_v2.11.bin /bin/rk33/rk3308_ddr_589MHz_uart2_m1_v2.11.bin /bin/rk33/rk3308_ddr_589MHz_uart4_m0_v2.11.bin /bin/rk33/rk3308_usbplug_v1.46.bin /bin/rk33/rk3308_miniloader_v1.43.bin /bin/rk33/rk3308_bl31_v2.28.elf
           git -C "$RUNNER_TEMP/rkbin" checkout --detach FETCH_HEAD
           test "$(git -C "$RUNNER_TEMP/rkbin" rev-parse HEAD)" = "$revision"
       - name: Audit and compile reference ELF targets
@@ -38,6 +39,7 @@ jobs:
           python3 native/rk3308/audit-spl-reference.py --self-test
           python3 native/rk3308/inspect-rkbin.py --self-test
           python3 native/rk3308/audit-usb-reference.py --self-test
+          python3 native/rk3308/inspect-ddr-handoff.py --self-test
           bash native/rk3308/build-spl-reference.sh out/spl-reference "$RUNNER_TEMP/rkbin"
       - name: Publish audit evidence only
         if: success()
