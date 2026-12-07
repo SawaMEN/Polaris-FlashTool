@@ -70,3 +70,19 @@ cat "$out/usb-reference-evidence.json"
 python3 "$here/inspect-ddr-handoff.py" --catalog "$here/../../loaders" --rkbin "$rkbin" \
     --usb471 "$package/u-boot-rockchip-usb471.bin" > "$out/ddr-handoff-evidence.json"
 python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); print("DDR provenance:",[(x["loader"],x["state"],x.get("pinned_ddr_matches",[])) for x in d["loaders"]])' "$out/ddr-handoff-evidence.json"
+
+
+# Separate halt-only diagnostic ELF. Build after all reference package checks.
+# Do not repack the diagnostic ELF, publish it, or reuse the reference USB files.
+python3 "$here/preboot-spl-reference.py" --self-test
+python3 "$here/preboot-spl-reference.py" --patch-source "$src"
+make -C "$src" O="$build" -j"$(nproc)" spl/u-boot-spl
+aarch64-linux-gnu-nm "$build/spl/u-boot-spl" > "$work/preboot-symbols.txt"
+grep -Eq ' [Tt] polaris_preboot_report$' "$work/preboot-symbols.txt"
+aarch64-linux-gnu-objdump -d --disassemble=polaris_preboot_report "$build/spl/u-boot-spl" > "$out/preboot-disassembly.txt"
+grep -qi 'mrs.*currentel' "$out/preboot-disassembly.txt"
+grep -qi 'mrs.*cntfrq_el0' "$out/preboot-disassembly.txt"
+aarch64-linux-gnu-readelf -h "$build/spl/u-boot-spl" > "$out/preboot-elf-header.txt"
+sha256sum "$build/spl/u-boot-spl" | sed "s|$build/||" > "$out/preboot-elf-SHA256SUMS"
+git -C "$src" diff > "$out/preboot-source.patch"
+printf '%s\n' 'Halt-only reference ELF compiled; no hardware execution or boot authority.' > "$out/preboot-status.txt"
