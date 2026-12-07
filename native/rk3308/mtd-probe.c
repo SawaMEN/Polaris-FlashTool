@@ -11,6 +11,9 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/ioctl.h>
+#include <sys/sysinfo.h>
+#include <sys/vfs.h>
+#include <linux/magic.h>
 #include <sys/stat.h>
 #include <sys/sysmacros.h>
 #include <unistd.h>
@@ -227,11 +230,16 @@ static int selftest(void)
     g.oobsize=224;g.size=486539264;if(geometry(&g))return 1;
     if(open_readonly("/dev/null")>=0||open_readonly("/dev/mtd0")>=0||
        open_readonly("/dev/mtd0ro/../mtd1ro")>=0)return 1;
+    if(memory_selftest())return 1;
     puts("self-test OK (no hardware)");return 0;
 }
 int main(int argc,char **argv)
 {
     if(argc==2&&!strcmp(argv[1],"--self-test")) return selftest();
+    if(argc==2&&!strcmp(argv[1],"memory")){
+        unsigned char out[MEMORY_BYTES];memory_evidence(out,0);
+        return fwrite(out,1,sizeof(out),stdout)==sizeof(out)&&fflush(stdout)!=EOF?0:1;
+    }
     if(argc==2&&!strcmp(argv[1],"serve-test"))return wire_serve(-1,NULL,1);
     int simple=argc==3&&(!strcmp(argv[1],"probe")||!strcmp(argv[1],"map")||!strcmp(argv[1],"serve"));
     int ranged=argc==5&&(!strcmp(argv[1],"read")||!strcmp(argv[1],"ecc"));

@@ -18,6 +18,66 @@ static uint32_t wire_crc(const unsigned char *p,size_t n)
     }
     return ~c;
 }
+/* Read-only Linux-visible RAM evidence, not physical DDR or free RAM. */
+#define MEMORY_BANKS 16u
+#define MEMORY_BYTES (16u+MEMORY_BANKS*16u)
+static void wire_put64(unsigned char *p,uint64_t v)
+{
+    wire_put(p,(uint32_t)v);wire_put(p+4,(uint32_t)(v>>32));
+}
+static int memory_parse(FILE *f,unsigned char *out)
+{
+    char line[512];unsigned n=0,lines=0;uint64_t last=0;
+    while(fgets(line,sizeof(line),f)){
+        if(++lines>4096||!strchr(line,'\n'))return -1;
+        if(line[0]==' '||line[0]=='\t')continue; /* child resources, not banks */
+        uint64_t a,b;int at=0;
+        if(sscanf(line,"%" SCNx64 "-%" SCNx64 " : %n",&a,&b,&at)!=2||!at)continue;
+        if(strcmp(line+at,"System RAM\n"))continue;
+        if(b<a||b==UINT64_MAX||(!a&&!b)||a<last||n>=MEMORY_BANKS||
+           a%4096||(b+1)%4096)return -1;
+        wire_put64(out+16+n*16,a);wire_put64(out+24+n*16,b-a+1);
+        last=b+1;n++;
+    }
+    if(ferror(f)||!n)return -1;
+    wire_put(out+4,n);return 0;
+}
+static void memory_evidence(unsigned char *out,int simulated)
+{
+    memset(out,0,MEMORY_BYTES);
+    if(simulated){
+        wire_put(out,1);wire_put(out+4,1);wire_put64(out+8,UINT64_C(100663296));
+        wire_put64(out+16,UINT64_C(0x40000000));wire_put64(out+24,UINT64_C(134217728));return;
+    }
+    struct sysinfo info;
+    if(!sysinfo(&info)&&info.mem_unit&&info.totalram&&
+       (uint64_t)info.totalram<=UINT64_MAX/info.mem_unit)
+        wire_put64(out+8,(uint64_t)info.totalram*info.mem_unit);
+    struct statfs fs;
+    if(statfs("/proc",&fs)||fs.f_type!=PROC_SUPER_MAGIC)return;
+    FILE *f=fopen("/proc/iomem","re");
+    if(!f)return;
+    int result=memory_parse(f,out);
+    if(fclose(f)||result){
+        memset(out+16,0,MEMORY_BANKS*16u);wire_put(out+4,0);return;
+    }
+    wire_put(out,1);
+}
+static int memory_selftest(void)
+{
+    unsigned char out[MEMORY_BYTES]={0};
+    char fixture[]="40000000-47ffffff : System RAM\n  40008000-40100000 : Kernel code\n50000000-50ffffff : System RAM\n";
+    FILE *f=fmemopen(fixture,sizeof(fixture)-1,"r");
+    if(!f)return 1;
+    int result=memory_parse(f,out);fclose(f);
+    if(result||wire_get(out+4)!=2||wire_get(out+16)!=0x40000000||
+       wire_get(out+24)!=0x08000000)return 1;
+    char masked[]="00000000-00000000 : System RAM\n";
+    f=fmemopen(masked,sizeof(masked)-1,"r");
+    if(!f)return 1;
+    result=memory_parse(f,out);fclose(f);
+    return result==0;
+}
 /* Header: magic[4], version, opcode, status, reserved, request_id,
  * payload_length, payload_crc32, header_crc32 over first 20 bytes. */
 static int wire_reply(unsigned op,unsigned status,uint32_t id,const unsigned char *data,uint32_t len)
@@ -52,7 +112,7 @@ static int wire_serve(int fd,const struct mtd_info_user *initial,int simulated)
         if(!simulated&&check(fd,g)){wire_reply(op,3,id,NULL,0);break;}
         if(op==1&&len==0){
             /* Synthetic sessions must never be accepted as real NAND. */
-            wire_put(out,1);wire_put(out+4,simulated?1:0);size=8;
+            wire_put(out,2);wire_put(out+4,simulated?1:0);size=8;
         }else if(op==2&&len==0){
             wire_put(out,g->size);wire_put(out+4,g->writesize);wire_put(out+8,g->oobsize);
             wire_put(out+12,g->erasesize);wire_put(out+16,g->flags);size=20;
@@ -91,6 +151,8 @@ static int wire_serve(int fd,const struct mtd_info_user *initial,int simulated)
                     for(unsigned k=0;k<6;k++)wire_put(out+i*24u+k*4u,values[k]);
                 }
             }
+        }else if(op==6&&len==0){
+            memory_evidence(out,simulated);size=MEMORY_BYTES;
         }else status=1;
         if(!simulated&&!status&&check(fd,g))status=3;
         if(wire_reply(op,status,id,out,status?0:size)){errno=EIO;break;}

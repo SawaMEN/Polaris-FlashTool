@@ -14,7 +14,7 @@ def run(data):
 
 hello=frame(1,1)
 geometry=frame(2,2)
-prefix=frame(1,1,struct.pack('<II',1,1))+frame(2,2,struct.pack('<IIIII',536870912,4096,224,262144,0))
+prefix=frame(1,1,struct.pack('<II',2,1))+frame(2,2,struct.pack('<IIIII',536870912,4096,224,262144,0))
 for request in [hello[:5],hello[:-1],hello[:20]+b'xxxx',frame(1,2),frame(1,1,status=1),frame(1,1,reserved=1),frame(1,1,b'123456789')]:
     p=run(request)
     assert p.returncode!=0 and not p.stdout
@@ -27,4 +27,9 @@ p=run(hello+geometry+frame(3,4,struct.pack('<II',0,1)))
 assert p.returncode!=0 and p.stdout==prefix
 p=run(hello+geometry+frame(5,3,struct.pack('<II',7,1)))
 assert p.returncode==0 and p.stdout==prefix+frame(5,3,struct.pack('<IIIIII',7,1,1,1,1,1))
-print('PRK1 strict parser and ECC tests passed')
+p=run(hello+geometry+frame(6,3))
+expected=struct.pack('<IIQQQ',1,1,100663296,0x40000000,134217728)+bytes(240)
+assert p.returncode==0 and p.stdout==prefix+frame(6,3,expected)
+p=run(hello+geometry+frame(6,3,b'x'))
+assert p.returncode!=0 and p.stdout==prefix+frame(6,3,status=1)
+print('PRK1 strict parser, memory and ECC tests passed')

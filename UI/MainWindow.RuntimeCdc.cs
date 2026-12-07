@@ -38,14 +38,17 @@ internal sealed partial class MainWindow
                 Check();port.BeginRequest();
                 var session=new NandRuntimeProtocol(port,port);
                 var geometry=session.Connect();
-                Check();port.BeginRequest();var blocks=session.BadBlocks(0,16);
+                Check();
+                NandRuntimeProtocol.MemoryEvidence? memory=null;
+                if(session.SupportsMemory){port.BeginRequest();memory=session.Memory();Check();}
+                port.BeginRequest();var blocks=session.BadBlocks(0,16);
                 Check();port.BeginRequest();var raw=session.Read(0,1);
                 Check();port.BeginRequest();var ecc=session.Ecc(0,1);
                 Check();
-                return new{schema=1,utc=DateTime.UtcNow,port=node.Port,geometry,
+                return new{schema=1,utc=DateTime.UtcNow,port=node.Port,geometry,memory,
                     badBlocks=blocks.Select((b,i)=>new{block=i,bad=b!=0}).ToArray(),
                     samplePage=0,sampleBytes=raw.Length,sampleSha256=DeviceDiagnostic.Digest(raw),ecc,
-                    scope="Read-only bounded samples from unqualified runtime. Not full physical NAND, identity or boot proof."};
+                    scope="Read-only bounded samples and Linux-visible memory from unqualified runtime. Not physical DDR, free RAM, full NAND, identity or boot proof."};
             });
             string dest=Path.Combine(ReportsRoot(),"runtime-cdc-"+DateTime.Now.ToString("yyyyMMdd-HHmmss")+"-"+Guid.NewGuid().ToString("N")[..8]+".json");
             using(var f=new FileStream(dest+".partial",FileMode.CreateNew,FileAccess.Write,FileShare.None))

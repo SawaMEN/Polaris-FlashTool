@@ -8,6 +8,8 @@ internal sealed class NandRuntimeProtocol(Stream input,Stream output,bool allowS
     const int MaxPayload=32*4352;
     uint id;bool failed,ready;
     readonly object gate=new();
+    uint version;
+    internal bool SupportsMemory=>version==2;
     internal bool Simulation {get;private set;}
     internal sealed record Geometry(uint Bytes,uint Page,uint Oob,uint Erase,uint Flags);
     Geometry? geometry;
@@ -56,7 +58,8 @@ internal sealed class NandRuntimeProtocol(Stream input,Stream output,bool allowS
         try
         {
             byte[] hello=Exchange(1,[],8);uint mode=Get(hello,4);
-            if(Get(hello,0)!=1||mode>1||mode==1&&!allowSimulation)throw new IOException("Unapproved or simulated runtime.");
+            version=Get(hello,0);
+            if(version is not (1 or 2)||mode>1||mode==1&&!allowSimulation)throw new IOException("Unapproved or simulated runtime.");
             Simulation=mode==1;byte[] g=Exchange(2,[],20);
             var value=new Geometry(Get(g,0),Get(g,4),Get(g,8),Get(g,12),Get(g,16));
             if(value.Bytes!=536870912||value.Page!=4096||value.Oob is not (224 or 256)||value.Erase!=262144)
@@ -106,6 +109,36 @@ internal sealed class NandRuntimeProtocol(Stream input,Stream output,bool allowS
                 rows.Add(row);
             }
             return rows.AsReadOnly();
+        }
+    }
+    internal sealed record MemoryBank(ulong Start,ulong Bytes);
+    internal sealed record MemoryEvidence(bool MapAvailable,ulong LinuxVisibleBytes,IReadOnlyList<MemoryBank> Banks,bool PhysicalDdrVerified);
+    internal MemoryEvidence Memory()
+    {
+        lock(gate)
+        {
+            if(!ready||failed||!SupportsMemory)throw new IOException("Memory evidence unavailable for this runtime.");
+            byte[] data=Exchange(6,[],272);
+            uint available=Get(data,0),count=Get(data,4);
+            ulong total=BinaryPrimitives.ReadUInt64LittleEndian(data.AsSpan(8));
+            var banks=new List<MemoryBank>();
+            ulong end=0;
+            if(available>1||count>16||(available==0)!=(count==0))
+            {failed=true;throw new IOException("Invalid memory evidence header.");}
+            for(int i=0;i<16;i++)
+            {
+                ulong start=BinaryPrimitives.ReadUInt64LittleEndian(data.AsSpan(16+i*16));
+                ulong size=BinaryPrimitives.ReadUInt64LittleEndian(data.AsSpan(24+i*16));
+                if(i>=count)
+                {
+                    if(start!=0||size!=0){failed=true;throw new IOException("Invalid unused memory record.");}
+                    continue;
+                }
+                if(size==0||start>ulong.MaxValue-size||start<end||(start&4095)!=0||(size&4095)!=0)
+                {failed=true;throw new IOException("Invalid memory bank.");}
+                end=start+size;banks.Add(new(start,size));
+            }
+            return new(available==1,total,banks.AsReadOnly(),false);
         }
     }
     internal static void SelfTest()
