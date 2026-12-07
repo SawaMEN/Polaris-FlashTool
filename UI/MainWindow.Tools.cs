@@ -17,6 +17,7 @@ internal sealed partial class MainWindow
         connectionTests.Controls.Add(Make("Проверить режим USB plug",DetectUsbMode));
         connectionTests.Controls.Add(Make("Проверить компоненты программы",CheckRuntime));
         comLogAction=Make("Журнал контроллера USB",ExportComLog);connectionTests.Controls.Add(comLogAction);
+        connectionTests.Controls.Add(Make("Анализ обмена ComLog (PCAP)",AnalyzeComLogCapture));
         CardActions(Card(setup,"Помощь")).Controls.Add(Make("Инструкция подключения",ConnectionHelp));
 
         var backup=Page("Резервные копии","");
