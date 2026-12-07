@@ -40,3 +40,29 @@ python3 "$here/inspect-rkbin.py" --catalog "$here/../../loaders" --rkbin "$rkbin
     --elf spl "$build/spl/u-boot-spl" --elf u-boot "$build/u-boot" > "$out/boot-chain-evidence.json"
 cat "$out/audit.txt"
 cat "$out/boot-chain-evidence.json"
+# Generate only upstream USB images in the temporary workspace. Never export them.
+ddr="$rkbin/bin/rk33/rk3308_ddr_589MHz_uart2_m1_v2.11.bin"
+bl31="$rkbin/bin/rk33/rk3308_bl31_v2.28.elf"
+make -C "$src" O="$build" -j"$(nproc)" u-boot.bin spl/u-boot-spl.bin tools
+package="$work/usb-reference"
+mkdir -p "$package"
+mapfile -t dtbs < <(find "$build" -name rk3308-rock-pi-s.dtb -type f)
+test "${#dtbs[@]}" -ge 1
+dt_dir="$(dirname "$(dirname "${dtbs[0]}")")"
+spl_dtb="$(sed -n 's/^CONFIG_SPL_OF_REAL=//p' "$build/.config")"
+spl_pad=1
+if grep -qx CONFIG_SPL_SEPARATE_BSS=y "$build/.config"; then spl_pad=""; fi
+(
+cd "$build"
+"$src/tools/binman/binman" --toolpath "$build/tools" build -u -m \
+    -d "$build/u-boot.dtb" -O "$package" -I "$build" -I "$src" -I "$dt_dir" \
+    -i simple-bin-usb471 -i simple-bin-usb472 \
+    -a of-list=rockchip/rk3308-rock-pi-s -a default-dt=rockchip/rk3308-rock-pi-s \
+    -a rockchip-tpl-path="$ddr" -a atf-bl31-path="$bl31" \
+    -a spl-dtb="$spl_dtb" -a spl-bss-pad="$spl_pad"
+)
+python3 "$here/audit-usb-reference.py" \
+    --usb471 "$package/u-boot-rockchip-usb471.bin" --usb472 "$package/u-boot-rockchip-usb472.bin" \
+    --ddr "$ddr" --bl31 "$bl31" --uboot "$build/u-boot-nodtb.bin" --config "$build/.config" \
+    > "$out/usb-reference-evidence.json"
+cat "$out/usb-reference-evidence.json"

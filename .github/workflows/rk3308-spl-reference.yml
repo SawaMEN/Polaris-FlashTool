@@ -4,6 +4,7 @@ on:
     paths:
       - 'native/rk3308/*spl-reference*'
       - 'native/rk3308/inspect-rkbin.py'
+      - 'native/rk3308/audit-usb-reference.py'
       - 'native/rk3308/inspect-boot-chain.py'
       - 'loaders/**'
       - '.github/workflows/rk3308-spl-reference.yml'
@@ -36,6 +37,7 @@ jobs:
         run: |
           python3 native/rk3308/audit-spl-reference.py --self-test
           python3 native/rk3308/inspect-rkbin.py --self-test
+          python3 native/rk3308/audit-usb-reference.py --self-test
           bash native/rk3308/build-spl-reference.sh out/spl-reference "$RUNNER_TEMP/rkbin"
       - name: Publish audit evidence only
         if: success()
