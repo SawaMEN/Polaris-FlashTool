@@ -33,6 +33,10 @@ jobs:
           aarch64-linux-gnu-gcc -std=c17 -O2 -Wall -Wextra -Werror -static native/rk3308/cdc-start.c -o out/cdc-start-aarch64
           qemu-aarch64 out/cdc-start-aarch64 --self-test
           file out/mtd-probe-aarch64
+          gcc -std=c17 -O2 -Wall -Wextra -Werror native/rk3308/cdc-gadget.c -o out/cdc-gadget-host
+          out/cdc-gadget-host --self-test
+          aarch64-linux-gnu-gcc -std=c17 -O2 -Wall -Wextra -Werror -static native/rk3308/cdc-gadget.c -o out/cdc-gadget-aarch64
+          qemu-aarch64 out/cdc-gadget-aarch64 --self-test
           gcc -std=c17 -O2 -Wall -Wextra -Werror native/rk3308/ram-init.c -o out/ram-init-host
           out/ram-init-host --self-test
           aarch64-linux-gnu-gcc -std=c17 -O2 -Wall -Wextra -Werror -static native/rk3308/ram-init.c -o out/ram-init-aarch64
@@ -64,6 +68,7 @@ jobs:
           retention-days: 7
           path: |
             out/mtd-probe-aarch64
+            out/cdc-gadget-aarch64
             out/cdc-start-aarch64
             out/ram-init-aarch64
             out/initramfs.cpio.gz

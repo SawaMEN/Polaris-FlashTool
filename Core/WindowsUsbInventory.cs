@@ -109,6 +109,51 @@ internal static class WindowsUsbInventory
         }
         finally{SetupDiDestroyDeviceInfoList(set);}
     }
+    internal static IReadOnlyList<RuntimePortNode> RuntimePorts(RuntimeUsbProfile profile)
+    {
+        IntPtr set=SetupDiGetClassDevsW(IntPtr.Zero,"USB",IntPtr.Zero,0x6);
+        if(set==Invalid)throw Error("Runtime port inventory");
+        try
+        {
+            var result=new List<RuntimePortNode>();
+            for(uint i=0;;i++)
+            {
+                var d=new DevInfo{Size=(uint)Marshal.SizeOf<DevInfo>()};
+                if(!SetupDiEnumDeviceInfo(set,i,ref d))
+                {if(Marshal.GetLastWin32Error()==259)break;throw Error("Runtime port enumeration");}
+                var id=new StringBuilder(512);
+                if(!SetupDiGetDeviceInstanceIdW(set,ref d,id,(uint)id.Capacity,out _))throw Error("Runtime instance");
+                string instance=id.ToString();
+                if(!profile.Interface(instance)||!Property(set,ref d,4).Equals("usbser",StringComparison.OrdinalIgnoreCase))continue;
+                if(CM_Get_DevNode_Status(out uint state,out _,d.DevInst,0)!=0||(state&8)==0||(state&0x400)!=0)continue;
+                string parent=instance;
+                if(!profile.Parent(parent))
+                {
+                    if(CM_Get_Parent(out uint parentId,d.DevInst,0)!=0)continue;
+                    var parentName=new StringBuilder(512);
+                    if(CM_Get_Device_IDW(parentId,parentName,(uint)parentName.Capacity,0)!=0)continue;
+                    parent=parentName.ToString();
+                }
+                if(!profile.Parent(parent))continue;
+                IntPtr key=SetupDiOpenDevRegKey(set,ref d,1,0,1,0x20019);
+                if(key==Invalid||key==IntPtr.Zero)continue;
+                using var safe=new SafeRegistryHandle(key,true);
+                using var registry=RegistryKey.FromHandle(safe);
+                string port=registry.GetValue("PortName")?.ToString()??"";
+                if(RuntimeUsbProfile.PortName(port))result.Add(new(port.ToUpperInvariant(),instance,parent));
+            }
+            return result;
+        }
+        finally{SetupDiDestroyDeviceInfoList(set);}
+    }
+    internal static RuntimePortNode SingleRuntimePort(RuntimeUsbProfile profile)
+    {
+        var nodes=RuntimePorts(profile);
+        if(nodes.Count!=1)throw new IOException($"Найдено CDC-портов указанного Runtime: {nodes.Count}. Требуется ровно один.");
+        return nodes[0];
+    }
+    [DllImport("cfgmgr32.dll")] static extern uint CM_Get_Parent(out uint parent,uint child,uint flags);
+    [DllImport("cfgmgr32.dll",CharSet=CharSet.Unicode,ExactSpelling=true)] static extern uint CM_Get_Device_IDW(uint dev,StringBuilder id,uint length,uint flags);
     static string Property(IntPtr set,ref DevInfo d,uint property)
     {
         byte[] buffer=new byte[8192];

@@ -1,46 +1,51 @@
-using System.Globalization;
 using System.Text.Json;
 namespace PolarisFlashTool;
 internal sealed partial class MainWindow
 {
-    async Task ProbeRuntimeCdc()
+    async Task DiagnoseRuntimeCdc()
     {
-        using var dialog=new Form{Text="PRK1 — экспериментальный USB CDC",Width=470,Height=230,
-            StartPosition=FormStartPosition.CenterParent,FormBorderStyle=FormBorderStyle.FixedDialog,MaximizeBox=false,MinimizeBox=false};
-        var table=new TableLayoutPanel{Dock=DockStyle.Fill,Padding=new Padding(12),ColumnCount=2,RowCount=4};
-        table.ColumnStyles.Add(new ColumnStyle(SizeType.Percent,42));table.ColumnStyles.Add(new ColumnStyle(SizeType.Percent,58));
-        var note=new Label{Text="Только уже запущенный квалифицированный Runtime. Введите назначенные VID/PID (4 hex). Загрузка или запись NAND не выполняется.",AutoSize=true,Dock=DockStyle.Fill};
-        table.Controls.Add(note,0,0);table.SetColumnSpan(note,2);
-        var vid=new TextBox{MaxLength=4,Dock=DockStyle.Fill};var pid=new TextBox{MaxLength=4,Dock=DockStyle.Fill};
-        table.Controls.Add(new Label{Text="USB VID",AutoSize=true},0,1);table.Controls.Add(vid,1,1);
-        table.Controls.Add(new Label{Text="USB PID",AutoSize=true},0,2);table.Controls.Add(pid,1,2);
-        var ok=new Button{Text="Найти и проверить",DialogResult=DialogResult.OK,AutoSize=true};
-        table.Controls.Add(ok,1,3);dialog.AcceptButton=ok;dialog.Controls.Add(table);
-        if(dialog.ShowDialog(this)!=DialogResult.OK){SetOutcome("Проверка отменена.");return;}
-        if(vid.Text.Length!=4||pid.Text.Length!=4||
-           !ushort.TryParse(vid.Text,NumberStyles.AllowHexSpecifier,CultureInfo.InvariantCulture,out ushort v)||
-           !ushort.TryParse(pid.Text,NumberStyles.AllowHexSpecifier,CultureInfo.InvariantCulture,out ushort q))
-            throw new IOException("Введите 4 шестнадцатеричные цифры VID и PID.");
-        string result=await Task.Run(()=>{
-            var candidates=WindowsUsbInventory.RuntimePorts(v,q);
-            if(candidates.Count!=1)throw new IOException("Нужен ровно один работающий USB CDC ACM с указанным VID/PID.");
-            var port=candidates[0];
-            using var stream=new RuntimeComStream(port.Port);
-            void Check()
-            {
-                var now=WindowsUsbInventory.RuntimePorts(v,q);
-                if(now.Count!=1||now[0]!=port)throw new IOException("USB CDC изменился.");
-            }
-            Check();var protocol=new NandRuntimeProtocol(stream,stream);
-            var geometry=protocol.Connect();Check();
-            // No raw pages or data exported by the first connection test.
-            return JsonSerializer.Serialize(new{schema=1,mode="PRK1-read-only-handshake",port=port.Port,
-                vid=$"{v:X4}",pid=$"{q:X4}",geometry,utc=DateTime.UtcNow,hardwareQualified=false},
-                new JsonSerializerOptions{WriteIndented=true});
-        });
-        string path=Path.Combine(ReportsRoot(),"prk1-cdc-"+Guid.NewGuid().ToString("N")+".json");
-        File.WriteAllText(path,result);
-        Append(result+"\r\nОтчёт: "+path+"\r\n");ShowJournal(true);
-        SetOutcome("PRK1: интерфейс и геометрия получены; физическая адресация не подтверждена.");
+        // Explicit local profile; no blind COM probing or persistent device binding.
+        string profilePath=Path.Combine(ReportsRoot(),"runtime-usb-profile.txt");
+        if(!File.Exists(profilePath))
+        {
+            SetOutcome("Сначала создайте локальный профиль Runtime USB.");
+            Append("Файл "+profilePath+"\r\nОдна строка: разрешённый VID:PID:SERIAL. Используйте тот же профиль, что при запуске отдельного CDC gadget. Не используйте VID Rockchip.\r\n");
+            ShowJournal(true);return;
+        }
+        if(new FileInfo(profilePath).Length>128)throw new IOException("Слишком большой USB-профиль.");
+        var profile=RuntimeUsbProfile.Parse(File.ReadAllText(profilePath));
+        if(!Ask("Подключиться к единственному уже запущенному исследовательскому NAND Runtime с указанным локальным USB-профилем? Только геометрия и небольшие диагностические выборки. Никакой загрузки Loader или записи."))return;
+        stopRead.Enabled=true;stopRead.Visible=true;
+        try
+        {
+            var evidence=await Task.Run(()=>{
+                var node=WindowsUsbInventory.SingleRuntimePort(profile);
+                using var port=new RuntimeCdcPort(node.Port,()=>readStopRequested);
+                void Check()
+                {
+                    if(readStopRequested)throw new OperationCanceledException();
+                    if(WindowsUsbInventory.SingleRuntimePort(profile)!=node)throw new IOException("CDC USB-цель изменилась.");
+                }
+                Check();port.BeginRequest();
+                var session=new NandRuntimeProtocol(port,port);
+                var geometry=session.Connect();
+                Check();port.BeginRequest();var blocks=session.BadBlocks(0,16);
+                Check();port.BeginRequest();var raw=session.Read(0,1);
+                Check();port.BeginRequest();var ecc=session.Ecc(0,1);
+                Check();
+                return new{schema=1,utc=DateTime.UtcNow,port=node.Port,geometry,
+                    badBlocks=blocks.Select((b,i)=>new{block=i,bad=b!=0}).ToArray(),
+                    samplePage=0,sampleBytes=raw.Length,sampleSha256=DeviceDiagnostic.Digest(raw),ecc,
+                    scope="Read-only bounded samples from unqualified runtime. Not full physical NAND, identity or boot proof."};
+            });
+            string dest=Path.Combine(ReportsRoot(),"runtime-cdc-"+DateTime.Now.ToString("yyyyMMdd-HHmmss")+"-"+Guid.NewGuid().ToString("N")[..8]+".json");
+            using(var f=new FileStream(dest+".partial",FileMode.CreateNew,FileAccess.Write,FileShare.None))
+            {JsonSerializer.Serialize(f,evidence,new JsonSerializerOptions{WriteIndented=true});f.Flush(true);}
+            File.Move(dest+".partial",dest);
+            Append("Runtime CDC: "+evidence.port+"; отчёт "+dest+"\r\n");
+            SetOutcome("Диагностическая выборка Runtime завершена. Физическая NAND не подтверждена.");
+            ShowJournal(true);
+        }
+        finally{stopRead.Enabled=false;stopRead.Visible=false;}
     }
 }
