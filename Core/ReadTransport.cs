@@ -107,16 +107,16 @@ internal sealed class WinUsbReadTransport: IWriteTransport,IReadMethodTransport,
     readonly RockUsbProtocol usb;
     readonly WindowsUsbDevice node;
     readonly Func<bool> cancelled;
-    readonly bool allowWrite,allowRamPatch;
+    readonly bool allowWrite,allowRamPatch,experimentalDonor;
     NativeFlashIdentity? initial;
     internal FlashGeometry? Geometry=>initial?.Geometry;
     public ReadBackend Backend=>backend;
     public string Mode {get;}
     public uint ChunkSectors=>8192;
-    public WinUsbReadTransport(WindowsUsbDevice node,Func<bool> cancelled,bool allowWrite=false,string libusbPath="",bool allowRamPatch=false)
+    public WinUsbReadTransport(WindowsUsbDevice node,Func<bool> cancelled,bool allowWrite=false,string libusbPath="",bool allowRamPatch=false,bool experimentalDonor=false)
     {
-        if(allowWrite&&allowRamPatch)throw new IOException("Flash write and RAM patch modes cannot share one session.");
-        this.node=node;this.cancelled=cancelled;this.allowWrite=allowWrite;this.allowRamPatch=allowRamPatch;
+        if(allowWrite&&allowRamPatch||experimentalDonor&&(!allowWrite||allowRamPatch))throw new IOException("Invalid write session combination.");
+        this.node=node;this.cancelled=cancelled;this.allowWrite=allowWrite;this.allowRamPatch=allowRamPatch;this.experimentalDonor=experimentalDonor;
         backend=ReadTransportSelector.Select(new[]{node});
          if(backend==ReadBackend.RockchipCli||allowWrite&&backend==ReadBackend.LibUsb)throw new IOException("libusb допускает только диагностику и чтение.");
         ReadTransportSelector.CheckNode(node,WindowsUsbInventory.ScanFast());
@@ -140,7 +140,8 @@ internal sealed class WinUsbReadTransport: IWriteTransport,IReadMethodTransport,
         // not exist. Open one bulk session only if Loader is confirmed.
         bool maskrom,plug;
         using(var probe=LibUsbTransport.OpenFor(backend,libusbPath,descriptorOnly:true)){maskrom=probe.IsMaskrom;plug=probe.IsUsbPlugCandidate;}
-        if(allowWrite&&(maskrom||plug))throw new IOException("Запись WinUSB в MaskROM/USB plug запрещена.");
+        if(allowWrite&&(maskrom||plug)&&!(experimentalDonor&&maskrom&&plug))
+            throw new IOException("Запись WinUSB в MaskROM/USB plug запрещена.");
         ReadTransportSelector.CheckNode(node,WindowsUsbInventory.ScanFast());
         transport=LibUsbTransport.OpenFor(backend,libusbPath,descriptorOnly:maskrom&&!plug);
         try
@@ -158,9 +159,11 @@ internal sealed class WinUsbReadTransport: IWriteTransport,IReadMethodTransport,
         var current=NativeFlashIdentity.Read(usb);
         ReadTransportSelector.CheckNode(node,WindowsUsbInventory.ScanFast());
         if(initial!=null&&current!=initial)throw new IOException("Геометрия или идентификаторы Flash изменились.");
-        if(allowWrite&&(!new LoaderCapabilities(Convert.FromHexString(current.Capability)).ReadLba||!new LoaderCapabilities(Convert.FromHexString(current.Capability)).First4MiB))throw new IOException("Для записи необходим полный набор флагов адресации.");
-        initial=current;
-        return new RecoveryIdentity(backend+" (exclusive session)",current.Geometry.Sectors,current.Geometry.FlashId,current.ChipInfo,new LoaderCapabilities(Convert.FromHexString(current.Capability)));
+        var identity=new RecoveryIdentity(backend+" (exclusive session)",current.Geometry.Sectors,current.Geometry.FlashId,current.ChipInfo,new LoaderCapabilities(Convert.FromHexString(current.Capability)));
+        if(experimentalDonor&&!NativeDonorPolicy.Target(identity))throw new IOException("Native donor target mismatch.");
+        if(allowWrite&&!experimentalDonor&&!DeviceDiagnostic.HasFullAddressing(identity))
+            throw new IOException("Для записи необходим полный набор флагов адресации.");
+        initial=current;return identity;
     });
     public Task<byte[]> Read(uint lba,uint sectors)=>Read(lba,sectors,0);
     public Task<byte[]> Read(uint lba,uint sectors,byte method)=>Task.Run(()=>{
@@ -242,17 +245,21 @@ internal sealed class WinUsbReadTransport: IWriteTransport,IReadMethodTransport,
         ReadTransportSelector.CheckNode(node,WindowsUsbInventory.ScanFast());
     });
     public Task Write(uint lba,byte[] data)=>Task.Run(()=>{
-        if(!allowWrite||transport.IsMaskrom||transport.IsUsbPlugCandidate||Mode!="Loader"||initial==null||data.Length==0||data.Length%512!=0||
-            data.Length/512>ChunkSectors||(ulong)lba+(uint)(data.Length/512)>initial.Geometry.Sectors)
+        if(!allowWrite||(transport.IsMaskrom||transport.IsUsbPlugCandidate)&&!(experimentalDonor&&transport.IsMaskrom&&transport.IsUsbPlugCandidate)||
+            Mode!="Loader"||initial==null||data.Length==0||data.Length%512!=0||
+            data.Length/512>ChunkSectors||(ulong)lba+(uint)(data.Length/512)>initial.Geometry.Sectors||
+            experimentalDonor&&!NativeDonorPolicy.Range(lba,(uint)(data.Length/512)))
             throw new IOException("Запись WinUSB не разрешена или диапазон неверен.");
         ReadTransportSelector.CheckNode(node,WindowsUsbInventory.ScanFast());
         uint sectors=(uint)(data.Length/512);
         for(uint done=0;done<sectors;)
         {
+            if(cancelled())throw new OperationCanceledException();
             uint n=Math.Min(128u,sectors-done);
             usb.WriteLba(checked(lba+done),data.AsSpan(checked((int)done*512),checked((int)n*512)).ToArray());
             done+=n;
         }
+        ReadTransportSelector.CheckNode(node,WindowsUsbInventory.ScanFast());
     });
     public void Dispose()=>transport.Dispose();
 }

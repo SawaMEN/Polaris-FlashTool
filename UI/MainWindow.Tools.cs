@@ -50,6 +50,9 @@ internal sealed partial class MainWindow
         var donorActions=CardActions(donorFlash);
         forceDonorAction=Destructive("Подготовить и прошить 6001 (8 разделов)",PrepareAndForceDonor6001);
         donorActions.Controls.Add(forceDonorAction);
+        var nativeCard=Card(recovery,"Нативная прошивка WinUSB","Экспериментальная логическая запись всех восьми разделов без rkdeveloptool. На главной выберите WinUSB и подтвердите RAM Loader в новом MaskROM-сеансе. Без автоматического стирания, перезагрузки и повтора.");
+        nativeDonorAction=Destructive("Прошить 6001 через WinUSB",NativeDonor6001To5001);
+        CardActions(nativeCard).Controls.Add(nativeDonorAction);
         var optionalDonor=CardActions(Card(recovery,"Другие способы записи","Пробная запись одного раздела или обычный строгий режим."));
         pilotDonorAction=DeviceButton("Пробная запись misc (128 КиБ)",PilotDonor6001Misc,ReadBackend.RockchipCli,recheck:false);
         optionalDonor.Controls.Add(pilotDonorAction);

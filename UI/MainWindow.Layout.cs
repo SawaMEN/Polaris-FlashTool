@@ -20,7 +20,7 @@ internal sealed partial class MainWindow
     readonly Label flashSummary=new(){AutoSize=true};
     readonly Label backupDestination=new(){AutoSize=true};
     readonly Label donorAvailability=new(){AutoSize=true};
-    Button? prepareAction,forceDonorAction,pilotDonorAction;
+    Button? prepareAction,forceDonorAction,pilotDonorAction,nativeDonorAction;
     bool useDefaultBackupFolder=true;
     readonly CheckBox automaticFolder=new(){Text="Сохранять автоматически в папку резервных копий",AutoSize=true,Checked=true};
     LoaderChoice? operationLoaderOverride;
@@ -369,6 +369,9 @@ internal sealed partial class MainWindow
         bool canPrepareDonor=!busy&&model=="PVCR 5001"&&!ramRepairWriteLock&&!donorWriteAttempted&&
             usbState is not (RecoveryHints.UsbState.Missing or RecoveryHints.UsbState.Multiple or RecoveryHints.UsbState.Unknown);
         if(forceDonorAction!=null)forceDonorAction.Enabled=canPrepareDonor;
+        if(nativeDonorAction!=null)nativeDonorAction.Enabled=!busy&&canOperate&&model=="PVCR 5001"&&!donorWriteAttempted&&
+            preparedIdentity!=null&&NativeDonorPolicy.CanUse(displayedRamNode!=null&&displayedRamNode==nodeSnapshot,
+                activeBackend??ReadBackend.RockchipCli,usbMode,cliUsbPlugCandidate,ramRepairWriteLock,displayedRamChoice,preparedIdentity);
         if(pilotDonorAction!=null)pilotDonorAction.Enabled=donorReady&&preparedIdentity!=null&&loadedRamChoice!=null&&
             CliBootState.CanPilotDonorMisc(true,ReadBackend.RockchipCli,usbMode,cliUsbPlugCandidate,ramRepairWriteLock,loadedRamChoice,preparedIdentity);
         donorAvailability.Text=donorReady?"Готово к проверке комплекта 6001 и подтверждению эксперимента.":
