@@ -16,7 +16,7 @@ internal sealed record RuntimeUsbProfile(string Vid,string Pid,string Serial)
             !Regex.IsMatch(fields[1],@"\A[0-9A-Fa-f]{4}\z")||
             !Regex.IsMatch(fields[2],@"\A[A-Za-z0-9]{8,32}\z")||
             fields[0]=="0000"||fields[1]=="0000"||
-            fields[0].Equals("FFFF",StringComparison.OrdinalIgnoreCase)||
+            fields[0].Equals("FFFF",StringComparison.OrdinalIgnoreCase)||fields[1].Equals("FFFF",StringComparison.OrdinalIgnoreCase)||
             fields[0].Equals("2207",StringComparison.OrdinalIgnoreCase))
             throw new IOException("Нужен собственный разрешённый VID:PID:SERIAL (4:4:8–32 символов), не Rockchip.");
         return new(fields[0].ToUpperInvariant(),fields[1].ToUpperInvariant(),fields[2].ToUpperInvariant());
@@ -59,6 +59,10 @@ internal sealed class RuntimeCdcPort:Stream
             if(!SetCommTimeouts(handle,ref t))throw Error("SetCommTimeouts");
         }
         catch{handle.Dispose();throw;}
+    }
+    internal static void SelfTest()
+    {
+        if(Marshal.SizeOf<Dcb>()!=28||Marshal.SizeOf<Timeouts>()!=20)throw new Exception("Runtime CDC Win32 ABI");
     }
     internal void BeginRequest()=>clock.Restart();
     void Check()

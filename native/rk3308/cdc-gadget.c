@@ -11,6 +11,8 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
+#include <sys/statfs.h>
+#include <sys/sysmacros.h>
 #include <sys/types.h>
 #include <sys/wait.h>
 #include <termios.h>
@@ -25,7 +27,7 @@ static int token(const char *s,size_t min,size_t max,int hex)
 static int profile(const char *vid,const char *pid,const char *serial)
 {
     return token(vid,4,4,1)&&token(pid,4,4,1)&&token(serial,8,32,0)&&
-        strcasecmp(vid,"2207")&&strcasecmp(vid,"ffff")&&strcmp(vid,"0000")&&strcmp(pid,"0000");
+        strcasecmp(vid,"2207")&&strcasecmp(vid,"ffff")&&strcasecmp(pid,"ffff")&&strcmp(vid,"0000")&&strcmp(pid,"0000");
 }
 static int put(const char *path,const char *data)
 {
@@ -69,6 +71,8 @@ int main(int argc,char **argv)
     if(n<11||n>14||strncmp(mtd,"/dev/mtd",8)||strcmp(mtd+n-2,"ro"))return 2;
     for(size_t i=8;i<n-2;i++)if(!isdigit((unsigned char)mtd[i]))return 2;
     if(geteuid()!=0){fputs("Root and qualified runtime required\n",stderr);return 1;}
+    struct statfs fs;
+    if(statfs("/sys/kernel/config",&fs)<0||fs.f_type!=0x62656570){fputs("Configfs is not mounted.\n",stderr);return 1;}
     char controller[256],vid[8],pid[8];
     if(udc(controller,sizeof(controller))){perror("Expected one UDC");return 1;}
     if(mkdir(ROOT,0700)){perror("Create fresh CDC gadget (never reuse)");return 1;}
@@ -87,15 +91,26 @@ int main(int argc,char **argv)
      if(f<0)goto done;
      ssize_t got=read(f,buf,sizeof(buf)-1);close(f);
      if(got<1||strcmp(buf,"0\n")){errno=EINVAL;goto done;}}
-    if(put(ROOT "/UDC",controller))goto done;
-    bound=1;
-    /* No automatic reconnect; a single child owns the binary stream. */
-    int tty=open("/dev/ttyGS0",O_RDWR|O_NOCTTY|O_CLOEXEC|O_NOFOLLOW|O_NONBLOCK);
+    /* Configure raw binary mode before advertising the interface. */
+    int tty=-1;
+    for(int i=0;i<50;i++){
+        tty=open("/dev/ttyGS0",O_RDWR|O_NOCTTY|O_CLOEXEC|O_NOFOLLOW|O_NONBLOCK);
+        if(tty>=0)break;
+        if(errno!=ENOENT)goto done;
+        usleep(100000);
+    }
     if(tty<0)goto done;
-    struct stat st;struct termios t;
-    if(fstat(tty,&st)||!S_ISCHR(st.st_mode)||tcgetattr(tty,&t)){close(tty);goto done;}
+    struct stat st;struct termios t;unsigned maj=0,min=0;
+    FILE *dev=fopen("/sys/class/tty/ttyGS0/dev","r");
+    if(!dev){close(tty);goto done;}
+    int fields=fscanf(dev,"%u:%u",&maj,&min);fclose(dev);
+    if(fields!=2||fstat(tty,&st)||!S_ISCHR(st.st_mode)||major(st.st_rdev)!=maj||
+       minor(st.st_rdev)!=min||tcgetattr(tty,&t)){close(tty);goto done;}
     cfmakeraw(&t);t.c_cflag|=CLOCAL|CREAD;
-    if(tcsetattr(tty,TCSANOW,&t)||fcntl(tty,F_SETFL,0)<0){close(tty);goto done;}
+    if(tcsetattr(tty,TCSANOW,&t)||put(ROOT "/UDC",controller)){close(tty);goto done;}
+    bound=1;
+    if(fcntl(tty,F_SETFL,0)<0){close(tty);goto done;}
+    /* No automatic reconnect; a single child owns the binary stream. */
     pid_t child=fork();
     if(child==0){
         if(dup2(tty,STDIN_FILENO)<0||dup2(tty,STDOUT_FILENO)<0)_exit(126);

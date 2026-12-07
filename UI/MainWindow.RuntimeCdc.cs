@@ -6,14 +6,23 @@ internal sealed partial class MainWindow
     {
         // Explicit local profile; no blind COM probing or persistent device binding.
         string profilePath=Path.Combine(ReportsRoot(),"runtime-usb-profile.txt");
-        if(!File.Exists(profilePath))
+        string previous="";
+        if(File.Exists(profilePath))
         {
-            SetOutcome("Сначала создайте локальный профиль Runtime USB.");
-            Append("Файл "+profilePath+"\r\nОдна строка: разрешённый VID:PID:SERIAL. Используйте тот же профиль, что при запуске отдельного CDC gadget. Не используйте VID Rockchip.\r\n");
-            ShowJournal(true);return;
+            if(new FileInfo(profilePath).Length>128||(File.GetAttributes(profilePath)&FileAttributes.ReparsePoint)!=0)
+                throw new IOException("Недопустимый USB-профиль.");
+            previous=File.ReadAllText(profilePath).Trim();
         }
-        if(new FileInfo(profilePath).Length>128)throw new IOException("Слишком большой USB-профиль.");
-        var profile=RuntimeUsbProfile.Parse(File.ReadAllText(profilePath));
+        using var dialog=new Form{Text="PRK1 — локальный USB-профиль",Width=500,Height=220,
+            StartPosition=FormStartPosition.CenterParent,FormBorderStyle=FormBorderStyle.FixedDialog,MaximizeBox=false,MinimizeBox=false};
+        var layout=new TableLayoutPanel{Dock=DockStyle.Fill,Padding=new Padding(12),ColumnCount=1,RowCount=3};
+        layout.Controls.Add(new Label{Text="Введите назначенные VID:PID:SERIAL (4:4:8–32 символа). Данные сохраняются локально. Профиль должен совпадать с уже запущенным Runtime.",AutoSize=true,Dock=DockStyle.Fill},0,0);
+        var input=new TextBox{Text=previous,MaxLength=42,Dock=DockStyle.Fill};layout.Controls.Add(input,0,1);
+        var ok=new Button{Text="Сохранить и найти Runtime",DialogResult=DialogResult.OK,AutoSize=true};
+        layout.Controls.Add(ok,0,2);dialog.AcceptButton=ok;dialog.Controls.Add(layout);
+        if(dialog.ShowDialog(this)!=DialogResult.OK){SetOutcome("Проверка отменена.");return;}
+        var profile=RuntimeUsbProfile.Parse(input.Text);
+        File.WriteAllText(profilePath,$"{profile.Vid}:{profile.Pid}:{profile.Serial}");
         if(!Ask("Подключиться к единственному уже запущенному исследовательскому NAND Runtime с указанным локальным USB-профилем? Только геометрия и небольшие диагностические выборки. Никакой загрузки Loader или записи."))return;
         stopRead.Enabled=true;stopRead.Visible=true;
         try
