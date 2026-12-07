@@ -41,6 +41,9 @@ jobs:
           python3 native/rk3308/inspect-boot-chain.py --self-test
           python3 native/rk3308/inspect-boot-chain.py --catalog loaders > out/loader-chain-evidence.json
           cat out/loader-chain-evidence.json
+          python3 native/rk3308/inspect-loader-dispatch.py --self-test
+          python3 native/rk3308/inspect-loader-dispatch.py --catalog loaders > out/loader-dispatch-evidence.json
+          python3 -c 'import json; d=json.load(open("out/loader-dispatch-evidence.json")); print([(x["file"], [(v["view"],[(s["isa"],s["counts"],len(s["clusters"])) for s in v["instruction_views"]]) for v in x.get("views",[])]) for x in d["results"]])' 
           python3 native/rk3308/build-initramfs.py --init out/ram-init-aarch64 --agent out/mtd-probe-aarch64 --out out
           python3 native/rk3308/build-initramfs.py --init out/ram-init-aarch64 --agent out/mtd-probe-aarch64 --out out/repeat
           cmp out/initramfs.cpio.gz out/repeat/initramfs.cpio.gz
@@ -69,4 +72,5 @@ jobs:
             out/initramfs.cpio.gz
             out/initramfs.json
             out/loader-chain-evidence.json
+            out/loader-dispatch-evidence.json
             out/SHA256SUMS
