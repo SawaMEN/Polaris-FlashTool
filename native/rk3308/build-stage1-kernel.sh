@@ -26,6 +26,16 @@ python3 "$here/guard-stage1-nand.py" "$src"
 make -C "$src" O="$build" KCONFIG_ALLCONFIG="$here/stage1.config" allnoconfig
 make -C "$src" O="$build" olddefconfig
 python3 "$here/check-stage1-config.py" "$build/.config"
+# Validate the intentionally inactive research skeleton with upstream includes.
+aarch64-linux-gnu-gcc -E -nostdinc -undef -D__DTS__ -x assembler-with-cpp \
+  -I "$src/include" -I "$src/arch/arm64/boot/dts/rockchip" \
+  "$here/pvcr5001-unqualified.dts" -o "$work/pvcr5001.dts"
+dtc -I dts -O dtb -o "$work/pvcr5001.dtb" "$work/pvcr5001.dts"
+for node in nand-controller@ff4b0000 usb@ff400000 usb@ff440000 usb@ff450000 mmc@ff480000 mmc@ff490000 serial@ff0a0000 serial@ff0b0000 serial@ff0c0000 serial@ff0d0000 serial@ff0e0000; do
+  test "$(fdtget -t s "$work/pvcr5001.dtb" "/$node" status)" = disabled
+done
+# Keep only the offline evidence, never publish this unqualified DTB.
+python3 "$here/inspect-boot-chain.py" --dtb "$work/pvcr5001.dtb" > "$out/board-skeleton-evidence.json"
 make -C "$src" O="$build" -j"$(nproc)" Image
 install -m 0644 "$build/arch/arm64/boot/Image" "$out/Image-rk3308-COMPILE-ONLY"
 install -m 0644 "$build/.config" "$out/kernel.config"

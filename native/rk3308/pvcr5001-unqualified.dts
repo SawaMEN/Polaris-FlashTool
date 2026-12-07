@@ -1,0 +1,27 @@
+// SPDX-License-Identifier: GPL-2.0-only
+// Compile-only hardware research skeleton, NOT a bootable board DT.
+// No DRAM, regulators, UART pinmux, NAND chip selection or USB activation
+// is inferred from donor firmware or other RK3308 boards.
+/dts-v1/;
+#include "rk3308.dtsi"
+
+/ {
+    model = "Polaris PVCR 5001 - UNQUALIFIED RESEARCH ONLY";
+    compatible = "polaris,pvcr5001-unqualified", "rockchip,rk3308";
+    /* Deliberately no memory, chosen, bootargs or reserved-memory additions. */
+};
+
+&nfc { status = "disabled"; };
+&usb20_otg { status = "disabled"; };
+&u2phy { status = "disabled"; };
+&u2phy_otg { status = "disabled"; };
+&u2phy_host { status = "disabled"; };
+&usb_host_ehci { status = "disabled"; };
+&usb_host_ohci { status = "disabled"; };
+&sdmmc { status = "disabled"; };
+&emmc { status = "disabled"; };
+&uart0 { status = "disabled"; };
+&uart1 { status = "disabled"; };
+&uart2 { status = "disabled"; };
+&uart3 { status = "disabled"; };
+&uart4 { status = "disabled"; };
