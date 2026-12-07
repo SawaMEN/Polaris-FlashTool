@@ -17,6 +17,30 @@ internal sealed record DonorCliWrite(string Command,bool ExplicitLength)
         if(wlx.Success)return new("wlx",false);
         throw new IOException("upgrade_tool: не найден поддерживаемый синтаксис WL/WLX. Запись не начата. Сохраните CLI help.");
     }
+    // Exercise the real packaged CLI, without attaching to or probing a robot.
+    internal static void TestEmbedded(string executable)
+    {
+        var psi=new System.Diagnostics.ProcessStartInfo(executable){WorkingDirectory=Path.GetDirectoryName(executable)!,
+            UseShellExecute=false,CreateNoWindow=true,RedirectStandardOutput=true,RedirectStandardError=true};
+        psi.ArgumentList.Add("-h");
+        using var process=new System.Diagnostics.Process{StartInfo=psi};
+        var output=new BoundedOutput();
+        process.OutputDataReceived+=(_,e)=>output.Add(e.Data);
+        process.ErrorDataReceived+=(_,e)=>output.Add(e.Data);
+        if(!process.Start())throw new IOException("Cannot start embedded CLI help.");
+        process.BeginOutputReadLine();process.BeginErrorReadLine();
+        if(!process.WaitForExit(30000))
+        {
+            try{process.Kill(entireProcessTree:true);process.WaitForExit(5000);}catch{}
+            throw new IOException("Embedded CLI help timed out.");
+        }
+        process.WaitForExit();
+        var result=output.Snapshot();
+        if(result.Overflow||process.ExitCode!=0)
+            throw new IOException("Embedded CLI help failed: "+process.ExitCode+"\n"+result.Text);
+        try{Select(result.Text);}
+        catch(IOException e){throw new IOException(e.Message+"\n"+result.Text,e);}
+    }
     internal bool Named=>Command=="wlx";
     internal string[] Args(string name,uint lba,uint sectors,string path)
     {

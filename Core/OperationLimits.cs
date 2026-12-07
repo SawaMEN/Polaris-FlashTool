@@ -15,7 +15,12 @@ internal static class OperationLimits
                 throw new IOException("Некорректная длина чтения CLI.");
             bytes=(long)sectors*512;
         }
-        if((cmd is "wl" or "wlx")&&args.Length>i+2)bytes=new FileInfo(args[i+2]).Length;
+        if(cmd is "wl" or "wlx")
+        {
+            int count=args.Length-i;
+            if(count!=3&&!(cmd=="wl"&&count==4))throw new IOException("Некорректное число аргументов записи CLI.");
+            bytes=new FileInfo(args[^1]).Length;
+        }
         if(cmd is "rl" or "wl" or "wlx")return TimeSpan.FromSeconds(Math.Clamp(120+bytes/131072,120,7200));
         if(cmd is "db" or "ul")return TimeSpan.FromMinutes(5);
         return TimeSpan.FromSeconds(30);
@@ -35,6 +40,15 @@ internal static class OperationLimits
         if(ForCommand(new[]{"ld"}).TotalSeconds!=30||ForCommand(new[]{"-s","1","db","loader.bin"}).TotalSeconds!=300||
             ForCommand(new[]{"-s","1","rl","0x0","0x8000","test.img"}).TotalSeconds!=248||
             ForCommand(new[]{"rl","0","4294967295","a"}).TotalSeconds!=7200)throw new Exception("CLI limits");
+        string temp=Path.GetTempFileName();
+        try
+        {
+            using(var f=File.OpenWrite(temp))f.SetLength(131072);
+            if(ForCommand(new[]{"-s","1","wl","0x4000","0x100",temp}).TotalSeconds!=121||
+                ForCommand(new[]{"wl","0x4000",temp}).TotalSeconds!=121)
+                throw new Exception("CLI write limits");
+        }
+        finally{File.Delete(temp);}
         if(Percent(0,100)!=0||Percent(uint.MaxValue,uint.MaxValue)!=100||Percent(1,3)!=33||
             CaptureSpace(1024,false)!=2*1024+1024*1024)throw new Exception("Capture arithmetic");
         try{Percent(2,1);throw new Exception("Invalid progress accepted");}catch(ArgumentOutOfRangeException){}

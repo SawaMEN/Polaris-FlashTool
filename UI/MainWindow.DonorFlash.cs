@@ -250,13 +250,16 @@ internal sealed partial class MainWindow
                     !left.AsSpan().SequenceEqual(latestLeft)||!right.AsSpan().SequenceEqual(latestRight))
                     throw new IOException("Исходные данные изменились перед записью.");
                 await CheckTarget();
-                Journal("PILOT WRITE START misc 0x4000/0x100");
-                donorWriteAttempted=true;writeStarted=true;
                 using(var sourceLock=new FileStream(image,FileMode.Open,FileAccess.Read,FileShare.Read))
                 {
                     if(sourceLock.Length!=item.Image.Bytes||!Convert.ToHexString(await SHA256.HashDataAsync(sourceLock)).Equals(item.Image.Sha256,StringComparison.OrdinalIgnoreCase))
                         throw new IOException("IMG misc изменился.");
-                    string output=await Run(Target(cliWrite!.Args("misc",lba,sectors,image)));
+                    await CheckTarget();
+                    if(readStopRequested)throw new OperationCanceledException();
+                    var args=Target(cliWrite!.Args("misc",lba,sectors,image));
+                    Journal("PILOT WRITE START misc 0x4000/0x100; "+engine);
+                    donorWriteAttempted=true;writeStarted=true;
+                    string output=await Run(args);
                     Journal("CLI OUTPUT "+output.Replace("\r"," ").Replace("\n"," | "));
                 }
                 await CheckTarget();

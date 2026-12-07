@@ -37,6 +37,7 @@ internal static class Program
                 extracted=EmbeddedTools.Open();
                 if(args[0]=="--full-runtime-test")extracted=extracted with{PluginTestDirectory=Environment.GetEnvironmentVariable("POLARIS_TEST_PLUGIN_DIR")};
                 RuntimeReadiness.Check(extracted,args[0]=="--full-runtime-test");
+                DonorCliWrite.TestEmbedded(extracted.Cli);
                 if(args[0]=="--full-runtime-test")foreach(string model in new[]{"PVCR 5004","PVCR 6001"})
                 {
                     DonorHardwareEvidence.Inspect(DonorPlugins.Require(extracted,model),model);
