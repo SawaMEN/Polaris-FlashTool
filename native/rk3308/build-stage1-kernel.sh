@@ -54,6 +54,8 @@ python3 "$here/audit-stage1-memory.py" "${board_args[@]}" > "$out/board-memory-e
 cat "$out/board-memory-evidence.json"
 make -C "$src" O="$build" -j"$(nproc)" Image
 install -m 0644 "$build/arch/arm64/boot/Image" "$out/Image-rk3308-COMPILE-ONLY"
+python3 "$here/audit-stage1-ddr.py" --image "$out/Image-rk3308-COMPILE-ONLY" > "$out/board-ddr-image-evidence.json"
+cat "$out/board-ddr-image-evidence.json"
 install -m 0644 "$build/.config" "$out/kernel.config"
 make -s -C "$src" O="$build" kernelrelease > "$out/kernel-release.txt"
 printf '%s  %s\n' "$digest" "$archive" > "$out/source-sha256.txt"
