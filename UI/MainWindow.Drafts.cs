@@ -50,29 +50,57 @@ internal sealed partial class MainWindow
     async Task CheckDraft()
     {
         string model=SelectedModel();
+        var expected=preparedIdentity??throw new IOException("Сначала подключитесь.");
         using var d=new OpenFileDialog{Filter="Черновик|draft.json"};
-        if(d.ShowDialog(this)!=DialogResult.OK)return;
+        if(d.ShowDialog(this)!=DialogResult.OK){SetOutcome("Проверка отменена.");return;}
         string path=d.FileName;
         var draft=await Task.Run(()=>RecoveryDraft.Open(path,model));
         confirmed.Checked=false;
-        var identity=await ReadRecoveryIdentity();
-        if(usbMode!="Loader"||!DeviceDiagnostic.HasFullAddressing(identity))throw new IOException("Не подтверждён Loader и полный набор флагов адресации для проверки черновика.");
-        string temp=Path.Combine(Path.GetTempPath(),"Polaris-draft-check-"+Guid.NewGuid().ToString("N"));Directory.CreateDirectory(temp);
+        string temp=Path.Combine(Path.GetTempPath(),"Polaris-draft-check-"+Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(temp);
+        string dest=AutomaticReportPath("draft-check",".txt");
+        var report=new List<string>{"Проверка черновика — только чтение",draft.Summary()};
+        bool failed=false;
+        stopRead.Enabled=true;
         try
         {
-            int index=0;
-            async Task<byte[]> ReadRange(uint lba,uint sectors)
-            {
-                if(!DeviceDiagnostic.Same(identity,await ReadRecoveryIdentity())||usbMode!="Loader")throw new IOException("USB изменился.");
-                string file=Path.Combine(temp,$"{index++}.img");await ReadRaw(lba,sectors,file);
-                if(!DeviceDiagnostic.Same(identity,await ReadRecoveryIdentity())||usbMode!="Loader")throw new IOException("USB изменился.");
-                byte[] bytes=await File.ReadAllBytesAsync(file);File.Delete(file);return bytes;
-            }
-            IReadOnlyList<LayoutPartition> gpt;
-            try{gpt=await PartitionLayout.ReadConfirmedGpt(identity.Capacity,ReadRange);}
-            catch(InvalidDataException e){Append("GPT не подтверждена: "+e.Message+"\r\n");gpt=Array.Empty<LayoutPartition>();}
-            Append(draft.Assess(identity,gpt)+"\r\n");
+            using var session=await OpenReadTransport(temp);
+            var identity=await session.Identity();
+            if(session.Mode!="Loader"||!DeviceDiagnostic.Same(expected,identity)||!DeviceDiagnostic.CanRead(identity))
+                throw new IOException("Рабочий Loader, Direct LBA или исходная USB-цель не подтверждены.");
+            report.Add("Транспорт: "+session.Backend);report.Add(identity.Summary());
+            report.Add(DeviceDiagnostic.AddressingNotice(identity));
+            var reader=new CheckedMetadataRead(session,identity,()=>readStopRequested);
+            var gpt=await PartitionLayout.AssessGpt(identity.Capacity,reader.Read);
+            await reader.Check();
+            report.Add(gpt.Detail);
+            // Exact draft matches require two agreeing GPT copies AND the
+            // full advertised addressing capability; never use a single copy.
+            IReadOnlyList<LayoutPartition> confirmedLayout=
+                gpt.State==GptState.Agreed&&DeviceDiagnostic.HasFullAddressing(identity)&&!suspectMemory
+                ?gpt.DiagnosticPartitions??Array.Empty<LayoutPartition>():Array.Empty<LayoutPartition>();
+            if(confirmedLayout.Count==0)report.Add("Разметка не подтверждена для точного сопоставления; диагностические данные не разрешают запись.");
+            report.Add(draft.Assess(identity,confirmedLayout));
         }
-        finally{InvalidateUsb();try{Directory.Delete(temp,true);}catch{}}
+        catch(Exception e)
+        {
+            failed=true;report.Add("Проверка прервана: "+e.Message);
+            if(e is not OperationCanceledException)suspectMemory=true;
+            InvalidateUsb();
+        }
+        finally
+        {
+            stopRead.Enabled=false;
+            try{Directory.Delete(temp,true);}catch(IOException){}catch(UnauthorizedAccessException){}
+        }
+        string text=string.Join("\r\n\r\n",report);
+        using(var file=new FileStream(dest+".partial",FileMode.CreateNew,FileAccess.Write,FileShare.None))
+        {
+            byte[] bytes=System.Text.Encoding.UTF8.GetBytes(text);file.Write(bytes);file.Flush(true);
+        }
+        File.Move(dest+".partial",dest);
+        Append(text+"\r\nОтчёт: "+dest+"\r\n");
+        SetOutcome(failed?"Проверка прервана, частичный отчёт сохранён.":"Проверка черновика завершена. Запись черновика запрещена.");
+        ShowJournal(true);
     }
 }

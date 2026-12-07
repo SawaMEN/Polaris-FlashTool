@@ -129,7 +129,7 @@ internal sealed partial class MainWindow
         var draftActions=CardActions(draft);
         draftActions.Controls.Add(ForModel(Make("Редактор черновика",EditDraft)));
         draftActions.Controls.Add(ForModel(Make("Проверить пакет",InspectPackage)));
-        draftActions.Controls.Add(DeviceButton("Сверить черновик с устройством",CheckDraft,ReadBackend.RockchipCli));
+        draftActions.Controls.Add(DeviceButton("Сверить черновик с устройством",CheckDraft,recheck:false));
         var guarded=Card(expert,"Постоянный Loader","Требуется проверенный аппаратный профиль и явное подтверждение.");
         guarded.Controls.Add(confirmed);
         CardActions(guarded).Controls.Add(ForRecovery(DeviceButton("Записать постоянный Loader",InstallPermanentLoader,ReadBackend.RockchipCli,recheck:false)));
