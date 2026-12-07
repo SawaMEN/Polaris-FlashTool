@@ -46,6 +46,9 @@ jobs:
           python3 -c 'import json; d=json.load(open("out/loader-dispatch-evidence.json")); print([(x["file"], [(v["view"],[(s["isa"],s["counts"],len(s["clusters"])) for s in v["instruction_views"]]) for v in x.get("views",[])]) for x in d["results"]])' 
           /usr/bin/python3 native/rk3308/disassemble-loader.py --self-test
           timeout 90s /usr/bin/python3 native/rk3308/disassemble-loader.py --catalog loaders > out/loader-disassembly-evidence.json
+          /usr/bin/python3 native/rk3308/inspect-loader-tables.py --self-test
+          timeout 90s /usr/bin/python3 native/rk3308/inspect-loader-tables.py --catalog loaders > out/loader-table-evidence.json
+          python3 -c 'import json; d=json.load(open("out/loader-table-evidence.json")); print("Table evidence:",[(x["file"],[(v["view"],v["known_profile_signatures"]["unique_pair_256_apart"],[(s["isa"],s["table_count"]) for s in v["instruction_views"]]) for v in x.get("views",[])]) for x in d["results"]])'
           python3 -c 'import json; d=json.load(open("out/loader-disassembly-evidence.json")); print("Disassembly:",[(x["file"], [(v["view"],[(s["isa"],s["counts"]) for s in v["instruction_views"]]) for v in x.get("views",[])]) for x in d["results"]])'
           python3 native/rk3308/build-initramfs.py --init out/ram-init-aarch64 --agent out/mtd-probe-aarch64 --out out
           python3 native/rk3308/build-initramfs.py --init out/ram-init-aarch64 --agent out/mtd-probe-aarch64 --out out/repeat
@@ -77,4 +80,5 @@ jobs:
             out/loader-chain-evidence.json
             out/loader-dispatch-evidence.json
             out/loader-disassembly-evidence.json
+            out/loader-table-evidence.json
             out/SHA256SUMS
