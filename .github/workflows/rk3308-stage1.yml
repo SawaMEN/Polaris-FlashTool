@@ -6,6 +6,10 @@ on:
       - 'native/rk3308/*stage1*.py'
       - 'native/rk3308/pvcr5001-unqualified.dts'
       - 'native/rk3308/board-evidence.py'
+      - 'native/rk3308/compare-board-dt.py'
+      - 'native/rk3308/inspect-original-boot.py'
+      - 'native/rk3308/audit-usb-reference.py'
+      - 'native/rk3308/inspect-rkbin.py'
       - 'native/rk3308/inspect-boot-chain.py'
       - 'native/rk3308/build-stage1-kernel.sh'
       - 'native/rk3308/runtime-kit.py'
@@ -30,6 +34,7 @@ jobs:
         run: |
           python3 native/rk3308/check-stage1-config.py --self-test
           python3 native/rk3308/board-evidence.py --self-test
+          python3 native/rk3308/compare-board-dt.py --self-test
       - name: Compile guarded Rockchip kernel
         run: bash native/rk3308/build-stage1-kernel.sh out
       - name: Build and verify unified inactive research kit
@@ -60,5 +65,6 @@ jobs:
             out/kernel-SHA256SUMS
             out/source-sha256.txt
             out/board-skeleton-evidence.json
+            out/board-port-evidence.json
             out/kit-evidence.json
             out/rk3308-research-kit-NOT-BOOTABLE.zip

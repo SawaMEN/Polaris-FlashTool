@@ -41,6 +41,7 @@ jobs:
           qemu-aarch64 out/ram-init-aarch64 --self-test
           python3 native/rk3308/check-boot-config.py --self-test
           python3 native/rk3308/inspect-original-boot.py --self-test
+          python3 native/rk3308/compare-board-dt.py --self-test
           python3 native/rk3308/inspect-boot-chain.py --self-test
           python3 native/rk3308/inspect-boot-chain.py --catalog loaders > out/loader-chain-evidence.json
           cat out/loader-chain-evidence.json

@@ -36,6 +36,12 @@ for node in nand-controller@ff4b0000 usb@ff400000 usb@ff440000 usb@ff450000 mmc@
 done
 # Keep only the offline evidence, never publish this unqualified DTB.
 python3 "$here/inspect-boot-chain.py" --dtb "$work/pvcr5001.dtb" > "$out/board-skeleton-evidence.json"
+# Optional local evidence, never present in public CI by default.
+board_args=()
+if [[ -n "${POLARIS_ORIGINAL_BOOT_ARCHIVE:-}" ]]; then
+  board_args=(--original-archive "$POLARIS_ORIGINAL_BOOT_ARCHIVE")
+fi
+python3 "$here/compare-board-dt.py" --reference-dtb "$work/pvcr5001.dtb" "${board_args[@]}" > "$out/board-port-evidence.json"
 make -C "$src" O="$build" -j"$(nproc)" Image
 install -m 0644 "$build/arch/arm64/boot/Image" "$out/Image-rk3308-COMPILE-ONLY"
 install -m 0644 "$build/.config" "$out/kernel.config"
