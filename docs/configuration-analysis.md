@@ -12,13 +12,13 @@
 
 | Раздел / файл | Результат |
 |---|---|
-| userdata: /bin/hostapd.conf | Один литерал PVCR-6001; два совпадения ssid=, включая возможные комментарии |
+| userdata: /bin/hostapd.conf | Активная директива ssid=PVCR-6001 подтверждена; суффикс отсутствует |
 | home: /robot/config/run/.sys.conf | ProductKey=PVCR-6001, Robot_type=RPD3Z |
 | home: /robot/config/run/.sys_backup.conf | Те же идентификаторы |
 | home: /robot/config/run/yx_bot.db | Упоминание ProductKey и PVCR-6001 |
 | home: fringe_ty.svc, robot.svc, libtuya_iot.so | Ссылки на ProductKey, hostapd или SSID; не доказательство выполнения конкретного пути |
 
-Файл /bin/hostapd.conf указан относительно корня userdata.img, а не установленный абсолютный путь в работающей системе. Сначала нужно подтвердить точную активную директиву и отсутствие перегенерации при старте.
+Файл /bin/hostapd.conf указан относительно корня userdata.img, а не установленный абсолютный путь в работающей системе. [Независимый тест SSID](https://github.com/SawaMEN/Polaris-FlashTool/actions/runs/47805087529) подтвердил точную активную директиву и однобайтовый кандидат на оригинальном донорском userdata. Сборка Windows с новым действием [успешна](https://github.com/SawaMEN/Polaris-FlashTool/actions/runs/47805087532). Не доказано, что именно этот файл используется запущенным hostapd или не перегенерируется при старте.
 
 ## Предпочтительный порядок
 
