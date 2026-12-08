@@ -29,8 +29,9 @@ internal sealed partial class MainWindow
                 var prior=await Task.Run(()=>Pvcr5004RepairReview.PriorProbeState(AutomaticBackupRoot()));
                 if(prior.OemAttempted)
                 {
-                    Append("OEM эксперимент уже выполнялся. Автоматический повтор запрещён; изучите capture.txt. NAND не записывается.\r\n");
-                    SetOutcome("Предыдущий OEM отчёт требует анализа.");return;
+                    var report=await Task.Run(()=>Pvcr5004OemReport.Latest(AutomaticBackupRoot()));
+                    Append("Предыдущая OEM диагностика: "+report.Result+"\r\n"+report.Summary+"\r\n"+report.Recommendation+"\r\n");
+                    SetOutcome(report.Summary);return;
                 }
                 if(prior.PatchedComplete)
                 {

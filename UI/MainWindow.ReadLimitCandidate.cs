@@ -68,6 +68,9 @@ internal sealed partial class MainWindow
                         throw new IOException("Исходное чтение не подтверждено.");
                 }
                 if(low[0].AsSpan().SequenceEqual(low[1]))throw new IOException("Исходные адреса не различаются.");
+                if(probeOnly&&(DeviceDiagnostic.Digest(low[0])!="C384BC3A79EF1CBF1BD48F4CFAC70F3F1AC36E86BC8AAAE3EA3DF8145C281E5C"||
+                    DeviceDiagnostic.Digest(low[1])!="075A4755C6B194F9106EE01AD0AA24DE29C64E8766CAEA56727AB24DEF8D4F97"))
+                    throw new IOException("Нижние контрольные выборки отличаются от исходного дампа 5004. Точечный эксперимент остановлен.");
                 foreach(uint address in highAddresses)
                 {
                     byte[] a=await old.Read(address,64),b=await old.Read(address,64);
@@ -93,7 +96,7 @@ internal sealed partial class MainWindow
                     var gpt=await PartitionLayout.AssessGpt(before.Capacity,Twice);
                     var review=ServiceFirmware.CompareLayout(service!.Parameter!.Text,before.Capacity,gpt);
                     Log(review.Report);
-                    if(!review.Matches)throw new IOException("Заводская разметка не подтверждена; OEM Loader не передан.");
+                    if(!review.Matches||(probeOnly&&(gpt.DiagnosticPartitions==null||!Pvcr5004CaptureReview.Matches(gpt.DiagnosticPartitions))))throw new IOException("Заводская или исходная разметка не подтверждена; OEM Loader не передан.");
                 }
                 if(!DeviceDiagnostic.Same(before,await old.Identity()))throw new IOException("Исходная USB-цель изменилась.");
             }

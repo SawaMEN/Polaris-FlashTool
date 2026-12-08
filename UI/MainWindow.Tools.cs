@@ -18,7 +18,7 @@ internal sealed partial class MainWindow
             "Создание отдельного файла для исследования лимита чтения. Не загружает Loader, не изменяет текущий сеанс и не разрешает запись NAND."))
             .Controls.Add(Make("Тест: создать кандидат снятия 32 МиБ",ExportReadLimitCandidate));
         CardActions(Card(setup,"Экспериментальная проверка чтения Loader",
-            "PVCR 5001 / 5004, Rockusb и оригинальный 2.11.143. Контрольные чтения, холодный MaskROM и два полных прохода. Без записи NAND. Для 5004 аппаратный результат пока не подтверждён."))
+            "PVCR 5001 / 5004, Rockusb и оригинальный 2.11.143. Контрольные чтения, холодный MaskROM и два полных прохода. Без записи NAND. Для 5004 двойное чтение подтверждено; каждый сеанс проверяется заново."))
             .Controls.Add(ForModel(Make("Тест: снять лимит 32 МиБ",TestReadLimitCandidate)));
         CardActions(Card(setup,"PVCR 5004 — точечная диагностика","Три диапазона boot/home; обычное, смещённое и дробное чтение. Только RAM и чтение.")).Controls.Add(ForModel(Make("Проверить подозрительные диапазоны",ProbeObserved5004Damage)));
         var connectionTests=CardActions(Card(setup,"Проверка компонентов"));
@@ -87,6 +87,7 @@ internal sealed partial class MainWindow
         service.Controls.Add(Make("Проверить / извлечь сервисный IMG",InspectServiceFirmware));
         service.Controls.Add(DeviceButton("Сравнить заводской Parameter и GPT",CompareServiceFirmwareGpt));
         service.Controls.Add(DeviceButton("Точечная проверка 5004 заводским Loader",ProbeObserved5004Oem));
+        service.Controls.Add(Make("Проверить журнал OEM 5004",ReviewObserved5004OemReport));
         service.Controls.Add(DeviceButton("Тест OEM Loader 2024 (5004, только RAM)",TestOemServiceLoader));
         service.Controls.Add(Make("Автоподготовка USB по модели",PrepareServiceFirmwareAutomatically));
         service.Controls.Add(Make("Подготовить USB из выбранного IMG",PrepareServiceFirmwareUsb));

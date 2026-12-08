@@ -23,6 +23,15 @@ internal sealed partial class MainWindow
         }
         finally{stopRead.Enabled=false;}
     }
+    async Task ReviewObserved5004OemReport()
+    {
+        using var file=new OpenFileDialog{Title="Выберите capture.txt OEM-диагностики",Filter="Журнал|*.txt"};
+        if(file.ShowDialog(this)!=DialogResult.OK)return;
+        if(new FileInfo(file.FileName).Length>1024*1024)throw new IOException("Слишком большой журнал.");
+        var result=await Task.Run(()=>Pvcr5004OemReport.Assess(File.ReadAllText(file.FileName)));
+        Append("Оценка OEM: "+result.Result+"\r\n"+result.Summary+"\r\n"+result.Recommendation+"\r\n");
+        SetOutcome(result.Summary);ShowJournal(true);
+    }
     Task ProbeObserved5004Damage()=>RunReadLimitCandidate(null,true);
     async Task ProbeObserved5004Oem()
     {
