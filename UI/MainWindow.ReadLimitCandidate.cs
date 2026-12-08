@@ -5,13 +5,14 @@ internal sealed partial class MainWindow
     ReadLimitExperimentPolicy? readLimitExperiment;
     // Do not register this candidate as an original catalog Loader.
     Task TestReadLimitCandidate()=>RunReadLimitCandidate(null);
-    async Task RunReadLimitCandidate(ServiceInspection? service)
+    async Task RunReadLimitCandidate(ServiceInspection? service,bool probeOnly=false)
     {
         string model=SelectedModel();
         if(!ReadLimitExperimentPolicy.SupportsModel(model)||cliQuarantined||ramRepairWriteLock||donorWriteAttempted)
             throw new IOException("Нужен новый сеанс PVCR 5001 или PVCR 5004 без ранее начатой записи или RAM-эксперимента.");
         if(localForumLoader==null)throw new IOException("Нет оригинального Loader 2.11.143.");
         bool oem=service!=null;
+        if(probeOnly&&(model!="PVCR 5004"||oem))throw new IOException("Точечная проверка только для исследованного 5004 с модифицированным 2.11.143.");
         if(oem&&(model!="PVCR 5004"||service!.Package.Version!=ServiceFirmware.P34))
             throw new IOException("OEM эксперимент ограничен PVCR 5004 и точным пакетом 03.19.0020.0807.");
         var candidate=await Task.Run(()=>{
@@ -26,9 +27,9 @@ internal sealed partial class MainWindow
         if(nodes.Count!=1||ReadTransportSelector.Select(nodes)!=ReadBackend.RockchipCli)
             throw new IOException("Для этого эксперимента сначала подключите выбранную модель через Rockusb и оригинальный 2.11.143.");
         string root=AutomaticBackupRoot();Directory.CreateDirectory(root);
-        if(new DriveInfo(Path.GetPathRoot(root)!).AvailableFreeSpace<OperationLimits.CaptureSpace(950272L*512,false))
+        if(!probeOnly&&new DriveInfo(Path.GetPathRoot(root)!).AvailableFreeSpace<OperationLimits.CaptureSpace(950272L*512,false))
             throw new IOException("Недостаточно места для двойного чтения.");
-        if(!Ask("Проверить "+(oem?"заводской MiniLoaderAll.bin 2024":"экспериментальный Loader 2.11.143 с изменённым лимитом чтения")+" на "+model+"? "+
+        if(!Ask((probeOnly?"Точечная проверка трёх подозрительных диапазонов без полного чтения. ":"")+"Проверить "+(oem?"заводской MiniLoaderAll.bin 2024":"экспериментальный Loader 2.11.143 с изменённым лимитом чтения")+" на "+model+"? "+
             "Сначала проверим текущие данные, затем потребуется холодный MaskROM. "+
             "Программа передаст Loader только в RAM, не будет записывать NAND и не будет перезагружать робот. "+
             (oem?"OEM Loader на плате ещё не проверен. ":"Для модифицированного 2.11.143 получено подтверждение двойного чтения PVCR 5004; новый сеанс проверяется заново. ")+"Продолжить?"))return;
@@ -154,7 +155,14 @@ internal sealed partial class MainWindow
             // may otherwise look like repeatable successful reading.
             if(samples.Skip(low.Length).All(x=>!ReadLimitExperimentPolicy.Informative(x)))
                 throw new IOException("Все верхние выборки однородны; чтение не доказано.");
-            await Check();Log("PROBES PASS; starting two independent full logical reads");
+            await Check();
+            if(probeOnly)
+            {
+                status.Text="Проверка трёх диапазонов с разными границами чтения…";
+                await Pvcr5004RepairReview.Probe(session.Read,Check,()=>readStopRequested,Log);
+                SetOutcome("Точечная диагностика завершена. Отправьте capture.txt; NAND не записывалась.");return;
+            }
+            Log("PROBES PASS; starting two independent full logical reads");
             void Progress(int phase,uint done,uint total)
             {
                 ulong all=(ulong)total*2,completed=(ulong)(phase-1)*total+done;

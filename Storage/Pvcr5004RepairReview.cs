@@ -1,0 +1,133 @@
+using System.Security.Cryptography;
+using System.Text;
+using System.Text.Json;
+namespace PolarisFlashTool;
+
+// Qualified only for the exact operator-reported 5004 image. Generic helpers
+// can later be qualified on other models; no authorization to write NAND.
+internal static class Pvcr5004RepairReview
+{
+    internal sealed record Range(string Partition,uint Lba,uint Sectors,string OriginalSha256,string ReplacementSha256);
+    internal static IReadOnlyList<Range> Observed {get;}=Array.AsReadOnly(new[]{
+        new Range("boot",25120,544,"DF035628C4D01ACAD6393A644952F634960775DFAC7966D3C72E45823D62A27C","ADCE51D2C4F7B7EC4DCEDC618207AF690B0C303225BA646FA7E749657689ECC2"),
+        new Range("boot",25672,321,"2E84893502D4A1045C9A92BFE4E9113E33A6585413383C5C067F89C2DAC742FC","01218C613FCCABBAEE89D4E63A28E77E5B3D4E59636ED68A02BD62A45C331A6B"),
+        new Range("home",239752,8,"BBDDC935EA9D51AB699D966F4F941B1B4C68FEC9E27B295E2D52C266E0D17612","B8D52BB23A678A595A7DC7E0EB91F317A5DA259C27FA5CA893E9DC89DC1DEBDC")});
+    static string Hash(ReadOnlySpan<byte> b)=>Convert.ToHexString(SHA256.HashData(b));
+    static void Need(bool condition,string error){if(!condition)throw new InvalidDataException(error);}
+    internal static string? FindObservedDump(string root)
+    {
+        if(!Directory.Exists(root))return null;
+        foreach(string dir in Directory.EnumerateDirectories(root,"PVCR-5004-read-limit-experiment-*").OrderByDescending(Directory.GetLastWriteTimeUtc).Take(32))
+        {
+            string path=Path.Combine(dir,"experimental-read-limit-verified.img");
+            if(!File.Exists(path)||(File.GetAttributes(path)&FileAttributes.ReparsePoint)!=0)continue;
+            using var file=new FileStream(path,FileMode.Open,FileAccess.Read,FileShare.Read);
+            if(file.Length==(long)Pvcr5004CaptureReview.Capacity*512&&
+                Convert.ToHexString(SHA256.HashData(file))==Pvcr5004CaptureReview.ObservedHash)return path;
+        }
+        return null;
+    }
+    internal static IReadOnlyList<Range> Differences(string partition,uint start,byte[] original,byte[] candidate)
+    {
+        Need(original.Length==candidate.Length&&original.Length%512==0,"Размеры разделов отличаются.");
+        var result=new List<Range>();
+        int count=original.Length/512;
+        bool Diff(int i)=>!original.AsSpan(i*512,512).SequenceEqual(candidate.AsSpan(i*512,512));
+        for(int i=0;i<count;)
+        {
+            if(!Diff(i)){i++;continue;}
+            int first=i++;
+            while(i<count&&Diff(i))i++;
+            int offset=first*512,length=(i-first)*512;
+            result.Add(new(partition,checked(start+(uint)first),(uint)(i-first),
+                Hash(original.AsSpan(offset,length)),Hash(candidate.AsSpan(offset,length))));
+        }
+        return result;
+    }
+    internal static async Task<string> Build(string dump,ServiceInspection service,string output,Func<bool> cancelled)
+    {
+        void Stop(){if(cancelled())throw new OperationCanceledException();}
+        Stop();
+        Need(service.Package.Version==ServiceFirmware.P34&&service.Parameter!=null&&service.Inner!=null,"Нужен заводской IMG 03.19.0020.0807.");
+        using var source=new FileStream(dump,FileMode.Open,FileAccess.Read,FileShare.Read);
+        Need(source.Length==(long)Pvcr5004CaptureReview.Capacity*512,"Не полный образ.");
+        string sha=Convert.ToHexString(await SHA256.HashDataAsync(source));
+        Need(sha==Pvcr5004CaptureReview.ObservedHash,"Этот мастер ограничен точным исходным дампом 5004 от 08.12.2026.");
+        async Task<byte[]> Read(uint lba,uint n)
+        {
+            Stop();Need(n>0&&(ulong)lba+n<=Pvcr5004CaptureReview.Capacity,"Диапазон вне дампа.");
+            source.Position=(long)lba*512;byte[] b=new byte[checked((int)n*512)];
+            await source.ReadExactlyAsync(b);return b;
+        }
+        var gpt=await PartitionLayout.AssessGpt(Pvcr5004CaptureReview.Capacity,Read);
+        Need(gpt.State==GptState.Agreed&&gpt.DiagnosticPartitions!=null&&Pvcr5004CaptureReview.Matches(gpt.DiagnosticPartitions),"Обе GPT и исходная разметка должны совпадать.");
+        Need(ServiceFirmware.CompareLayout(service.Parameter!.Text,Pvcr5004CaptureReview.Capacity,gpt).Matches,"Заводской Parameter отличается.");
+        byte[] boot=await Read(0x4100,0x4f00),recovery=await Read(0x29000,0x6000),home=await Read(0x30000,0x20000);
+        Need(Hash(recovery)=="BF823AD55D7515F3AAB32DE07DACA5C7BB3DD05487D73FF9969029CCA201BF4B","Recovery отличается от исследованного.");
+        var fixedBoot=LegacyAndroidBoot.RepairFromRecovery(boot,recovery);
+        var part=service.Inner!.Parts.Single(p=>p.Kind=="RKAF"&&p.Name=="home");
+        byte[] oem=service.Files["imgfile/update.img"].AsSpan(checked((int)part.Offset),checked((int)part.Length)).ToArray();
+        Need(oem.Length==22126592&&Hash(oem)=="F57C639DFE25E50FD09F36970205299781C84ED9BCC2824674BBC5B6CEE44364"&&
+            oem.AsSpan(0,4).SequenceEqual("hsqs"u8),"OEM home отличается.");
+        byte[] fixedHome=(byte[])home.Clone();oem.CopyTo(fixedHome,0);
+        var ranges=Differences("boot",0x4100,boot,fixedBoot).Concat(Differences("home",0x30000,home,fixedHome)).ToArray();
+        Need(ranges.SequenceEqual(Observed)&&Hash(fixedBoot)=="271C88C29A69B35C4BE4779BC6703E08280C850E4673DE4B1DCBC5958A22841A"&&
+            Hash(fixedHome)=="F0F19E9249C196B3125DBCAA725B7ED8AAEA7CC7C0DA2E97BA363EB67120CA82",
+            "Диапазоны или итоговые SHA256 не соответствуют исследованному результату.");
+        string staging=output+".partial";Need(!Directory.Exists(staging)&&!Directory.Exists(output),"Папка уже существует.");
+        Directory.CreateDirectory(staging);
+        try
+        {
+            // Use an explicitly non-flash manifest name; never a recovery package.
+            foreach(var p in ranges)
+            {
+                Stop();uint start=p.Partition=="boot"?0x4100u:0x30000u;
+                byte[] candidate=p.Partition=="boot"?fixedBoot:fixedHome;
+                byte[] data=candidate.AsSpan(checked((int)(p.Lba-start)*512),checked((int)p.Sectors*512)).ToArray();
+                string path=Path.Combine(staging,$"{p.Partition}_LBA_{p.Lba:X8}_{p.Sectors}_sectors.bin");
+                using var f=new FileStream(path,FileMode.CreateNew,FileAccess.Write,FileShare.None);f.Write(data);f.Flush(true);
+            }
+            File.WriteAllText(Path.Combine(staging,"offline-review.json"),JsonSerializer.Serialize(new{schema=1,status="offline-only-not-flash-package",model="PVCRDC 5004",sourceSha256=sha,changedSectors=ranges.Sum(x=>(long)x.Sectors),bootHeaderSha1=LegacyAndroidBoot.Parse(fixedBoot).HeaderSha1,ranges},new JsonSerializerOptions{WriteIndented=true}));
+            File.WriteAllText(Path.Combine(staging,"README.txt"),"Только исследовательские кандидаты. Не записывать NAND. Оба GPT совпали; boot SHA1 восстановлена; home совпадает с оригинальным OEM в пределах OEM image. Не подтверждает физическую неисправность; нужна независимая проверка адресации.");
+            Stop();Directory.Move(staging,output);
+        }
+        catch{try{Directory.Delete(staging,true);}catch(IOException){}catch(UnauthorizedAccessException){}throw;}
+        return "Получены три офлайн-диапазона, 873 сектора; boot SHA1 и OEM home подтверждены. Запись запрещена. "+output;
+    }
+    // Same transport, but different request boundaries and sizes. Not an
+    // independent physical transport, never sufficient for write permission.
+    internal static async Task Probe(Func<uint,uint,Task<byte[]>> read,Func<Task> check,Func<bool> cancelled,Action<string> log)
+    {
+        async Task<byte[]> Read(uint lba,uint n)
+        {
+            if(cancelled())throw new OperationCanceledException();
+            byte[] b=await read(lba,n);
+            Need(b.Length==n*512L&&ReadComparison.CcSectors(b)==0,"Неполное чтение или CC.");
+            return b;
+        }
+        await check();
+        foreach(var p in Observed)
+        {
+            byte[] direct=await Read(p.Lba,p.Sectors);
+            byte[] shifted=await Read(p.Lba-1,p.Sectors+2);
+            byte[] segmented=new byte[checked((int)p.Sectors*512)];
+            for(uint i=0;i<p.Sectors;)
+            {
+                uint n=Math.Min(37u,p.Sectors-i);
+                var b=await Read(p.Lba+i,n);b.CopyTo(segmented,checked((int)i*512));i+=n;
+            }
+            string a=Hash(direct),bhash=Hash(shifted.AsSpan(512,direct.Length)),c=Hash(segmented);
+            string Classify(string hash)=>hash==p.OriginalSha256?"ORIGINAL":hash==p.ReplacementSha256?"OEM_OR_RECOVERY":"OTHER";
+            log($"RANGE {p.Partition} LBA 0x{p.Lba:X} sectors {p.Sectors}: direct {a} ({Classify(a)}); shifted {bhash} ({Classify(bhash)}); segmented37 {c} ({Classify(c)}); "+(a==bhash&&a==c?"CONSISTENT":"MISMATCH"));
+            await check();
+        }
+        log("PROBE COMPLETE; same transport with alternative boundaries; not independent hardware verification; no NAND write authority.");
+    }
+    internal static void SelfTest()
+    {
+        byte[] a=new byte[2048],b=(byte[])a.Clone();b[1]=7;b[512]=9;b[1536]=4;
+        var diff=Differences("test",100,a,b);
+        if(diff.Count!=2||diff[0].Lba!=100||diff[0].Sectors!=2||diff[1].Lba!=103||diff[1].Sectors!=1||
+            Observed.Sum(p=>(long)p.Sectors)!=873)throw new Exception("Repair range grouping");
+    }
+}

@@ -20,6 +20,7 @@ internal sealed partial class MainWindow
         CardActions(Card(setup,"Экспериментальная проверка чтения Loader",
             "PVCR 5001 / 5004, Rockusb и оригинальный 2.11.143. Контрольные чтения, холодный MaskROM и два полных прохода. Без записи NAND. Для 5004 аппаратный результат пока не подтверждён."))
             .Controls.Add(ForModel(Make("Тест: снять лимит 32 МиБ",TestReadLimitCandidate)));
+        CardActions(Card(setup,"PVCR 5004 — точечная диагностика","Три диапазона boot/home; обычное, смещённое и дробное чтение. Только RAM и чтение.")).Controls.Add(ForModel(Make("Проверить подозрительные диапазоны",ProbeObserved5004Damage)));
         var connectionTests=CardActions(Card(setup,"Проверка компонентов"));
         connectionTests.Controls.Add(Make("Отчёт USB-драйвера",InspectWindowsDriver));
         connectionTests.Controls.Add(Make("Проверить режим USB plug",DetectUsbMode));
@@ -39,6 +40,7 @@ internal sealed partial class MainWindow
         var backupActions=CardActions(save);
         backupActions.Controls.Add(DeviceButton("Создать копию",RunWizard,primary:true));
         backupActions.Controls.Add(Make("Открыть папку копий",OpenAutomaticBackups));
+        CardActions(Card(backup,"PVCR 5004 — офлайн восстановление","Проверить исходный SHA256, boot/recovery SHA1 и заводской home; подготовить три диапазона без записи.")).Controls.Add(Make("Подготовить точечное восстановление 5004",BuildObserved5004Repair));
         CardActions(Card(backup,"PVCR 5004 — ранее прочитанный дамп","Проверка SHA256 известного двойного чтения от 08.12.2026, анализ GPT и извлечение без повторного USB. Не пакет восстановления.")).Controls.Add(Make("Проверить и извлечь дамп 5004",ReviewObserved5004Dump));
         var inventory=Card(backup,"Библиотека копий","Выберите копию для проверки, сравнения или извлечения. Метаданные не означают, что содержимое уже проверено.");
         backupInventoryStatus.Text="Обновите список для просмотра копий.";backupInventoryStatus.ForeColor=Muted;inventory.Controls.Add(backupInventoryStatus);
