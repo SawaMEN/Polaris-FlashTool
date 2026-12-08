@@ -1,0 +1,40 @@
+{
+  "schema": 1,
+  "release_tag": "research-2026-12-08",
+  "release_url": "https://github.com/SawaMEN/Polaris-FlashTool/releases/tag/research-2026-12-08",
+  "archive_bytes": 232712744,
+  "archive_sha256": "7e4b8d70b887b9a3e5fe92cf7da9ae361a2604ad8d9bcffb423d95415b0c5e3b",
+  "parts": [
+    {
+      "name": "Polaris-Research.zip.001",
+      "bytes": 41943040,
+      "sha256": "f070724db478b98de1c182067626e6318b7c7a246128df3abfec60dc14eb894d"
+    },
+    {
+      "name": "Polaris-Research.zip.002",
+      "bytes": 41943040,
+      "sha256": "b118fe857aadd41a3a7df4d9b23681fcb2dccf6cea69bf03acb997cf193cf682"
+    },
+    {
+      "name": "Polaris-Research.zip.003",
+      "bytes": 41943040,
+      "sha256": "58a0574b1e827360817c82636efd63cdae1ce7c697740c5f0e1080a341eb771b"
+    },
+    {
+      "name": "Polaris-Research.zip.004",
+      "bytes": 41943040,
+      "sha256": "669ab1348408c2089c068fcc741fe068786e8b19183ae0c4c708c5178d24dfb6"
+    },
+    {
+      "name": "Polaris-Research.zip.005",
+      "bytes": 41943040,
+      "sha256": "ec5cbfdae28d5b8c2685ba83b47e40ee383546a2344273b24c5097772781c0ac"
+    },
+    {
+      "name": "Polaris-Research.zip.006",
+      "bytes": 22997544,
+      "sha256": "daa6a09324692fdf3bfba98f88e8ab5df88de1a628c8f08799abaa71a4049d94"
+    }
+  ],
+  "verification": "All GitHub API asset digests equal local part SHA256; local concatenated digest equals original ZIP; ZIP CRC test passed. No remote re-download needed."
+}

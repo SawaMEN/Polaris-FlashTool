@@ -55,7 +55,7 @@ internal static class Pvcr5004RepairReview
                 string log=File.ReadAllText(path);
                 patched|=IsCompletedPatchedProbe(log);
                 oem|=log.Contains("source=OEM service package;",StringComparison.Ordinal)&&
-                    (log.Contains("RAM TRANSFER START;",StringComparison.Ordinal)||log.Contains("EXPERIMENT STOPPED",StringComparison.Ordinal));
+                    log.Contains("RAM TRANSFER START;",StringComparison.Ordinal);
             }
             catch(IOException){}catch(UnauthorizedAccessException){}
         }
@@ -130,6 +130,50 @@ internal static class Pvcr5004RepairReview
     }
     // Same transport, but different request boundaries and sizes. Not an
     // independent physical transport, never sufficient for write permission.
+    internal const uint OemHomeContextLba=0x3a880;
+    internal const string OemHomeContextSha256="58517F3CFD3C1D3A4C1E0EBFB5D5BEB8B2E666DC878004CFE8B3060A7B965486";
+    internal static string ClassifyOemHomeContext(byte[] bytes)
+    {
+        if(bytes.Length!=64*512)return "INVALID_LENGTH";
+        if(ReadComparison.CcSectors(bytes)>0)return "CC_PADDING";
+        return Hash(bytes)==OemHomeContextSha256?"ORIGINAL":"OTHER";
+    }
+    // Bounded OEM path. Do not require unrelated high-LBA probes to pass
+    // before inspecting the one disputed home block.
+    internal static async Task ProbeOemHome(Func<uint,uint,Task<byte[]>> read,Func<Task> check,Func<bool> cancelled,Action<string> log)
+    {
+        async Task<byte[]> Read(uint lba,uint n)
+        {
+            if(cancelled())throw new OperationCanceledException();
+            byte[] data=await read(lba,n);
+            string hash=Hash(data);
+            uint cc=data.Length%512==0?ReadComparison.CcSectors(data):0;
+            log($"OEM HOME READ LBA 0x{lba:X} sectors {n}; bytes {data.Length}; SHA256 {hash}; CC {cc}");
+            Need(data.Length==n*512L&&cc==0,"OEM: неполный ответ или CC; этот путь чтения не подтверждён.");
+            return data;
+        }
+        await check();
+        var p=Observed.Single(x=>x.Partition=="home");
+        byte[] direct=await Read(p.Lba,p.Sectors);
+        string directHash=Hash(direct);
+        log("OEM HOME DIRECT CLASS="+(directHash==p.OriginalSha256?"ORIGINAL":directHash==p.ReplacementSha256?"OEM_OR_RECOVERY":"OTHER"));
+        byte[] shifted=await Read(p.Lba-1,p.Sectors+2);
+        byte[] small=new byte[4096];
+        uint done=0;
+        foreach(uint n in new uint[]{3,3,2})
+        {
+            var b=await Read(p.Lba+done,n);b.CopyTo(small,checked((int)done*512));done+=n;
+        }
+        byte[] context=await Read(OemHomeContextLba,64);
+        string contextClass=ClassifyOemHomeContext(context);
+        bool match=direct.AsSpan().SequenceEqual(shifted.AsSpan(512,4096))&&direct.AsSpan().SequenceEqual(small)&&
+            direct.AsSpan().SequenceEqual(context.AsSpan(checked((int)(p.Lba-OemHomeContextLba)*512),4096));
+        log($"OEM HOME RESULT direct={directHash}; shifted={Hash(shifted.AsSpan(512,4096))}; segmented3={Hash(small)}; context64={Hash(context)}; context_class={contextClass}; {(match?"CONSISTENT":"MISMATCH")}");
+        await check();
+        Need(match,"OEM: разные границы чтения не совпадают.");
+        Need(directHash==p.OriginalSha256&&contextClass=="ORIGINAL","OEM: содержимое отличается от исходного дампа; требуется анализ.");
+        log("OEM HOME PROBE COMPLETE; independent loader, shared Rockchip CLI; no NAND write authority.");
+    }
     internal static async Task Probe(Func<uint,uint,Task<byte[]>> read,Func<Task> check,Func<bool> cancelled,Action<string> log,bool bootOnly=false,bool oem=false)
     {
         async Task<byte[]> Read(uint lba,uint n)
@@ -164,6 +208,7 @@ internal static class Pvcr5004RepairReview
     {
         string journal="source=patched 2.11.143;\nSTOCK BOOT PROBE COMPLETE;\nPATCHED RANGE PROBE COMPLETE;\n"+string.Join("\n",Observed.SelectMany(p=>Enumerable.Repeat($"RANGE {p.Partition} LBA 0x{p.Lba:X} sectors {p.Sectors}: direct {p.OriginalSha256} (ORIGINAL); shifted {p.OriginalSha256} (ORIGINAL); segmented{(p.Partition=="home"?3:37)} {p.OriginalSha256} (ORIGINAL); CONSISTENT",p.Partition=="boot"?2:1)));
         if(!IsCompletedPatchedProbe(journal)||IsCompletedPatchedProbe(journal.Replace("CONSISTENT","MISMATCH"))||IsCompletedPatchedProbe(journal+"\nEXPERIMENT STOPPED"))throw new Exception("Prior diagnostic evidence routing");
+        if(ClassifyOemHomeContext(new byte[64*512])!="OTHER"||ClassifyOemHomeContext(new byte[512])!="INVALID_LENGTH"||ClassifyOemHomeContext(Enumerable.Repeat((byte)0xcc,64*512).ToArray())!="CC_PADDING")throw new Exception("OEM home context classification");
         byte[] a=new byte[2048],b=(byte[])a.Clone();b[1]=7;b[512]=9;b[1536]=4;
         var diff=Differences("test",100,a,b);
         if(diff.Count!=2||diff[0].Lba!=100||diff[0].Sectors!=2||diff[1].Lba!=103||diff[1].Sectors!=1||

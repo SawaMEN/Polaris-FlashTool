@@ -152,6 +152,14 @@ internal sealed partial class MainWindow
                 if(!a.AsSpan().SequenceEqual(low[i])||!b.AsSpan().SequenceEqual(low[i]))
                     throw new IOException("Данные ниже границы изменились.");
             }
+            if(oem&&probeOnly)
+            {
+                status.Text="OEM: проверка home и соседних секторов…";
+                Log("OEM TARGETED HOME START; unrelated upper addresses are not required for this bounded probe.");
+                await Pvcr5004RepairReview.ProbeOemHome(session.Read,Check,()=>readStopRequested,Log);
+                SetOutcome("OEM home: совпадение подтверждено. Отправьте capture.txt; NAND не записывалась.");
+                return;
+            }
             foreach(uint address in highAddresses)
             {
                 byte[] a=await session.Read(address,64),b=await session.Read(address,64);

@@ -16,3 +16,6 @@ Operator log 0.45.6: stock original 2.11.143 and patched 2.11.143 match both obs
 
 ## Архив контрольной точки
 Полный дамп был предоставлен для локального анализа после первого журнала; в публичный GitHub не загружен. Обе копии GPT подтверждены офлайн. [Манифесты, контрольные суммы всех исходников и выдержки журналов](../research/pvcr5004-2026-12-08/README.md). Версия 0.45.7 успешно собрана; аппаратный OEM результат ещё не получен.
+
+## 0.45.8 — bounded OEM check
+The same local image was re-read offline, and replacing the exact 873 sectors in a virtual stream reproduced corrected full SHA256 f42e29dac299054691726de21b3d00ce0ee30665fc6f5e7eae5555fb70920b5e. The targeted OEM path now reads home before unrelated high addresses: direct 8 sectors, shifted 10, true split 3+3+2, and aligned 64-sector surrounding window at LBA 0x3A880 (observed SHA256 58517f3cfd3c1d3a4c1e0ebfb5d5beb8b2e666dc878004cfe8b3060a7b965486). Each response is logged with hash and CC count. Any difference or CC stops. OEM remains untested on hardware. Preflight failure without RAM transfer is no longer treated as a completed attempt. No NAND write or automatic retry after transmission. Archive release checked against all six local parts.
