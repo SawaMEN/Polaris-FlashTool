@@ -1,0 +1,58 @@
+namespace PolarisFlashTool;
+internal sealed partial class MainWindow
+{
+    async Task<ServiceInspection?> ChooseServiceFirmware()
+    {
+        using var file=new OpenFileDialog{Title="Выберите оригинальный сервисный IMG Polaris",Filter="Сервисные пакеты|*.img|Все файлы|*.*"};
+        if(file.ShowDialog(this)!=DialogResult.OK)return null;
+        string path=file.FileName;
+        status.Text="Проверка SHA256, TAR, MD5 и Rockchip…";
+        return await Task.Run(()=>ServiceFirmware.InspectFile(path));
+    }
+    async Task InspectServiceFirmware()
+    {
+        var result=await ChooseServiceFirmware();if(result==null)return;
+        Append(result.Summary()+"\r\n");ShowJournal(true);
+        if(!Ask(result.Summary()+"\r\nИзвлечь проверенные файлы в отдельную папку?")){SetOutcome("Сервисный пакет проверен.");return;}
+        using var folder=new FolderBrowserDialog{Description="Выберите папку для извлечения компонентов"};
+        if(folder.ShowDialog(this)!=DialogResult.OK)return;
+        string path=folder.SelectedPath;
+        string dest=await Task.Run(()=>ServiceFirmware.Extract(result,path));
+        Append("Сервисные компоненты: "+dest+"\r\n");SetOutcome("Компоненты извлечены. Запись NAND не выполнялась.");
+    }
+    async Task PrepareServiceFirmwareUsb()
+    {
+        var result=await ChooseServiceFirmware();if(result==null)return;
+        var models=ServiceFirmware.Models.Where(m=>ServiceFirmware.Compatible(m,result.Package)).ToArray();
+        if(models.Length==0)throw new IOException("Для этой версии нет подтверждённого соответствия в сервисном бюллетене. Доступен только анализ.");
+        using var dialog=new Form{Text="Модель по шильдику",Width=500,Height=245,StartPosition=FormStartPosition.CenterParent};
+        var layout=new FlowLayoutPanel{Dock=DockStyle.Fill,FlowDirection=FlowDirection.TopDown,WrapContents=false,Padding=new Padding(12),AutoScroll=true};
+        var select=new ComboBox{DropDownStyle=ComboBoxStyle.DropDownList,Width=420};
+        select.Items.AddRange(models.Select(m=>(object)m.Name).ToArray());
+        var current=modelSelect.SelectedItem as string;
+        select.SelectedIndex=Array.FindIndex(models,m=>m.Name==current);
+        var detail=new Label{AutoSize=true,MaximumSize=new Size(420,0)};
+        var ok=new Button{Text="Продолжить",AutoSize=true,DialogResult=DialogResult.OK,Enabled=false};
+        void Refresh()
+        {
+            ok.Enabled=select.SelectedIndex>=0;
+            detail.Text=select.SelectedIndex<0?"Укажите точную модель и поколение по шильдику.":
+                "Плата: "+models[select.SelectedIndex].Board+"; универсальная: "+models[select.SelectedIndex].UniversalBoard+
+                (models[select.SelectedIndex].Primary==result.Package.Version?"\r\nОсновная версия по бюллетеню.":"\r\nАльтернативная версия; сначала используйте основную.");
+        }
+        select.SelectedIndexChanged+=(_,_)=>Refresh();Refresh();
+        layout.Controls.Add(new Label{Text=result.Package.Version+" • проверьте точную модель",AutoSize=true});
+        layout.Controls.Add(select);layout.Controls.Add(detail);layout.Controls.Add(ok);dialog.Controls.Add(layout);dialog.AcceptButton=ok;
+        if(dialog.ShowDialog(this)!=DialogResult.OK||select.SelectedIndex<0)return;
+        var model=models[select.SelectedIndex];
+        using var folder=new FolderBrowserDialog{Description="Выберите корень съёмной флешки FAT32 (без других IMG)"};
+        if(folder.ShowDialog(this)!=DialogResult.OK)return;
+        if(!Ask("Скопировать оригинальный пакет "+result.Package.File+" для "+model.Name+" на "+folder.SelectedPath+
+            "? Форматирование и запись NAND не выполняются. Обновление запускает сам робот, только если он нормально загружается."))return;
+        string root=folder.SelectedPath;
+        string dest=await Task.Run(()=>ServiceFirmware.PrepareUsb(result,model,root));
+        Append("USB-пакет подготовлен, SHA256 совпадает: "+dest+"\r\n");
+        Append("Бюллетень 11/04/25-01: безопасно извлеките флешку, включите робот, дождитесь готовности, подключите через OTG к сервисному microUSB. Дождитесь второго голосового сообщения, выключите робот, извлеките флешку и снова включите. SW3 не нажимать. Если робот не загружается, этот способ не подтверждён.\r\n");
+        ShowJournal(true);SetOutcome("Флешка готова • пакет проверен");
+    }
+}

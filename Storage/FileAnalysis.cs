@@ -72,7 +72,18 @@ internal static class FileAnalysis
             case InputKind.Zip:
                 format="ZIP";text.AppendLine("Архив не является RAW-образом. Донорские плагины подключаются через раздел «Прошивки и плагины».");break;
             case InputKind.Gzip:
-                format="Gzip";text.AppendLine("Сжатый файл не является RAW-образом.");break;
+                format="Gzip";text.AppendLine("Сжатый файл не является RAW-образом.");
+                if(ServiceFirmware.Packages.Any(p=>p.Bytes==stream.Length))
+                {
+                    string sha=Convert.ToHexString(SHA256.HashData(stream));stream.Position=0;
+                    if(ServiceFirmware.Match(stream.Length,sha)!=null)
+                    {
+                        var service=ServiceFirmware.Inspect(stream);format="Polaris service GZIP/TAR";
+                        text.AppendLine(service.Summary());
+                        text.AppendLine("Извлечение и подготовка FAT32: Библиотека прошивок → Заводские сервисные пакеты Polaris.");
+                    }
+                }
+                break;
             case InputKind.Raw:
                 format="RAW / отдельный раздел";
                 uint sectors=(uint)(stream.Length/512);
