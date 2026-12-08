@@ -1,0 +1,103 @@
+{
+  "schema": 1,
+  "date": "2026-12-08",
+  "scope": "Fingerprints of actual operator-supplied and derived files, not a public binary mirror. Keep all original files in private storage.",
+  "files": [
+    {
+      "name": "PD3E4E1-YXBOT-03.19.0020.0807.img",
+      "bytes": 22537115,
+      "sha256": "6431ed00165368b01e33ee2f859bea69bf24d970279cca5a77ca8b05825c538e",
+      "role": "OEM service"
+    },
+    {
+      "name": "PD4S-YXBOT-02.19.0008.0901.img",
+      "bytes": 12224852,
+      "sha256": "1a248626c1e9e18ab973f9919f998b78101036fc03fe968a2e80064711982028",
+      "role": "OEM service"
+    },
+    {
+      "name": "PD4S-YXBOT-02.19.0015.1125.img",
+      "bytes": 13032656,
+      "sha256": "2a4c0de22733349e2624f2889e2206d3b41ddd1aede4896090043f6ebf3be9fd",
+      "role": "OEM service"
+    },
+    {
+      "name": "PD4S-YXBOT-02.19.0016.0409.img",
+      "bytes": 13060754,
+      "sha256": "9a6caa4f18ec43c0ed7f7820e0ca54cc07b1113dfa94d33a5866b992de7beb11",
+      "role": "OEM service; compatibility unconfirmed"
+    },
+    {
+      "name": "PD4S1_CB-YXBOT-03.19.0021.1025.img",
+      "bytes": 22803181,
+      "sha256": "7bf65a58403ef853d48caa767cda056da7fd367129402423fcb2bdf1c6faebe7",
+      "role": "OEM G2 service"
+    },
+    {
+      "name": "LBP-PD After sales production testing software 25.03.28.7z",
+      "bytes": 31257681,
+      "sha256": "1eb78c4b8d36a7485af7df2d633d673e258dfd9a5d58af76617d13e92a5d1724",
+      "role": "MPTool original archive"
+    },
+    {
+      "name": "PVCR-5004-service-components.zip",
+      "bytes": 22194920,
+      "sha256": "80b84d9ea2c32ae174733b28d3ff0b97288ee6dc964713628bfeef9c8f6973fe",
+      "role": "extracted OEM components"
+    },
+    {
+      "name": "PVCR5004-offline-repair-candidates.zip",
+      "bytes": 178630,
+      "sha256": "20861adeb71b7a7e45b5ec7d4da9fa717b1bb03c2d778d020da7d73a8ba48d38",
+      "role": "offline research candidates"
+    },
+    {
+      "name": "experimental-read-limit-verified.7z",
+      "bytes": 94597093,
+      "sha256": "157e931aebe009c64dfb52e04f9a4360267ac3b0d891ad8709f6622930801f05",
+      "role": "private device dump"
+    },
+    {
+      "name": "Вставленный текст.txt",
+      "bytes": 26944,
+      "sha256": "1180e2ef1bfd744144742914d7c9276556c6a6a932f3534aa9a6881ca9e010a3",
+      "role": "initial diagnostic"
+    },
+    {
+      "name": "Вставленный текст(1).txt",
+      "bytes": 43127,
+      "sha256": "53ba289813a47a36f9039023c17b47fd2aee993ac8553f1698da00f5113cdb40",
+      "role": "repeat diagnostic"
+    },
+    {
+      "name": "Вставленный текст(2).txt",
+      "bytes": 47622,
+      "sha256": "802158b3c949fbefed21c9a17ef07d6368cac0e401ccb4e419e356db4e4a17af",
+      "role": "USBplug loader switch diagnostic"
+    },
+    {
+      "name": "Вставленный текст(3).txt",
+      "bytes": 69023,
+      "sha256": "4a47dfe4fc8c92917200b1fe0270effe31ef2e31342df6ad56f79d0fb37f3bbc",
+      "role": "original 2.11.143 diagnostic"
+    },
+    {
+      "name": "Вставленный текст(4).txt",
+      "bytes": 32647,
+      "sha256": "3cdafaf76943ccb7df67833d5517f2c8ac1cbef927fcc029ffb71df68aae1e8a",
+      "role": "double-read evidence"
+    },
+    {
+      "name": "Вставленный текст(5).txt",
+      "bytes": 33001,
+      "sha256": "d5ee1f81fb5efc73e43a13cee7fafd0c31c66c96136590ba08ac8b837cfce232",
+      "role": "targeted verification evidence"
+    },
+    {
+      "name": "Смена+по+в+5001+-+6002_260127_125634.pdf",
+      "bytes": 862617,
+      "sha256": "8dfb2b2b5700d432e31337602659f4d9ee14c2d81b5081e29c42d750cf744a18",
+      "role": "service bulletin"
+    }
+  ]
+}

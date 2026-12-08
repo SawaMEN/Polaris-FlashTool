@@ -1,0 +1,27 @@
+{
+  "source": "PD3E4E1-YXBOT-03.19.0020.0807.img",
+  "source_sha256": "6431ed00165368b01e33ee2f859bea69bf24d970279cca5a77ca8b05825c538e",
+  "scope": "Extracted service update components. Not a complete recovery package. No write authorization.",
+  "files": {
+    "MiniLoaderAll.bin": {
+      "size": 309582,
+      "sha256": "f77bf3228a3c9b2e7bedf092625167aba6cf8176991107597ffb491a4c6343c6"
+    },
+    "parameter.parm": {
+      "size": 500,
+      "sha256": "96c113e4467fff1e161cdb2ec7faa18e40ffd70b088c4fdc4f390818e95369a0"
+    },
+    "home.img": {
+      "size": 22126592,
+      "sha256": "f57c639dfe25e50fd09f36970205299781c84ed9bcc2824674bbc5b6cee44364"
+    },
+    "package-file": {
+      "size": 690,
+      "sha256": "9d4e72bd6bb22ae8e09d22d2221b3bf1900495fcb998cba89d86c527f7c445f7"
+    },
+    "parameter.txt": {
+      "size": 488,
+      "sha256": "25431336eec93c4c9987b1e18cb46c3261c900bf016d07712c2218fb16538671"
+    }
+  }
+}

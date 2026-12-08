@@ -1,0 +1,43 @@
+{
+  "schema": 1,
+  "status": "offline-analysis-only-not-flash-package",
+  "model": "PVCRDC 5004",
+  "source_dump_sha256": "7eba9a49e520b9ca20647b1e4388ca3916d6098ee8d028bbb60e8a0b0001f587",
+  "source_dump_bytes": 486539264,
+  "source_recovery_sha256": "bf823ad55d7515f3aab32de07daca5c7bb3dd05487d73ff9969029cca201bf4b",
+  "oem_home_sha256": "f57c639dfe25e50fd09f36970205299781c84ed9bcc2824674bbc5b6cee44364",
+  "boot_header_sha1": "53c0fc4163b021adb057d9c6b580e17ba98df063",
+  "corrected_boot_sha256": "271c88c29a69b35c4be4779bc6703e08280c850e4673de4b1dcbc5958a22841a",
+  "corrected_home_sha256": "f0f19e9249c196b3125dbcaa725b7ed8aaea7cc7c0da2e97ba363eb67120ca82",
+  "ranges": [
+    {
+      "partition": "boot",
+      "lba": 25120,
+      "sectors": 544,
+      "bytes": 278528,
+      "original_sha256": "df035628c4d01acad6393a644952f634960775dfac7966d3c72e45823d62a27c",
+      "replacement_sha256": "adce51d2c4f7b7ec4dcedd618207af690b0c303225ba646fa7e749657689ecc2",
+      "file": "boot_LBA_00006220_544_sectors.bin"
+    },
+    {
+      "partition": "boot",
+      "lba": 25672,
+      "sectors": 321,
+      "bytes": 164352,
+      "original_sha256": "2e84893502d4a1045c9a92bfe4e9113e33a6585413383c5c067f89c2dac742fc",
+      "replacement_sha256": "01218c613fccabbaee89d4e63a28e77e5b3d4e59636ed68a02bd62a45c331a6b",
+      "file": "boot_LBA_00006448_321_sectors.bin"
+    },
+    {
+      "partition": "home",
+      "lba": 239752,
+      "sectors": 8,
+      "bytes": 4096,
+      "original_sha256": "bbddc935ea9d51ab699d966f4f941b1b4c68fec9e27b295e2d52c266e0d17612",
+      "replacement_sha256": "b8d52bb23a678a595a7dc7e0eb91f317a5da259c27fa5ca893e9dc89dc1debdc",
+      "file": "home_LBA_0003A888_8_sectors.bin"
+    }
+  ],
+  "corrected_offline_dump_sha256": "f42e29dac299054691726de21b3d00ce0ee30665fc6f5e7eae5555fb70920b5e",
+  "changed_sectors": 873
+}
