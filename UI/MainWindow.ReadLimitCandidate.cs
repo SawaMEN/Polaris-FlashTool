@@ -6,8 +6,9 @@ internal sealed partial class MainWindow
     // Do not register this candidate as an original catalog Loader.
     async Task TestReadLimitCandidate()
     {
-        if(SelectedModel()!="PVCR 5001"||cliQuarantined||ramRepairWriteLock||donorWriteAttempted)
-            throw new IOException("Нужен новый сеанс PVCR 5001 без ранее начатой записи или RAM-эксперимента.");
+        string model=SelectedModel();
+        if(!ReadLimitExperimentPolicy.SupportsModel(model)||cliQuarantined||ramRepairWriteLock||donorWriteAttempted)
+            throw new IOException("Нужен новый сеанс PVCR 5001 или PVCR 5004 без ранее начатой записи или RAM-эксперимента.");
         if(localForumLoader==null)throw new IOException("Нет оригинального Loader 2.11.143.");
         var candidate=await Task.Run(()=>{
             using var f=File.OpenRead(localForumLoader);
@@ -17,16 +18,16 @@ internal sealed partial class MainWindow
         });
         var nodes=await Task.Run(WindowsUsbInventory.ScanFast);
         if(nodes.Count!=1||ReadTransportSelector.Select(nodes)!=ReadBackend.RockchipCli)
-            throw new IOException("Для этого эксперимента сначала подключите один PVCR 5001 через Rockusb и оригинальный 2.11.143.");
+            throw new IOException("Для этого эксперимента сначала подключите выбранную модель через Rockusb и оригинальный 2.11.143.");
         string root=AutomaticBackupRoot();Directory.CreateDirectory(root);
         if(new DriveInfo(Path.GetPathRoot(root)!).AvailableFreeSpace<OperationLimits.CaptureSpace(950272L*512,false))
             throw new IOException("Недостаточно места для двойного чтения.");
-        if(!Ask("Проверить экспериментальный Loader 2.11.143 с изменённым лимитом чтения? "+
+        if(!Ask("Проверить экспериментальный Loader 2.11.143 с изменённым лимитом чтения на "+model+"? "+
             "Сначала проверим текущие данные, затем потребуется холодный MaskROM. "+
             "Программа передаст Loader только в RAM, не будет записывать NAND и не будет перезагружать робот. "+
             "Работоспособность кандидата на плате ещё не доказана. Продолжить?"))return;
         automaticConnection.Checked=false;
-        string dir=Path.Combine(root,"PVCR-5001-read-limit-experiment-"+Guid.NewGuid().ToString("N"));
+        string dir=Path.Combine(root,model.Replace(' ','-')+"-read-limit-experiment-"+Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(dir);
         string temp=Path.Combine(dir,"transport-temp");Directory.CreateDirectory(temp);
         string journal=Path.Combine(dir,"capture.txt");
@@ -34,7 +35,7 @@ internal sealed partial class MainWindow
         string file=Path.Combine(dir,"read-limit480M-RAM-EXPERIMENT.bin");
         using(var f=new FileStream(file,FileMode.CreateNew,FileAccess.Write,FileShare.None))
         {await f.WriteAsync(candidate.Bytes);f.Flush(true);}
-        Log("EXPERIMENTAL READ ONLY; candidate SHA256 "+candidate.Sha256+
+        Log("EXPERIMENTAL READ ONLY; operator-selected model "+model+"; candidate SHA256 "+candidate.Sha256+
             "; current NAND contents, not original pre-flash firmware.");
         RecoveryIdentity before;
         byte[][] low;
@@ -75,7 +76,7 @@ internal sealed partial class MainWindow
                 throw new IOException("Отключение RK3308 не подтверждено.");
             InvalidateUsb();confirmed.Checked=false;
             loadedRamChoice=null;loadedRamNode=null;loadedRamUsbPlug=false;displayedRamChoice=null;displayedRamNode=null;
-            if(!Ask("Подключите ту же плату через SW3 в исходном MaskROM, к тому же USB-порту с Rockusb. Нажмите «Да» после обнаружения Windows."))return;
+            if(!Ask("Подключите ту же плату в исходном MaskROM ранее проверенным для этой платы способом, к тому же USB-порту с Rockusb. Нажмите «Да» после обнаружения Windows."))return;
             var fresh=await StableUsbNodes();
             if(fresh.Count!=1||ReadTransportSelector.Select(fresh)!=ReadBackend.RockchipCli)
                 throw new IOException("Нужен Rockusb в исходном MaskROM.");
@@ -155,6 +156,11 @@ internal sealed partial class MainWindow
             // Optional offline derivative. A failure here never invalidates
             // the already verified full capture or authorizes another USB read.
             SetOutcome("Полное двойное чтение подтверждено. Экспериментальный дамп сохранён.");
+            if(model!="PVCR 5001")
+            {
+                Log("OFFLINE USERDATA: skipped; 5001-specific layout and SSID transformation do not apply to "+model+". Full dump retained.");
+                return;
+            }
             try
             {
                 status.Text="Извлечение собственного userdata из проверенного дампа…";

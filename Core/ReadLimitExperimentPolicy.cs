@@ -4,6 +4,7 @@ namespace PolarisFlashTool;
 // consumes the authorization just as a successful transfer does.
 internal sealed class ReadLimitExperimentPolicy(string location,string path)
 {
+    internal static bool SupportsModel(string model)=>model is "PVCR 5001" or "PVCR 5004";
     bool pending=true;
     internal void Check(string[] args)
     {
@@ -29,6 +30,8 @@ internal sealed class ReadLimitExperimentPolicy(string location,string path)
     }
     internal static void SelfTest()
     {
+        if(!SupportsModel("PVCR 5001")||!SupportsModel("PVCR 5004")||SupportsModel("PVCR 5003")||SupportsModel("PVCR 6001")||SupportsModel(""))
+            throw new Exception("Read-limit experiment model policy");
         var policy=new ReadLimitExperimentPolicy("212","candidate.bin");
         void Reject(string[] args){try{policy.Check(args);}catch(IOException){return;}throw new Exception("Experimental CLI command accepted");}
         Reject(["-s","212","db","other.bin"]);
