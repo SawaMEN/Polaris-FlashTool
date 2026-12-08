@@ -12,7 +12,7 @@ internal sealed partial class MainWindow
             throw new IOException("Нужен новый сеанс PVCR 5001 или PVCR 5004 без ранее начатой записи или RAM-эксперимента.");
         if(localForumLoader==null)throw new IOException("Нет оригинального Loader 2.11.143.");
         bool oem=service!=null;
-        if(probeOnly&&(model!="PVCR 5004"||oem))throw new IOException("Точечная проверка только для исследованного 5004 с модифицированным 2.11.143.");
+        if(probeOnly&&model!="PVCR 5004")throw new IOException("Точечная проверка только для исследованного 5004.");
         if(oem&&(model!="PVCR 5004"||service!.Package.Version!=ServiceFirmware.P34))
             throw new IOException("OEM эксперимент ограничен PVCR 5004 и точным пакетом 03.19.0020.0807.");
         var candidate=await Task.Run(()=>{
@@ -167,7 +167,7 @@ internal sealed partial class MainWindow
             if(probeOnly)
             {
                 status.Text="Проверка трёх диапазонов с разными границами чтения…";
-                await Pvcr5004RepairReview.Probe(session.Read,Check,()=>readStopRequested,Log);
+                await Pvcr5004RepairReview.Probe(session.Read,Check,()=>readStopRequested,Log,oem:oem);
                 SetOutcome("Точечная диагностика завершена. Отправьте capture.txt; NAND не записывалась.");return;
             }
             Log("PROBES PASS; starting two independent full logical reads");

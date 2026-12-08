@@ -27,6 +27,40 @@ internal static class Pvcr5004RepairReview
         }
         return null;
     }
+    // Existing local reports select the next read-only diagnostic, never
+    // authorize writes or substitute for live identity / sample checks.
+    internal static bool IsCompletedPatchedProbe(string journal)
+    {
+        if(!journal.Contains("source=patched 2.11.143;",StringComparison.Ordinal)||
+            !journal.Contains("STOCK BOOT PROBE COMPLETE;",StringComparison.Ordinal)||
+            !journal.Contains("PATCHED RANGE PROBE COMPLETE;",StringComparison.Ordinal)||
+            journal.Contains("EXPERIMENT STOPPED",StringComparison.Ordinal))return false;
+        var lines=journal.Split('\n').Select(x=>x.TrimEnd('\r')).ToArray();
+        return Observed.All(p=>{
+            string h=p.OriginalSha256+" (ORIGINAL)";
+            string expected=$"RANGE {p.Partition} LBA 0x{p.Lba:X} sectors {p.Sectors}: direct {h}; shifted {h}; segmented37 {h}; CONSISTENT";
+            return lines.Count(l=>l==expected||p.Partition=="home"&&l==expected.Replace("segmented37","segmented3",StringComparison.Ordinal))>=(p.Partition=="boot"?2:1);
+        });
+    }
+    internal static (bool PatchedComplete,bool OemAttempted) PriorProbeState(string root)
+    {
+        bool patched=false,oem=false;
+        if(!Directory.Exists(root))return (false,false);
+        foreach(string dir in Directory.EnumerateDirectories(root,"PVCR-5004-read-limit-experiment-*").OrderByDescending(Directory.GetLastWriteTimeUtc).Take(64))
+        {
+            string path=Path.Combine(dir,"capture.txt");
+            try
+            {
+                if(!File.Exists(path)||(File.GetAttributes(path)&FileAttributes.ReparsePoint)!=0||new FileInfo(path).Length>1024*1024)continue;
+                string log=File.ReadAllText(path);
+                patched|=IsCompletedPatchedProbe(log);
+                oem|=log.Contains("source=OEM service package;",StringComparison.Ordinal)&&
+                    (log.Contains("RAM TRANSFER START;",StringComparison.Ordinal)||log.Contains("EXPERIMENT STOPPED",StringComparison.Ordinal));
+            }
+            catch(IOException){}catch(UnauthorizedAccessException){}
+        }
+        return (patched,oem);
+    }
     internal static IReadOnlyList<Range> Differences(string partition,uint start,byte[] original,byte[] candidate)
     {
         Need(original.Length==candidate.Length&&original.Length%512==0,"Размеры разделов отличаются.");
@@ -96,7 +130,7 @@ internal static class Pvcr5004RepairReview
     }
     // Same transport, but different request boundaries and sizes. Not an
     // independent physical transport, never sufficient for write permission.
-    internal static async Task Probe(Func<uint,uint,Task<byte[]>> read,Func<Task> check,Func<bool> cancelled,Action<string> log,bool bootOnly=false)
+    internal static async Task Probe(Func<uint,uint,Task<byte[]>> read,Func<Task> check,Func<bool> cancelled,Action<string> log,bool bootOnly=false,bool oem=false)
     {
         async Task<byte[]> Read(uint lba,uint n)
         {
@@ -111,20 +145,25 @@ internal static class Pvcr5004RepairReview
             byte[] direct=await Read(p.Lba,p.Sectors);
             byte[] shifted=await Read(p.Lba-1,p.Sectors+2);
             byte[] segmented=new byte[checked((int)p.Sectors*512)];
+            uint chunk=p.Partition=="home"?3u:37u;
             for(uint i=0;i<p.Sectors;)
             {
-                uint n=Math.Min(37u,p.Sectors-i);
+                uint n=Math.Min(chunk,p.Sectors-i);
                 var b=await Read(p.Lba+i,n);b.CopyTo(segmented,checked((int)i*512));i+=n;
             }
             string a=Hash(direct),bhash=Hash(shifted.AsSpan(512,direct.Length)),c=Hash(segmented);
             string Classify(string hash)=>hash==p.OriginalSha256?"ORIGINAL":hash==p.ReplacementSha256?"OEM_OR_RECOVERY":"OTHER";
-            log($"RANGE {p.Partition} LBA 0x{p.Lba:X} sectors {p.Sectors}: direct {a} ({Classify(a)}); shifted {bhash} ({Classify(bhash)}); segmented37 {c} ({Classify(c)}); "+(a==bhash&&a==c?"CONSISTENT":"MISMATCH"));
+            log($"RANGE {p.Partition} LBA 0x{p.Lba:X} sectors {p.Sectors}: direct {a} ({Classify(a)}); shifted {bhash} ({Classify(bhash)}); segmented{chunk} {c} ({Classify(c)}); "+(a==bhash&&a==c?"CONSISTENT":"MISMATCH"));
             await check();
+            Need(a==bhash&&a==c,"Разные границы чтения дали разные данные; дальнейшие действия остановлены.");
+            Need(a==p.OriginalSha256,"Диапазон отличается от исходного дампа; требуется новый анализ.");
         }
-        log((bootOnly?"STOCK BOOT PROBE COMPLETE":"PATCHED RANGE PROBE COMPLETE")+"; alternative boundaries; not independent hardware transport; no NAND write authority.");
+        log((bootOnly?"STOCK BOOT PROBE COMPLETE":oem?"OEM RANGE PROBE COMPLETE":"PATCHED RANGE PROBE COMPLETE")+"; alternative boundaries; not independent hardware transport; no NAND write authority.");
     }
     internal static void SelfTest()
     {
+        string journal="source=patched 2.11.143;\nSTOCK BOOT PROBE COMPLETE;\nPATCHED RANGE PROBE COMPLETE;\n"+string.Join("\n",Observed.SelectMany(p=>Enumerable.Repeat($"RANGE {p.Partition} LBA 0x{p.Lba:X} sectors {p.Sectors}: direct {p.OriginalSha256} (ORIGINAL); shifted {p.OriginalSha256} (ORIGINAL); segmented{(p.Partition=="home"?3:37)} {p.OriginalSha256} (ORIGINAL); CONSISTENT",p.Partition=="boot"?2:1)));
+        if(!IsCompletedPatchedProbe(journal)||IsCompletedPatchedProbe(journal.Replace("CONSISTENT","MISMATCH"))||IsCompletedPatchedProbe(journal+"\nEXPERIMENT STOPPED"))throw new Exception("Prior diagnostic evidence routing");
         byte[] a=new byte[2048],b=(byte[])a.Clone();b[1]=7;b[512]=9;b[1536]=4;
         var diff=Differences("test",100,a,b);
         if(diff.Count!=2||diff[0].Lba!=100||diff[0].Sectors!=2||diff[1].Lba!=103||diff[1].Sectors!=1||

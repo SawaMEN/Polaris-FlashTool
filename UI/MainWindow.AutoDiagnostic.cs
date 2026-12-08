@@ -22,10 +22,21 @@ internal sealed partial class MainWindow
         Append("PVCR 5004: подтверждена граница 32 МиБ и оригинальный 2.11.143. Предлагается экспериментальное полное чтение; NAND не записывается.\r\n");
         try
         {
-            Append("PVCR 5004: используем модифицированный 2.11.143 с подтверждённым двойным чтением 464 МиБ. OEM 2024 остаётся отдельным экспериментом.\r\n");
+            Append("PVCR 5004: путь 2.11.143 подтверждён. Выбираем следующую диагностику по локальным отчётам.\r\n");
             string? existing=await Task.Run(()=>Pvcr5004RepairReview.FindObservedDump(AutomaticBackupRoot()));
             if(existing!=null)
             {
+                var prior=await Task.Run(()=>Pvcr5004RepairReview.PriorProbeState(AutomaticBackupRoot()));
+                if(prior.OemAttempted)
+                {
+                    Append("OEM эксперимент уже выполнялся. Автоматический повтор запрещён; изучите capture.txt. NAND не записывается.\r\n");
+                    SetOutcome("Предыдущий OEM отчёт требует анализа.");return;
+                }
+                if(prior.PatchedComplete)
+                {
+                    Append("Подтверждена предыдущая точечная проверка. Следующий шаг — отдельный заводской OEM Loader для проверки home.\r\n");
+                    await ProbeObserved5004Oem();return;
+                }
                 Append("Найден ранее подтверждённый дамп 5004. Вместо повторного полного чтения предлагается точечная проверка трёх диапазонов.\r\n");
                 await ProbeObserved5004Damage();
             }

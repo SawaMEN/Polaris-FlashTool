@@ -86,6 +86,7 @@ internal sealed partial class MainWindow
         var service=CardActions(Card(firmware,"Заводские сервисные пакеты Polaris","10 моделей по бюллетеню 11/04/25-01; контроль SHA256/MD5, извлечение и штатное обновление через FAT32. Не RAW NAND."));
         service.Controls.Add(Make("Проверить / извлечь сервисный IMG",InspectServiceFirmware));
         service.Controls.Add(DeviceButton("Сравнить заводской Parameter и GPT",CompareServiceFirmwareGpt));
+        service.Controls.Add(DeviceButton("Точечная проверка 5004 заводским Loader",ProbeObserved5004Oem));
         service.Controls.Add(DeviceButton("Тест OEM Loader 2024 (5004, только RAM)",TestOemServiceLoader));
         service.Controls.Add(Make("Автоподготовка USB по модели",PrepareServiceFirmwareAutomatically));
         service.Controls.Add(Make("Подготовить USB из выбранного IMG",PrepareServiceFirmwareUsb));

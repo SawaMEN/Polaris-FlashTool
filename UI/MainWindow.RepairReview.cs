@@ -24,4 +24,14 @@ internal sealed partial class MainWindow
         finally{stopRead.Enabled=false;}
     }
     Task ProbeObserved5004Damage()=>RunReadLimitCandidate(null,true);
+    async Task ProbeObserved5004Oem()
+    {
+        if(SelectedModel()!="PVCR 5004")throw new IOException("Точечная проверка OEM только для исследованного PVCR 5004.");
+        if(await Task.Run(()=>Pvcr5004RepairReview.FindObservedDump(AutomaticBackupRoot()))==null)
+            throw new IOException("Не найден точный исходный дамп 5004; OEM точечная проверка не начата.");
+        Append("Для OEM проверки требуется оригинальный PD3E4E1-YXBOT-03.19.0020.0807.img. Только чтение.\r\n");
+        var service=await FindLocalServiceFirmware("PVCR 5004")??await ChooseServiceFirmware();
+        if(service==null)return;
+        await RunReadLimitCandidate(service,true);
+    }
 }
