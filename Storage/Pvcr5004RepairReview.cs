@@ -96,7 +96,7 @@ internal static class Pvcr5004RepairReview
     }
     // Same transport, but different request boundaries and sizes. Not an
     // independent physical transport, never sufficient for write permission.
-    internal static async Task Probe(Func<uint,uint,Task<byte[]>> read,Func<Task> check,Func<bool> cancelled,Action<string> log)
+    internal static async Task Probe(Func<uint,uint,Task<byte[]>> read,Func<Task> check,Func<bool> cancelled,Action<string> log,bool bootOnly=false)
     {
         async Task<byte[]> Read(uint lba,uint n)
         {
@@ -106,7 +106,7 @@ internal static class Pvcr5004RepairReview
             return b;
         }
         await check();
-        foreach(var p in Observed)
+        foreach(var p in Observed.Where(p=>!bootOnly||p.Partition=="boot"))
         {
             byte[] direct=await Read(p.Lba,p.Sectors);
             byte[] shifted=await Read(p.Lba-1,p.Sectors+2);
@@ -121,7 +121,7 @@ internal static class Pvcr5004RepairReview
             log($"RANGE {p.Partition} LBA 0x{p.Lba:X} sectors {p.Sectors}: direct {a} ({Classify(a)}); shifted {bhash} ({Classify(bhash)}); segmented37 {c} ({Classify(c)}); "+(a==bhash&&a==c?"CONSISTENT":"MISMATCH"));
             await check();
         }
-        log("PROBE COMPLETE; same transport with alternative boundaries; not independent hardware verification; no NAND write authority.");
+        log((bootOnly?"STOCK BOOT PROBE COMPLETE":"PATCHED RANGE PROBE COMPLETE")+"; alternative boundaries; not independent hardware transport; no NAND write authority.");
     }
     internal static void SelfTest()
     {

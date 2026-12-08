@@ -29,7 +29,7 @@ internal sealed partial class MainWindow
         string root=AutomaticBackupRoot();Directory.CreateDirectory(root);
         if(!probeOnly&&new DriveInfo(Path.GetPathRoot(root)!).AvailableFreeSpace<OperationLimits.CaptureSpace(950272L*512,false))
             throw new IOException("Недостаточно места для двойного чтения.");
-        if(!Ask((probeOnly?"Точечная проверка трёх подозрительных диапазонов без полного чтения. ":"")+"Проверить "+(oem?"заводской MiniLoaderAll.bin 2024":"экспериментальный Loader 2.11.143 с изменённым лимитом чтения")+" на "+model+"? "+
+        if(!Ask((probeOnly?"Точечная проверка трёх подозрительных диапазонов без полного чтения. Подключён именно тот PVCR 5004, с которого получен ранее сохранённый дамп? ":"")+"Проверить "+(oem?"заводской MiniLoaderAll.bin 2024":"экспериментальный Loader 2.11.143 с изменённым лимитом чтения")+" на "+model+"? "+
             "Сначала проверим текущие данные, затем потребуется холодный MaskROM. "+
             "Программа передаст Loader только в RAM, не будет записывать NAND и не будет перезагружать робот. "+
             (oem?"OEM Loader на плате ещё не проверен. ":"Для модифицированного 2.11.143 получено подтверждение двойного чтения PVCR 5004; новый сеанс проверяется заново. ")+"Продолжить?"))return;
@@ -73,6 +73,14 @@ internal sealed partial class MainWindow
                     byte[] a=await old.Read(address,64),b=await old.Read(address,64);
                     if(a.Length!=32768||!a.AsSpan().SequenceEqual(b)||ReadComparison.CcSectors(a)!=64)
                         throw new IOException("Исходное ограничение не подтверждено на LBA "+address+".");
+                }
+                if(probeOnly)
+                {
+                    status.Text="Исходный Loader: проверка двух диапазонов boot…";
+                    Log("STOCK BOOT PROBE START; original 2.11.143");
+                    await Pvcr5004RepairReview.Probe(old.Read,async ()=>{
+                        if(!DeviceDiagnostic.Same(before,await old.Identity()))throw new IOException("Исходная USB-цель изменилась.");
+                    },()=>readStopRequested,Log,bootOnly:true);
                 }
                 if(oem)
                 {
