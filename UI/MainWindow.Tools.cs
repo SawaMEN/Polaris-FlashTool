@@ -82,7 +82,8 @@ internal sealed partial class MainWindow
         var firmware=Page("Библиотека прошивок","Проверенные файлы и плагины; наличие архива не означает совместимость с устройством.");
         var service=CardActions(Card(firmware,"Заводские сервисные пакеты Polaris","10 моделей по бюллетеню 11/04/25-01; контроль SHA256/MD5, извлечение и штатное обновление через FAT32. Не RAW NAND."));
         service.Controls.Add(Make("Проверить / извлечь сервисный IMG",InspectServiceFirmware));
-        service.Controls.Add(Make("Подготовить USB-флешку",PrepareServiceFirmwareUsb));
+        service.Controls.Add(Make("Автоподготовка USB по модели",PrepareServiceFirmwareAutomatically));
+        service.Controls.Add(Make("Подготовить USB из выбранного IMG",PrepareServiceFirmwareUsb));
         var browser=Card(firmware,"Файлы прошивок","Просмотр и сравнение rootfs, home и userdata без сторонних утилит.");
         CardActions(browser).Controls.Add(Primary("Просмотреть файлы",BrowseFirmware));
         var configReview=Card(firmware,"Конфигурация оборудования","Сравнение параметров оборудования, драйверов и навигации PVCR 5004/6001. Сетевые данные и ключи не показываются.");

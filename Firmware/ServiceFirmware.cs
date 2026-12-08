@@ -10,11 +10,12 @@ namespace PolarisFlashTool;
 // of embedded scripts, signature claim, model conversion or NAND write authority.
 internal sealed record ServiceModel(string Name,string Board,string UniversalBoard,string Primary,string? Alternative);
 internal sealed record ServicePackage(string File,string Version,int Bytes,string Sha256,bool Nested,int Md5Count);
-internal sealed record ServiceInspection(ServicePackage Package,byte[] Original,IReadOnlyDictionary<string,byte[]> Files,ContainerInfo? Inner)
+internal sealed record ServiceInspection(ServicePackage Package,byte[] Original,IReadOnlyDictionary<string,byte[]> Files,ContainerInfo? Inner,ParameterCandidate? Parameter)
 {
     internal string Summary()=>Package.File+"\r\nSHA256: "+Package.Sha256+"\r\nMD5 файлов: "+Package.Md5Count+"/"+Package.Md5Count+
         "\r\nМодели по бюллетеню: "+string.Join(", ",ServiceFirmware.Models.Where(m=>ServiceFirmware.Compatible(m,Package)).Select(m=>m.Name).DefaultIfEmpty("не подтверждены"))+
         "\r\n"+(Inner?.Summary()??"Обновление файлов приложений/драйверов, не RAW NAND.")+
+        (Parameter==null?"":"\r\nЗаводской Parameter (CRC32 OK):\r\n"+Parameter.Text)+
         "\r\nСервисное USB-обновление, не полный образ восстановления. Скрипты не исполняются на ПК.";
 }
 internal static class ServiceFirmware
@@ -39,6 +40,20 @@ internal static class ServiceFirmware
         new ServicePackage("PD4S1_CB-YXBOT-03.19.0021.1025.img",G2,22803181,"7bf65a58403ef853d48caa767cda056da7fd367129402423fcb2bdf1c6faebe7",true,6)});
     internal static bool Compatible(ServiceModel model,ServicePackage p)=>model.Primary==p.Version||model.Alternative==p.Version;
     internal static ServicePackage? Match(long size,string sha)=>Packages.SingleOrDefault(p=>p.Bytes==size&&p.Sha256.Equals(sha,StringComparison.OrdinalIgnoreCase));
+    internal static ServicePackage Recommended(ServiceModel model)=>Packages.Single(p=>p.Version==model.Primary);
+    internal static string? FindPrimary(ServiceModel model,IEnumerable<string> roots)
+    {
+        var package=Recommended(model);
+        foreach(string root in roots.Distinct(StringComparer.OrdinalIgnoreCase))
+        {
+            if(!Directory.Exists(root))continue;
+            string path=Path.Combine(root,package.File);
+            if(!File.Exists(path))continue;
+            using var file=new FileStream(path,FileMode.Open,FileAccess.Read,FileShare.Read);
+            if(file.Length==package.Bytes&&Match(file.Length,Convert.ToHexString(SHA256.HashData(file)))==package)return path;
+        }
+        return null;
+    }
     static string Normalize(string name)
     {
         if(name.StartsWith("./",StringComparison.Ordinal))name=name[2..];
@@ -81,7 +96,7 @@ internal static class ServiceFirmware
         if(listed.Count!=package.Md5Count||listed.Count!=files.Count-1)throw new InvalidDataException("Не все файлы подтверждены MD5.");
         if(!files.TryGetValue("soc_verson.txt",out var version)||Encoding.ASCII.GetString(version).Trim()!=package.Version[..10])
             throw new InvalidDataException("Версия SOC не соответствует каталогу.");
-        ContainerInfo? inner=null;
+        ContainerInfo? inner=null;ParameterCandidate? parameter=null;
         if(files.TryGetValue("imgfile/update.img",out var update))
         {
             using var image=new MemoryStream(update,false);
@@ -89,9 +104,15 @@ internal static class ServiceFirmware
             if(inner.Format!="RKFW"||!inner.Parts.Any(p=>p.Kind=="RKAF"&&p.Name=="home")||
                 !inner.Parts.Any(p=>p.Kind=="RKAF"&&p.Name=="parameter"))
                 throw new InvalidDataException("Неожиданный состав внутреннего пакета.");
+            var part=inner.Parts.Single(p=>p.Kind=="RKAF"&&p.Name=="parameter");
+            parameter=ParameterDump.Parse(update.AsSpan(checked((int)part.Offset),checked((int)part.Length)).ToArray(),0);
+            var loader=inner.Parts.Single(p=>p.Kind=="RKAF"&&p.Name=="bootloader");
+            var outerLoader=inner.Parts.Single(p=>p.Kind=="RKFW"&&p.Name=="boot.bin");
+            if(loader.Length!=outerLoader.Length||!update.AsSpan(checked((int)loader.Offset),checked((int)loader.Length)).SequenceEqual(update.AsSpan(checked((int)outerLoader.Offset),checked((int)outerLoader.Length))))
+                throw new InvalidDataException("Внутренний и внешний Loader различаются.");
         }
         if(package.Nested!=(inner!=null))throw new InvalidDataException("Состав не соответствует каталогу.");
-        return new(package,original,files,inner);
+        return new(package,original,files,inner,parameter);
     }
     internal static ServiceInspection InspectFile(string path)
     {
@@ -116,6 +137,15 @@ internal static class ServiceFirmware
         {
             using var image=new MemoryStream(result.Files["imgfile/update.img"],false);
             RockchipContainer.Extract(image,result.Inner,Path.Combine(directory,"rockchip"));
+            string named=Path.Combine(directory,"service-components");Directory.CreateDirectory(named);
+            foreach(var pair in new[]{(Name:"bootloader",File:"MiniLoaderAll.bin"),(Name:"parameter",File:"parameter.parm"),(Name:"home",File:"home.img")})
+            {
+                var part=result.Inner.Parts.Single(p=>p.Kind=="RKAF"&&p.Name==pair.Name);
+                byte[] bytes=result.Files["imgfile/update.img"].AsSpan(checked((int)part.Offset),checked((int)part.Length)).ToArray();
+                File.WriteAllBytes(Path.Combine(named,pair.File),bytes);
+                report.Add("service-components/"+pair.File+" SHA256="+Convert.ToHexString(SHA256.HashData(bytes)));
+            }
+            File.WriteAllText(Path.Combine(named,"parameter.txt"),result.Parameter!.Text);
         }
         File.WriteAllLines(Path.Combine(directory,"report.txt"),report);
         return directory;
@@ -146,7 +176,7 @@ internal static class ServiceFirmware
             throw new Exception("Service catalog count");
         foreach(var m in Models)
         {
-            if(Packages.Count(p=>Compatible(m,p))!=(m.Alternative==null?1:2))throw new Exception("Service routing");
+            if(Recommended(m).Version!=m.Primary||Packages.Count(p=>Compatible(m,p))!=(m.Alternative==null?1:2))throw new Exception("Service routing");
             if(Compatible(m,Packages.Single(p=>p.Version==New)))throw new Exception("Undocumented update allowed");
         }
         foreach(var p in Packages)

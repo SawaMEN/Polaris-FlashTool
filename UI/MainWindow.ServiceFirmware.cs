@@ -20,10 +20,8 @@ internal sealed partial class MainWindow
         string dest=await Task.Run(()=>ServiceFirmware.Extract(result,path));
         Append("Сервисные компоненты: "+dest+"\r\n");SetOutcome("Компоненты извлечены. Запись NAND не выполнялась.");
     }
-    async Task PrepareServiceFirmwareUsb()
+    ServiceModel? ChooseServiceModel(ServiceModel[] models,ServicePackage? package)
     {
-        var result=await ChooseServiceFirmware();if(result==null)return;
-        var models=ServiceFirmware.Models.Where(m=>ServiceFirmware.Compatible(m,result.Package)).ToArray();
         if(models.Length==0)throw new IOException("Для этой версии нет подтверждённого соответствия в сервисном бюллетене. Доступен только анализ.");
         using var dialog=new Form{Text="Модель по шильдику",Width=500,Height=245,StartPosition=FormStartPosition.CenterParent};
         var layout=new FlowLayoutPanel{Dock=DockStyle.Fill,FlowDirection=FlowDirection.TopDown,WrapContents=false,Padding=new Padding(12),AutoScroll=true};
@@ -38,13 +36,38 @@ internal sealed partial class MainWindow
             ok.Enabled=select.SelectedIndex>=0;
             detail.Text=select.SelectedIndex<0?"Укажите точную модель и поколение по шильдику.":
                 "Плата: "+models[select.SelectedIndex].Board+"; универсальная: "+models[select.SelectedIndex].UniversalBoard+
-                (models[select.SelectedIndex].Primary==result.Package.Version?"\r\nОсновная версия по бюллетеню.":"\r\nАльтернативная версия; сначала используйте основную.");
+                (package==null?"\r\nОсновной пакет: "+models[select.SelectedIndex].Primary:models[select.SelectedIndex].Primary==package.Version?"\r\nОсновная версия по бюллетеню.":"\r\nАльтернативная версия; сначала используйте основную.");
         }
         select.SelectedIndexChanged+=(_,_)=>Refresh();Refresh();
-        layout.Controls.Add(new Label{Text=result.Package.Version+" • проверьте точную модель",AutoSize=true});
+        layout.Controls.Add(new Label{Text=(package?.Version??"Автовыбор пакета")+" • проверьте точную модель",AutoSize=true});
         layout.Controls.Add(select);layout.Controls.Add(detail);layout.Controls.Add(ok);dialog.Controls.Add(layout);dialog.AcceptButton=ok;
-        if(dialog.ShowDialog(this)!=DialogResult.OK||select.SelectedIndex<0)return;
-        var model=models[select.SelectedIndex];
+        return dialog.ShowDialog(this)==DialogResult.OK&&select.SelectedIndex>=0?models[select.SelectedIndex]:null;
+    }
+    async Task PrepareServiceFirmwareUsb()
+    {
+        var result=await ChooseServiceFirmware();if(result==null)return;
+        var model=ChooseServiceModel(ServiceFirmware.Models.Where(m=>ServiceFirmware.Compatible(m,result.Package)).ToArray(),result.Package);
+        if(model!=null)await WriteServiceFirmwareUsb(result,model);
+    }
+    async Task PrepareServiceFirmwareAutomatically()
+    {
+        var model=ChooseServiceModel(ServiceFirmware.Models.ToArray(),null);if(model==null)return;
+        string app=AppContext.BaseDirectory;
+        string? path=await Task.Run(()=>ServiceFirmware.FindPrimary(model,new[]{Path.Combine(app,"service-firmware"),app}));
+        if(path==null)
+        {
+            using var source=new FolderBrowserDialog{Description="Выберите папку с исходными IMG. Нужен "+ServiceFirmware.Recommended(model).File};
+            if(source.ShowDialog(this)!=DialogResult.OK)return;
+            string root=source.SelectedPath;
+            path=await Task.Run(()=>ServiceFirmware.FindPrimary(model,new[]{root}));
+        }
+        if(path==null)throw new IOException("Основной пакет не найден или SHA256 не совпадает. Альтернативный пакет автоматически не выбирается.");
+        string verifiedPath=path;
+        var result=await Task.Run(()=>ServiceFirmware.InspectFile(verifiedPath));
+        await WriteServiceFirmwareUsb(result,model);
+    }
+    async Task WriteServiceFirmwareUsb(ServiceInspection result,ServiceModel model)
+    {
         using var folder=new FolderBrowserDialog{Description="Выберите корень съёмной флешки FAT32 (без других IMG)"};
         if(folder.ShowDialog(this)!=DialogResult.OK)return;
         if(!Ask("Скопировать оригинальный пакет "+result.Package.File+" для "+model.Name+" на "+folder.SelectedPath+
