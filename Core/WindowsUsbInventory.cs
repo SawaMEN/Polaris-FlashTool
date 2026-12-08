@@ -75,6 +75,33 @@ internal static class WindowsUsbInventory
         }
         finally{SetupDiDestroyDeviceInfoList(set);}
     }
+    internal static IReadOnlyList<string> ServiceCablePorts()
+    {
+        IntPtr set=SetupDiGetClassDevsW(IntPtr.Zero,"USB",IntPtr.Zero,0x6);
+        if(set==Invalid)throw Error("CP2102 inventory");
+        try
+        {
+            var ports=new List<string>();
+            for(uint i=0;;i++)
+            {
+                var d=new DevInfo{Size=(uint)Marshal.SizeOf<DevInfo>()};
+                if(!SetupDiEnumDeviceInfo(set,i,ref d))
+                {if(Marshal.GetLastWin32Error()==259)break;throw Error("CP2102 enumeration");}
+                var id=new StringBuilder(512);
+                if(!SetupDiGetDeviceInstanceIdW(set,ref d,id,(uint)id.Capacity,out _))throw Error("CP2102 instance");
+                if(!ServiceHardwareProfiles.IsCp2102(id.ToString())||
+                    CM_Get_DevNode_Status(out uint state,out _,d.DevInst,0)!=0||(state&8)==0||(state&0x400)!=0)continue;
+                IntPtr key=SetupDiOpenDevRegKey(set,ref d,1,0,1,0x20019);
+                if(key==Invalid||key==IntPtr.Zero)continue;
+                using var safe=new SafeRegistryHandle(key,true);
+                using var registry=RegistryKey.FromHandle(safe);
+                string port=registry.GetValue("PortName")?.ToString()??"";
+                if(RuntimeUsbProfile.PortName(port))ports.Add(port.ToUpperInvariant());
+            }
+            return ports.Distinct(StringComparer.OrdinalIgnoreCase).OrderBy(p=>p).ToArray();
+        }
+        finally{SetupDiDestroyDeviceInfoList(set);}
+    }
     internal static IReadOnlyList<RuntimePortNode> RuntimePorts(RuntimeUsbProfile profile)
     {
         IntPtr set=SetupDiGetClassDevsW(IntPtr.Zero,"USB",IntPtr.Zero,0x6);

@@ -86,6 +86,7 @@ internal sealed partial class MainWindow
         service.Controls.Add(DeviceButton("Тест OEM Loader 2024 (5004, только RAM)",TestOemServiceLoader));
         service.Controls.Add(Make("Автоподготовка USB по модели",PrepareServiceFirmwareAutomatically));
         service.Controls.Add(Make("Подготовить USB из выбранного IMG",PrepareServiceFirmwareUsb));
+        CardActions(Card(firmware,"Сервисное подключение MPTool","Все 10 аппаратных профилей, автоматический поиск CP2102 и контрольные диапазоны. Без передачи команд.")).Controls.Add(Make("Сервисные параметры и COM",ShowServiceHardwareProfiles));
         var browser=Card(firmware,"Файлы прошивок","Просмотр и сравнение rootfs, home и userdata без сторонних утилит.");
         CardActions(browser).Controls.Add(Primary("Просмотреть файлы",BrowseFirmware));
         var configReview=Card(firmware,"Конфигурация оборудования","Сравнение параметров оборудования, драйверов и навигации PVCR 5004/6001. Сетевые данные и ключи не показываются.");
