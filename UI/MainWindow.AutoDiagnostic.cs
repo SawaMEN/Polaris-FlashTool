@@ -5,6 +5,24 @@ internal sealed partial class MainWindow
 {
     readonly AutomaticDiagnosticGate autoDiagnosticGate=new();
     readonly CheckBox automaticDiagnostic=new(){Text="Автодиагностика (включает экспериментальные тесты)",AutoSize=true,Checked=true};
+    async Task OfferAutomatic5004ReadLimit()
+    {
+        if(!connectionReady||preparedIdentity==null||localForumLoader==null||activeBackend!=ReadBackend.RockchipCli)return;
+        bool stock=loadedRamChoice==LoaderCatalog.ForumCandidate&&nodeSnapshot!=null&&loadedRamNode==nodeSnapshot;
+        bool exact=CliBootState.DonorIdentity(LoaderCatalog.ForumCandidate,preparedIdentity);
+        bool blocked=readStopRequested||cliQuarantined||ramRepairWriteLock||donorWriteAttempted||readLimitExperiment!=null;
+        string? model=modelSelect.SelectedItem as string;
+        if(!ReadLimitExperimentPolicy.ShouldOfferAutomatically(model,automaticConnection.Checked,autoLoaderSelect.Checked,
+            boundaryReadLimitDetected,stock,exact,blocked))
+        {
+            if(model=="PVCR 5004"&&automaticConnection.Checked&&autoLoaderSelect.Checked&&boundaryReadLimitDetected&&!stock&&!blocked)
+                Append("PVCR 5004: для автоматического эксперимента нужен новый холодный MaskROM и подтверждённая передача 2.11.143 этой программой. Ручной выбор Loader не требуется.\r\n");
+            return;
+        }
+        Append("PVCR 5004: подтверждена граница 32 МиБ и оригинальный 2.11.143. Предлагается экспериментальное полное чтение; NAND не записывается.\r\n");
+        try{await TestReadLimitCandidate();}
+        catch(Exception e){Append("Автоматический эксперимент чтения остановлен: "+e.Message+"\r\n");SetOutcome("Эксперимент чтения остановлен. Проверьте журнал; автоматического повтора нет.");}
+    }
     async Task RunAutomaticDiagnostic()
     {
         if(!automaticDiagnostic.Checked||!connectionReady||preparedIdentity==null||readStopRequested||cliQuarantined)return;
@@ -57,6 +75,7 @@ internal sealed partial class MainWindow
             {
                 await PrepareConnectionCore(false,expected);
                 SetOutcome(suspectMemory?"Диагностика сохранена • есть ограничения чтения":"Подключено • диагностика сохранена");
+                await OfferAutomatic5004ReadLimit();
             }
             else
             {

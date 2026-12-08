@@ -103,7 +103,7 @@ internal sealed partial class MainWindow
             ?"все подтверждённые кандидаты уже проверены и отклонены; для эксперимента включите ручной режим"
             :choice==LoaderCatalog.ForumCandidate
                 ?"2.11.143 • проверены подключение и выборочное чтение; после отказа будет выбран следующий кандидат"
-                :model=="PVCR 5001"&&localForumLoader==null
+                :(model is "PVCR 5001" or "PVCR 5004")&&localForumLoader==null
                     ?"2.11.143 отсутствует; выбран 2.06.136"
                     :choice.Label;
         string current=loadedRamChoice!=null&&loadedRamNode==nodeSnapshot?"; сейчас загружен: "+loadedRamChoice.Label:"";
@@ -131,7 +131,7 @@ internal sealed partial class MainWindow
         }
         finally{updatingLoaderSelection=false;}
         UpdateLoaderStatus();
-        Append("Локальный кандидат 2.11.143: размер, SHA256, CRC и стадии проверены. Автовыбор использует его только для PVCR 5001; для остальных моделей требуется ручной режим.\r\n"+plan.Summary()+"\r\n");
+        Append("Локальный кандидат 2.11.143: размер, SHA256, CRC и стадии проверены. Автовыбор использует его для PVCR 5001 и 5004; для остальных моделей требуется ручной режим.\r\n"+plan.Summary()+"\r\n");
         SetOutcome(autoLoaderSelect.Checked?"Loader добавлен в автоматический каталог кандидатов.":"Loader 2.11.143 выбран для текущего сеанса.");
     }
     void SetOutcome(string value){operationOutcomeSet=true;status.Text=value;}
@@ -650,8 +650,8 @@ internal sealed partial class MainWindow
     }
     async Task ConnectStage()
     {
-        // Connection never initiates RAM repair or NAND writing.
-        // Those actions belong to their own explicit diagnostic/flash workflow.
+        // Connection can offer the guarded 5004 read-only experiment after diagnostics.
+        // A separate explicit confirmation is mandatory; NAND writes are never automatic.
         try{await PrepareConnection();}
         finally{autoProbedNode=nodeSnapshot;}
         if(connectionReady){SetOutcome(suspectMemory?"Подключено • есть ограничения чтения":"Подключено. Выберите задачу.");await RunAutomaticDiagnostic();return;}

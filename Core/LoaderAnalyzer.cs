@@ -28,7 +28,7 @@ internal static class LoaderAnalyzer
                 string compatibility=choice.RejectedOn5003
                     ?"PVCR 5003: исключён из автоматического выбора."
                     :choice==LoaderCatalog.ForumCandidate
-                        ?"PVCR 5001: подтверждены подключение и выборочное чтение; полная совместимость не доказана."
+                        ?"PVCR 5001 и 5004: подтверждены подключение и выборочное чтение; полная совместимость не доказана."
                         :"Кандидат RK3308; совместимость с конкретной платой требует проверки.";
                 var components=evidence.Select(LoaderComponentInspector.Describe).ToArray();
                 result.Add(new(choice,path,plan.Sha256,container.Metadata,components,rawSignatures,compatibility,null,evidence));

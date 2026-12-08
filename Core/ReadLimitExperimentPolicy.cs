@@ -5,6 +5,9 @@ namespace PolarisFlashTool;
 internal sealed class ReadLimitExperimentPolicy(string location,string path)
 {
     internal static bool SupportsModel(string model)=>model is "PVCR 5001" or "PVCR 5004";
+    internal static bool ShouldOfferAutomatically(string? model,bool automaticConnection,bool automaticLoader,
+        bool boundaryDetected,bool stockSession,bool exactIdentity,bool blocked)=>
+        model=="PVCR 5004"&&automaticConnection&&automaticLoader&&boundaryDetected&&stockSession&&exactIdentity&&!blocked;
     bool pending=true;
     internal void Check(string[] args)
     {
@@ -32,6 +35,15 @@ internal sealed class ReadLimitExperimentPolicy(string location,string path)
     {
         if(!SupportsModel("PVCR 5001")||!SupportsModel("PVCR 5004")||SupportsModel("PVCR 5003")||SupportsModel("PVCR 6001")||SupportsModel(""))
             throw new Exception("Read-limit experiment model policy");
+        if(!ShouldOfferAutomatically("PVCR 5004",true,true,true,true,true,false)||
+            ShouldOfferAutomatically("PVCR 5001",true,true,true,true,true,false)||
+            ShouldOfferAutomatically("PVCR 5004",false,true,true,true,true,false)||
+            ShouldOfferAutomatically("PVCR 5004",true,false,true,true,true,false)||
+            ShouldOfferAutomatically("PVCR 5004",true,true,false,true,true,false)||
+            ShouldOfferAutomatically("PVCR 5004",true,true,true,false,true,false)||
+            ShouldOfferAutomatically("PVCR 5004",true,true,true,true,false,false)||
+            ShouldOfferAutomatically("PVCR 5004",true,true,true,true,true,true))
+            throw new Exception("Automatic read-limit offer policy");
         var policy=new ReadLimitExperimentPolicy("212","candidate.bin");
         void Reject(string[] args){try{policy.Check(args);}catch(IOException){return;}throw new Exception("Experimental CLI command accepted");}
         Reject(["-s","212","db","other.bin"]);
