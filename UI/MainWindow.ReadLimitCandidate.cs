@@ -31,7 +31,7 @@ internal sealed partial class MainWindow
         if(!Ask("Проверить "+(oem?"заводской MiniLoaderAll.bin 2024":"экспериментальный Loader 2.11.143 с изменённым лимитом чтения")+" на "+model+"? "+
             "Сначала проверим текущие данные, затем потребуется холодный MaskROM. "+
             "Программа передаст Loader только в RAM, не будет записывать NAND и не будет перезагружать робот. "+
-            "Работоспособность кандидата на плате ещё не доказана. Продолжить?"))return;
+            (oem?"OEM Loader на плате ещё не проверен. ":"Для модифицированного 2.11.143 получено подтверждение двойного чтения PVCR 5004; новый сеанс проверяется заново. ")+"Продолжить?"))return;
         automaticConnection.Checked=false;
         string dir=Path.Combine(root,model.Replace(' ','-')+"-read-limit-experiment-"+Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(dir);
@@ -178,11 +178,21 @@ internal sealed partial class MainWindow
             // Optional offline derivative. A failure here never invalidates
             // the already verified full capture or authorizes another USB read.
             SetOutcome("Полное двойное чтение подтверждено. Экспериментальный дамп сохранён.");
-            if(model!="PVCR 5001")
+            if(model=="PVCR 5004")
             {
-                Log("OFFLINE USERDATA: skipped; 5001-specific layout and SSID transformation do not apply to "+model+". Full dump retained.");
+                try
+                {
+                    status.Text="Проверка GPT и извлечение разделов PVCR 5004…";
+                    string review=await Pvcr5004CaptureReview.Review(
+                        Path.Combine(dir,"experimental-read-limit-verified.img"),result.Sha256,
+                        Path.Combine(dir,"5004-review"),()=>readStopRequested,s=>Log(s));
+                    Log("OFFLINE REVIEW: "+review);
+                }
+                catch(Exception e) when(e is IOException or InvalidDataException or UnauthorizedAccessException or OperationCanceledException)
+                {Log("OFFLINE REVIEW STOPPED: "+e.Message+"; verified full dump retained");}
                 return;
             }
+            if(model!="PVCR 5001")return;
             try
             {
                 status.Text="Извлечение собственного userdata из проверенного дампа…";

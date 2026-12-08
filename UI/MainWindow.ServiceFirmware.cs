@@ -1,6 +1,22 @@
 namespace PolarisFlashTool;
 internal sealed partial class MainWindow
 {
+    async Task ReviewObserved5004Dump()
+    {
+        using var file=new OpenFileDialog{Title="Выберите experimental-read-limit-verified.img от 08.12.2026",Filter="RAW дамп|*.img"};
+        if(file.ShowDialog(this)!=DialogResult.OK)return;
+        string path=file.FileName;
+        string directory=Path.Combine(Path.GetDirectoryName(Path.GetFullPath(path))!,"5004-review-"+Guid.NewGuid().ToString("N"));
+        stopRead.Enabled=true;
+        try
+        {
+            status.Text="Проверка сохранённого дампа PVCR 5004…";
+            string report=await Pvcr5004CaptureReview.Review(path,Pvcr5004CaptureReview.ObservedHash,directory,()=>readStopRequested,s=>Append(s+"\r\n"));
+            Append(report+"\r\nОтчёт: "+directory+"\r\n");
+            SetOutcome("Офлайн анализ завершён. NAND не записывалась.");ShowJournal(true);
+        }
+        finally{stopRead.Enabled=false;}
+    }
     async Task<ServiceInspection?> FindLocalServiceFirmware(string model)
     {
         var m=ServiceFirmware.Models.SingleOrDefault(x=>x.Name==model);
