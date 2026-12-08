@@ -1,6 +1,54 @@
 namespace PolarisFlashTool;
 internal sealed partial class MainWindow
 {
+    async Task<ServiceInspection?> FindLocalServiceFirmware(string model)
+    {
+        var m=ServiceFirmware.Models.SingleOrDefault(x=>x.Name==model);
+        if(m==null)return null;
+        string app=AppContext.BaseDirectory;
+        string? path=await Task.Run(()=>ServiceFirmware.FindPrimary(m,new[]{Path.Combine(app,"service-firmware"),app}));
+        if(path==null)return null;
+        return await Task.Run(()=>ServiceFirmware.InspectFile(path));
+    }
+    async Task CompareServiceFirmwareGpt()
+    {
+        var expected=preparedIdentity??throw new IOException("Сначала подключите робот.");
+        var model=ServiceFirmware.Models.SingleOrDefault(x=>x.Name==SelectedModel())??throw new IOException("Нет сервисного профиля.");
+        var result=await FindLocalServiceFirmware(model.Name)??await ChooseServiceFirmware();
+        if(result==null)return;
+        if(!ServiceFirmware.Compatible(model,result.Package)||result.Parameter==null)
+            throw new IOException("Для выбранной модели нет подтверждённого Parameter в этом пакете.");
+        string temp=Path.Combine(Path.GetTempPath(),"Polaris-service-gpt-"+Guid.NewGuid().ToString("N"));Directory.CreateDirectory(temp);
+        try
+        {
+            using var session=await OpenReadTransport(temp);
+            var identity=await session.Identity();
+            if(session.Mode!="Loader"||!DeviceDiagnostic.Same(expected,identity)||!DeviceDiagnostic.CanRead(identity))
+                throw new IOException("USB-цель изменилась.");
+            async Task<byte[]> Twice(uint lba,uint n)
+            {
+                byte[] a=await session.Read(lba,n),b=await session.Read(lba,n);
+                if(a.Length!=(long)n*512||!a.AsSpan().SequenceEqual(b))throw new IOException("Нестабильное чтение GPT.");
+                return a;
+            }
+            var gpt=await PartitionLayout.AssessGpt(identity.Capacity,Twice);
+            if(!DeviceDiagnostic.Same(identity,await session.Identity()))throw new IOException("USB-цель изменилась.");
+            var review=ServiceFirmware.CompareLayout(result.Parameter.Text,identity.Capacity,gpt);
+            string report=result.Package.File+"\r\n"+identity.Summary()+"\r\n"+gpt.Detail+"\r\n"+review.Report;
+            string dest=AutomaticReportPath("service-layout",".txt");
+            File.WriteAllText(dest,report);
+            Append(report+"\r\nОтчёт: "+dest+"\r\n");ShowJournal(true);
+            SetOutcome(review.Matches?"Разметка совпадает • только диагностика":"Разметка не подтверждена");
+        }
+        finally{try{Directory.Delete(temp,true);}catch(IOException){}catch(UnauthorizedAccessException){}}
+    }
+    async Task TestOemServiceLoader()
+    {
+        if(SelectedModel()!="PVCR 5004")throw new IOException("RAM-эксперимент OEM пока разрешён только на исследованном PVCR 5004.");
+        var result=await FindLocalServiceFirmware("PVCR 5004")??await ChooseServiceFirmware();
+        if(result==null)return;
+        await RunReadLimitCandidate(result);
+    }
     async Task<ServiceInspection?> ChooseServiceFirmware()
     {
         using var file=new OpenFileDialog{Title="Выберите оригинальный сервисный IMG Polaris",Filter="Сервисные пакеты|*.img|Все файлы|*.*"};

@@ -4,17 +4,23 @@ internal sealed partial class MainWindow
 {
     ReadLimitExperimentPolicy? readLimitExperiment;
     // Do not register this candidate as an original catalog Loader.
-    async Task TestReadLimitCandidate()
+    Task TestReadLimitCandidate()=>RunReadLimitCandidate(null);
+    async Task RunReadLimitCandidate(ServiceInspection? service)
     {
         string model=SelectedModel();
         if(!ReadLimitExperimentPolicy.SupportsModel(model)||cliQuarantined||ramRepairWriteLock||donorWriteAttempted)
             throw new IOException("Нужен новый сеанс PVCR 5001 или PVCR 5004 без ранее начатой записи или RAM-эксперимента.");
         if(localForumLoader==null)throw new IOException("Нет оригинального Loader 2.11.143.");
+        bool oem=service!=null;
+        if(oem&&(model!="PVCR 5004"||service!.Package.Version!=ServiceFirmware.P34))
+            throw new IOException("OEM эксперимент ограничен PVCR 5004 и точным пакетом 03.19.0020.0807.");
         var candidate=await Task.Run(()=>{
+            if(service!=null)return ServiceFirmware.GetOemLoader(service);
             using var f=File.OpenRead(localForumLoader);
             if(f.Length!=LoaderCatalog.ForumCandidate.Bytes)throw new IOException("Размер оригинального Loader изменился.");
             byte[] data=new byte[LoaderCatalog.ForumCandidate.Bytes];f.ReadExactly(data);
-            return ReadLimitLoaderCandidate.Build(data);
+            var patched=ReadLimitLoaderCandidate.Build(data);
+            return new ServiceFirmware.OemLoader(patched.Bytes,patched.Sha256);
         });
         var nodes=await Task.Run(WindowsUsbInventory.ScanFast);
         if(nodes.Count!=1||ReadTransportSelector.Select(nodes)!=ReadBackend.RockchipCli)
@@ -22,7 +28,7 @@ internal sealed partial class MainWindow
         string root=AutomaticBackupRoot();Directory.CreateDirectory(root);
         if(new DriveInfo(Path.GetPathRoot(root)!).AvailableFreeSpace<OperationLimits.CaptureSpace(950272L*512,false))
             throw new IOException("Недостаточно места для двойного чтения.");
-        if(!Ask("Проверить экспериментальный Loader 2.11.143 с изменённым лимитом чтения на "+model+"? "+
+        if(!Ask("Проверить "+(oem?"заводской MiniLoaderAll.bin 2024":"экспериментальный Loader 2.11.143 с изменённым лимитом чтения")+" на "+model+"? "+
             "Сначала проверим текущие данные, затем потребуется холодный MaskROM. "+
             "Программа передаст Loader только в RAM, не будет записывать NAND и не будет перезагружать робот. "+
             "Работоспособность кандидата на плате ещё не доказана. Продолжить?"))return;
@@ -32,11 +38,11 @@ internal sealed partial class MainWindow
         string temp=Path.Combine(dir,"transport-temp");Directory.CreateDirectory(temp);
         string journal=Path.Combine(dir,"capture.txt");
         void Log(string text){File.AppendAllText(journal,text+"\r\n");Append(text+"\r\n");}
-        string file=Path.Combine(dir,"read-limit480M-RAM-EXPERIMENT.bin");
+        string file=Path.Combine(dir,oem?"OEM-2024-RAM-EXPERIMENT.bin":"read-limit480M-RAM-EXPERIMENT.bin");
         using(var f=new FileStream(file,FileMode.CreateNew,FileAccess.Write,FileShare.None))
         {await f.WriteAsync(candidate.Bytes);f.Flush(true);}
         Log("EXPERIMENTAL READ ONLY; operator-selected model "+model+"; candidate SHA256 "+candidate.Sha256+
-            "; current NAND contents, not original pre-flash firmware.");
+            "; source="+(oem?"OEM service package":"patched 2.11.143")+"; current NAND contents, not original pre-flash firmware.");
         RecoveryIdentity before;
         byte[][] low;
         uint[] lowAddresses=[0,8192];
@@ -66,6 +72,19 @@ internal sealed partial class MainWindow
                     byte[] a=await old.Read(address,64),b=await old.Read(address,64);
                     if(a.Length!=32768||!a.AsSpan().SequenceEqual(b)||ReadComparison.CcSectors(a)!=64)
                         throw new IOException("Исходное ограничение не подтверждено на LBA "+address+".");
+                }
+                if(oem)
+                {
+                    async Task<byte[]> Twice(uint lba,uint n)
+                    {
+                        byte[] a=await old.Read(lba,n),b=await old.Read(lba,n);
+                        if(a.Length!=(long)n*512||!a.AsSpan().SequenceEqual(b))throw new IOException("Нестабильное чтение GPT.");
+                        return a;
+                    }
+                    var gpt=await PartitionLayout.AssessGpt(before.Capacity,Twice);
+                    var review=ServiceFirmware.CompareLayout(service!.Parameter!.Text,before.Capacity,gpt);
+                    Log(review.Report);
+                    if(!review.Matches)throw new IOException("Заводская разметка не подтверждена; OEM Loader не передан.");
                 }
                 if(!DeviceDiagnostic.Same(before,await old.Identity()))throw new IOException("Исходная USB-цель изменилась.");
             }
@@ -110,10 +129,13 @@ internal sealed partial class MainWindow
             var initial=await session.Identity();
             async Task Check()
             {
-                if(!DeviceDiagnostic.Same(before,await session.Identity()))
+                if(!DeviceDiagnostic.Same(initial,await session.Identity()))
                     throw new IOException("Идентичность NAND изменилась.");
             }
-            if(!DeviceDiagnostic.Same(before,initial))throw new IOException("Новый Loader вернул другой аппаратный профиль.");
+            bool same=oem?before.Location==initial.Location&&before.Capacity==initial.Capacity&&
+                before.FlashId.Equals(initial.FlashId,StringComparison.OrdinalIgnoreCase)&&before.ChipInfo.Equals(initial.ChipInfo,StringComparison.OrdinalIgnoreCase)&&DeviceDiagnostic.CanRead(initial):DeviceDiagnostic.Same(before,initial);
+            if(!same)throw new IOException("Новый Loader вернул другой аппаратный профиль.");
+            Log("CANDIDATE CAPABILITIES "+Convert.ToHexString(initial.Capabilities.Raw));
             var samples=new List<byte[]>(low);
             for(int i=0;i<lowAddresses.Length;i++)
             {

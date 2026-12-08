@@ -11,7 +11,7 @@ internal sealed record LayoutPartition(string Name,uint Start,uint Sectors,strin
     public ulong End => (ulong)Start+Sectors;
 }
 internal enum GptState { Agreed, SingleCopy, Conflict, NotFound }
-internal sealed record GptAssessment(GptState State,string Detail,IReadOnlyList<LayoutPartition>? DiagnosticPartitions=null);
+internal sealed record GptAssessment(GptState State,string Detail,IReadOnlyList<LayoutPartition>? DiagnosticPartitions=null,uint? LastUsable=null);
 internal static class PartitionLayout
 {
     const int Sector=512;
@@ -131,7 +131,7 @@ internal static class PartitionLayout
         else b.AppendLine("Нет подтверждённой GPT. Возможна другая разметка (Rockchip Parameter / MTD), пустая память или повреждение. Не создавать GPT автоматически.");
         b.AppendLine("Диагностика только читает. Не подтверждает совместимость прошивки, целостность файловых систем или загрузчика.");
         // Diagnostic callers may inspect one CRC-valid table, never use this to authorize writes.
-        return new(state,b.ToString(),(primary.Data??backup.Data)?.Partitions);
+        return new(state,b.ToString(),(primary.Data??backup.Data)?.Partitions,(primary.Data??backup.Data)?.Header.Last);
     }
     // Export only if both GPT copies agree. No conversion of mtdparts offsets.
     public static async Task<IReadOnlyList<LayoutPartition>> ReadConfirmedGpt(uint capacity,Func<uint,uint,Task<byte[]>> read)

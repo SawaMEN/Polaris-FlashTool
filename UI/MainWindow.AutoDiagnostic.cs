@@ -20,7 +20,12 @@ internal sealed partial class MainWindow
             return;
         }
         Append("PVCR 5004: подтверждена граница 32 МиБ и оригинальный 2.11.143. Предлагается экспериментальное полное чтение; NAND не записывается.\r\n");
-        try{await TestReadLimitCandidate();}
+        try
+        {
+            var service=await FindLocalServiceFirmware("PVCR 5004");
+            if(service!=null)Append("Найден проверенный заводской пакет: сначала предлагается OEM Loader 2024.\r\n");
+            await RunReadLimitCandidate(service);
+        }
         catch(Exception e){Append("Автоматический эксперимент чтения остановлен: "+e.Message+"\r\n");SetOutcome("Эксперимент чтения остановлен. Проверьте журнал; автоматического повтора нет.");}
     }
     async Task RunAutomaticDiagnostic()

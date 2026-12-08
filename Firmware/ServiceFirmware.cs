@@ -54,6 +54,56 @@ internal static class ServiceFirmware
         }
         return null;
     }
+    internal sealed record OemLoader(byte[] Bytes,string Sha256);
+    internal static OemLoader GetOemLoader(ServiceInspection result)
+    {
+        if(result.Inner==null||result.Parameter==null)throw new IOException("Этот сервисный пакет не содержит Loader и Parameter.");
+        string expected=result.Package.Version switch
+        {
+            P34=>"f77bf3228a3c9b2e7bedf092625167aba6cf8176991107597ffb491a4c6343c6",
+            G2=>"e2c73b6fe3e7f9a661bbc8c39bfa1d603531fae2ffbaec7406b9259fa2afa294",
+            _=>throw new IOException("Нет исследованного OEM Loader.")
+        };
+        var part=result.Inner.Parts.Single(p=>p.Kind=="RKFW"&&p.Name=="boot.bin");
+        byte[] bytes=result.Files["imgfile/update.img"].AsSpan(checked((int)part.Offset),checked((int)part.Length)).ToArray();
+        using var stream=new MemoryStream(bytes,false);
+        var plan=RamBootPlan.Read(stream);
+        if(bytes.Length!=309582||!plan.Sha256.Equals(expected,StringComparison.OrdinalIgnoreCase)||
+            plan.Parts.Count!=2||plan.Parts[0].Request!=0x471||plan.Parts[0].Data.Length!=18432||
+            plan.Parts[1].Request!=0x472||plan.Parts[1].Data.Length!=120832||
+            !Convert.ToHexString(SHA256.HashData(plan.Parts[0].Data)).Equals("0c7f11e1f01bd6ed810b32f41b265ccf661afdb4b3ed0cd22f8aed2602355239",StringComparison.OrdinalIgnoreCase)||
+            !Convert.ToHexString(SHA256.HashData(plan.Parts[1].Data)).Equals("3e6d7499f8159b1614fb5a6de9a39d1f658dd2fee33907eb937a6ad538b4be77",StringComparison.OrdinalIgnoreCase))
+            throw new IOException("OEM Loader: размер, SHA256 или стадии не соответствуют исследованному пакету.");
+        return new(bytes,plan.Sha256);
+    }
+    internal sealed record LayoutReview(bool Matches,string Report);
+    internal static LayoutReview CompareLayout(string parameter,uint capacity,GptAssessment gpt)
+    {
+        if(gpt.State is not (GptState.Agreed or GptState.SingleCopy)||gpt.DiagnosticPartitions==null||gpt.LastUsable==null)
+            return new(false,"Нет согласованной или одной CRC-корректной GPT; сравнение невозможно.");
+        // Parameter with -@...:grow uses the GPT usable end, not the physical
+        // final LBA, which includes the backup header/table.
+        var declared=PartitionLayout.ParseParameter(parameter,capacity);
+        var actual=gpt.DiagnosticPartitions;
+        bool match=declared.Count==actual.Count;
+        var report=new StringBuilder("Сравнение заявленных LBA Parameter с GPT (без разрешения записи). GPT: "+gpt.State+"\r\n");
+        var seen=new HashSet<string>(StringComparer.Ordinal);
+        foreach(var p in declared)
+        {
+            var a=actual.Where(x=>x.Name==p.Name).ToArray();
+            ulong end=(ulong)gpt.LastUsable.Value+1;
+            ulong size=p.Flags.Contains("до конца заданной ёмкости",StringComparison.Ordinal)&&end>p.Start?end-p.Start:p.Sectors;
+            bool same=a.Length==1&&seen.Add(p.Name)&&a[0].Start==p.Start&&a[0].Sectors==size&&
+                !p.Flags.Contains("не расширенный",StringComparison.Ordinal);
+            match&=same;
+            report.AppendLine($"{p.Name}: Parameter LBA 0x{p.Start:X}, sectors 0x{size:X}; GPT: "+
+                (a.Length==1?$"0x{a[0].Start:X}, 0x{a[0].Sectors:X}":"нет/дубликат")+"; "+(same?"MATCH":"DIFFERENT"));
+        }
+        foreach(var p in actual.Where(x=>!declared.Any(d=>d.Name==x.Name)))report.AppendLine("Лишний раздел GPT: "+p.Name);
+        report.AppendLine(match?"Все заявленные диапазоны совпадают.":"Разметка различается. Не применять образы напрямую.");
+        report.AppendLine("Одна копия GPT не подтверждает резервную. Совпадение разметки не доказывает аппаратную совместимость.");
+        return new(match,report.ToString());
+    }
     static string Normalize(string name)
     {
         if(name.StartsWith("./",StringComparison.Ordinal))name=name[2..];
@@ -182,6 +232,11 @@ internal static class ServiceFirmware
         foreach(var p in Packages)
             if(Match(p.Bytes,p.Sha256)!=p||Match(p.Bytes+1,p.Sha256)!=null||Match(p.Bytes,new string('0',64))!=null)
                 throw new Exception("Service catalog identity");
+        const string parameter="CMDLINE:mtdparts=rk29xxnand:0x10@0x20(boot),-@0x30(userdata:grow)";
+        var gpt=new GptAssessment(GptState.SingleCopy,"",new[]{new LayoutPartition("boot",0x20,0x10),new LayoutPartition("userdata",0x30,119-0x30+1)},119);
+        if(!CompareLayout(parameter,153,gpt).Matches||CompareLayout(parameter,153,gpt with{State=GptState.Conflict}).Matches||
+            CompareLayout(parameter,153,gpt with{LastUsable=118}).Matches)
+            throw new Exception("Service layout comparison");
         if(Normalize("./audio/Russian/0004.mp3")!="audio/Russian/0004.mp3")throw new Exception("Service path");
         foreach(string bad in new[]{"../bad","/absolute","C:/file","a//b","a/../b","a\\b"})
         {
