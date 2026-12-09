@@ -17,9 +17,10 @@ internal sealed partial class MainWindow
     PartitionHealth.Report? lastHealth;
     string? lastHealthPath;
     bool capturedForRepair;
+    bool previous5004Write;
     static bool SimplePage(int index)=>index==0;
     bool SimpleSessionLocked=>cliQuarantined||ramRepairWriteLock||donorWriteAttempted||readLimitExperiment!=null||writeTrial5004!=null;
-    bool CanOfferKnownRepair=>lastHealth?.Exact5004Source==true&&lastHealth.Rows.Any(x=>x.Status==PartitionHealth.State.KnownDamage)&&
+    bool CanOfferKnownRepair=>!previous5004Write&&lastHealth?.Exact5004Source==true&&lastHealth.Rows.Any(x=>x.Status==PartitionHealth.State.KnownDamage)&&
         !string.IsNullOrWhiteSpace(lastHealthPath)&&modelSelect.SelectedItem as string=="PVCR 5004";
     bool CanRestartForKnownRepair=>CanOfferKnownRepair&&capturedForRepair&&readLimitExperiment!=null&&ramRepairWriteLock&&!cliQuarantined&&!donorWriteAttempted&&writeTrial5004==null;
     void BuildSimplePages()
@@ -140,6 +141,7 @@ internal sealed partial class MainWindow
     {
         if(simpleResults==null)return;
         lastHealth=report;lastHealthPath=path;capturedForRepair=false;resume5004=false;
+        previous5004Write=report.Model=="PVCR 5004"&&Pvcr5004PostRepair.HasPreviousWrite(AutomaticBackupRoot());
         simpleResults.Rows.Clear();
         foreach(var row in report.Rows)
         {
@@ -150,7 +152,7 @@ internal sealed partial class MainWindow
                 PartitionHealth.State.Readable=>"Читается",
                 _=>"Не проверен"};
             string action=row.Status switch{
-                PartitionHealth.State.KnownDamage when report.Exact5004Source=>"Доступен ремонт",
+                PartitionHealth.State.KnownDamage when report.Exact5004Source&&!previous5004Write=>"Доступен ремонт",
                 PartitionHealth.State.KnownDamage or PartitionHealth.State.IntegrityFailed=>"Нужен проверенный источник",
                 PartitionHealth.State.KnownRepaired or PartitionHealth.State.Readable=>"Сохранить",
                 _=>"Не записывать"};
@@ -260,6 +262,7 @@ internal sealed partial class MainWindow
         if(service==null)return;
         var candidate=await Task.Run(()=>OemReadLimitCandidate.Build(service));
         string root=AutomaticBackupRoot();Directory.CreateDirectory(root);
+        previous5004Write=Pvcr5004PostRepair.HasPreviousWrite(root);
         if(new DriveInfo(Path.GetPathRoot(root)!).AvailableFreeSpace<OperationLimits.CaptureSpace(Pvcr5004CaptureReview.Capacity*512L,false))
             throw new IOException("Недостаточно места для двойного чтения.");
         string dir=Path.Combine(root,"PVCR-5004-read-limit-experiment-"+Guid.NewGuid().ToString("N"));
@@ -318,14 +321,32 @@ internal sealed partial class MainWindow
                     if(a.Length!=n*512L||!a.AsSpan().SequenceEqual(b)||ReadComparison.CcSectors(a)!=0)throw new IOException("Нестабильное чтение LBA "+lba);
                     return a;
                 }
-                byte[] low=await Twice(0,64),other=await Twice(8192,64),high=await Twice(0x3a880,64);
-                if(!ReadLimitExperimentPolicy.Informative(low)||!ReadLimitExperimentPolicy.Informative(other)||!ReadLimitExperimentPolicy.Informative(high)||
-                    low.AsSpan().SequenceEqual(other)||high.AsSpan().SequenceEqual(low)||high.AsSpan().SequenceEqual(other))
-                    throw new IOException("Адресация не подтверждена.");
+                byte[] low=await Twice(0,64),other=await Twice(8192,64);
+                if(!ReadLimitExperimentPolicy.Informative(low)||!ReadLimitExperimentPolicy.Informative(other)||low.AsSpan().SequenceEqual(other))
+                    throw new IOException("Нижняя адресация не подтверждена.");
                 var gpt=await PartitionLayout.AssessGpt(identity.Capacity,Twice);
                 if(gpt.State!=GptState.Agreed||gpt.DiagnosticPartitions==null||!Pvcr5004CaptureReview.Matches(gpt.DiagnosticPartitions)||
                     !ServiceFirmware.CompareLayout(service.Parameter!.Text,identity.Capacity,gpt).Matches)
                     throw new IOException("Обе GPT и заводская разметка должны совпадать.");
+                if(previous5004Write)
+                {
+                    status.Text="Повторная проверка после ремонта…";
+                    Log("POST-REPAIR REVIEW; previous write recorded; read only; no retry permission.");
+                    bool sameLow=DeviceDiagnostic.Digest(low)=="C384BC3A79EF1CBF1BD48F4CFAC70F3F1AC36E86BC8AAAE3EA3DF8145C281E5C"&&
+                        DeviceDiagnostic.Digest(other)=="075A4755C6B194F9106EE01AD0AA24DE29C64E8766CAEA56727AB24DEF8D4F97";
+                    Log("POST-REPAIR LOW REFERENCE "+(sameLow?"MATCH":"DIFFERENT; comparison not unique device proof"));
+                    string evidence=Path.Combine(dir,"post-repair.jsonl");
+                    var review=await Pvcr5004PostRepair.Review(session.Read,Check,()=>readStopRequested,row=>{
+                        string json=System.Text.Json.JsonSerializer.Serialize(row,new System.Text.Json.JsonSerializerOptions{Converters={new System.Text.Json.Serialization.JsonStringEnumConverter()}});
+                        using(var stream=new FileStream(evidence,FileMode.Append,FileAccess.Write,FileShare.Read))
+                        {byte[] bytes=System.Text.Encoding.UTF8.GetBytes(json+"\n");stream.Write(bytes);stream.Flush(true);}
+                        Log("POST-REPAIR "+Pvcr5004PostRepair.Describe(row)+"; "+json);
+                    });
+                    Log("POST-REPAIR COMPLETE "+review.Count+"/3; results saved before full capture.");
+                }
+                byte[] high=await Twice(0x3a880,64);
+                if(!ReadLimitExperimentPolicy.Informative(high)||high.AsSpan().SequenceEqual(low)||high.AsSpan().SequenceEqual(other))
+                    throw new IOException("Верхняя адресация не подтверждена.");
                 Log("SIMPLE CAPTURE PROFILE AND GPT MATCH; two independent full reads.");
                 NativeCaptureResult result;
                 string mapPath=Path.Combine(dir,"logical-read-map.csv");
@@ -342,8 +363,10 @@ internal sealed partial class MainWindow
                 Log("EXPERIMENTAL CAPTURE VERIFIED; bytes="+result.Bytes+"; SHA256="+result.Sha256+"; no recovery authority");
             }
             var report=await SavePartitionHealth(Path.Combine(dir,"experimental-read-limit-verified.img"),"PVCR 5004");
-            capturedForRepair=report.Exact5004Source&&!readStopRequested;
-            if(report.Exact5004Source)
+            capturedForRepair=report.Exact5004Source&&!readStopRequested&&!previous5004Write;
+            if(previous5004Write)
+                SetOutcome("Повторная диагностика сохранена. Проверьте post-repair.jsonl и отчёт разделов. Повторная запись заблокирована.");
+            else if(report.Exact5004Source)
                 SetOutcome("Известные повреждения найдены. Нажмите «Перезапустить для восстановления».");
             else if(report.Rows.Any(x=>x.Status is PartitionHealth.State.KnownDamage or PartitionHealth.State.IntegrityFailed))
                 SetOutcome("Обнаружены признаки повреждения. Автоматическая запись недоступна: нужен квалифицированный источник.");

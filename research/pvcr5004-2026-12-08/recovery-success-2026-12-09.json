@@ -3,7 +3,7 @@
   "date": "2026-12-09",
   "model": "PVCRDC 5004",
   "board_profile": "PD4E1",
-  "status": "operator-confirmed-operational",
+  "status": "relapse-after-reboot",
   "operator_confirmation": "Подключение успешно выполнено, робот работает полноценно.",
   "source": "operator-provided successful write log and subsequent functional confirmation",
   "application_version": null,
@@ -69,7 +69,12 @@
     "single device",
     "operator confirmation, no per-function instrumented report",
     "physical NAND and long-term reliability unverified",
-    "native WinUSB reading and later automatic selector not qualified"
+    "native WinUSB reading and later automatic selector not qualified",
+    "subsequent relapse after reboot; exact error and cause unknown"
   ],
-  "raw_private_data_included": false
+  "raw_private_data_included": false,
+  "initial_status": "operator-confirmed-operational",
+  "subsequent_operator_report": "Пылесос проработал не долго и вновь ушел в ошибку после перезагрузки",
+  "durable_recovery_confirmed": false,
+  "current_contents_verified": false
 }

@@ -108,6 +108,7 @@ internal static class PartitionHealth
                         known==State.KnownDamage?(exact?"Предложить проверенный точечный ремонт 5004.":"Известное повреждение; источник и живые диапазоны требуют проверки отдельным мастером."):"Не прошивать.");
                 }
             }
+            if(profile)row=row with{Detail=row.Detail+" "+Pvcr5004PostRepair.ComparePartition(p.Name,sha)};
             rows.Add(row);
         }
         return new(model,digest,gpt.Detail,rows,exact);
