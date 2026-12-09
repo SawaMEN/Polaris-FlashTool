@@ -48,7 +48,17 @@ internal sealed partial class MainWindow
                                 Append("OEM home подтверждён. Следующий этап: офлайн-симуляция выровненных диапазонов, чтение обеих GPT и соседних блоков; без записи.\r\n");
                                 await ProbeObserved5004Aligned();return;
                             }
-                            if(attempt!=null)Append("Предварительная проверка уже запускалась: "+attempt+"\r\nАвтоповтора нет. Передайте журнал для анализа.\r\n");
+                            if(attempt!=null)
+                            {
+                                string previous=await Task.Run(()=>File.ReadAllText(attempt));
+                                string? matrix=await Task.Run(()=>Pvcr5004AlignedReview.PreviousMatrix(AutomaticBackupRoot()));
+                                if(matrix==null&&prior.PatchedComplete&&Pvcr5004AlignedReview.IsLegacyHomeMismatch(previous))
+                                {
+                                    Append("Предыдущая проверка остановилась на дробном home. Новый отдельный тест: матрица чтения 127/128/64, контроль повторяемости и адресов. Только чтение.\r\n");
+                                    await ProbeObserved5004HomeMatrix();return;
+                                }
+                                Append("Предварительная проверка уже запускалась: "+(matrix??attempt)+"\r\nАвтоповтора нет. Передайте журнал для анализа.\r\n");
+                            }
                         }
                         SetOutcome(expanded.Summary);return;
                     }

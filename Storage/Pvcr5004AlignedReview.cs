@@ -118,8 +118,103 @@ internal static class Pvcr5004AlignedReview
         }
         await check();log("ALIGNED READ PREFLIGHT COMPLETE; no NAND write authority.");
     }
+    // A separate bounded diagnostic for the 0.45.12 segmented-home mismatch.
+    // It reports exact failing requests, never relaxes the preflight or writes.
+    internal static async Task DiagnoseHome(string offlineDirectory,Func<uint,uint,Task<byte[]>> read,
+        Func<Task> check,Func<bool> cancelled,Action<string> log)
+    {
+        var w=Windows.Single(x=>x.Partition=="home");
+        string path=Path.Combine(offlineDirectory,$"aligned-home-{w.Lba:X8}-before.bin");
+        using var f=new FileStream(path,FileMode.Open,FileAccess.Read,FileShare.Read);
+        Need(f.Length==w.Sectors*512L,"Home reference length differs.");
+        byte[] expected=new byte[checked((int)f.Length)];await f.ReadExactlyAsync(expected);
+        Need(Hash(expected)==w.OriginalSha256,"Home reference hash differs.");
+        int requests=0,mismatches=0;
+        async Task<byte[]> Read(uint lba,uint n)
+        {
+            if(cancelled())throw new OperationCanceledException();
+            Need(n>0&&lba>=w.Lba&&(ulong)lba+n<=(ulong)w.Lba+w.Sectors,"Diagnostic range outside home window.");
+            await check();byte[] b=await read(lba,n);await check();
+            Need(b.Length==n*512L,"Incomplete home diagnostic read.");
+            requests++;return b;
+        }
+        bool Compare(string label,uint lba,uint n,byte[] actual)
+        {
+            int offset=checked((int)(lba-w.Lba)*512);
+            var reference=expected.AsSpan(offset,actual.Length);
+            bool match=reference.SequenceEqual(actual);
+            int differences=0;uint first=0,last=0;
+            for(uint i=0;i<n;i++)
+            {
+                int at=checked((int)i*512);
+                if(reference.Slice(at,512).SequenceEqual(actual.AsSpan(at,512)))continue;
+                if(differences==0)first=lba+i;
+                last=lba+i;differences++;
+            }
+            uint cc=ReadComparison.CcSectors(actual);
+            log($"HOME MATRIX {label} LBA 0x{lba:X} sectors {n}; expected {Hash(reference)}; actual {Hash(actual)}; CC {cc}; differing_sectors {differences}; "+(match?"MATCH":$"MISMATCH first=0x{first:X} last=0x{last:X}"));
+            if(!match||cc!=0)
+            {
+                mismatches++;
+                // Detect possible address aliasing, not a proof of cause.
+                // Limit search to the already known 512-sector window.
+                var hits=new List<string>();
+                for(int at=0;at<=expected.Length-actual.Length;at+=512)
+                    if(at!=offset&&expected.AsSpan(at,actual.Length).SequenceEqual(actual)&&hits.Count<8)
+                        hits.Add($"0x{w.Lba+(uint)(at/512):X}");
+                if(hits.Count>0)log("HOME MATRIX alternate identical reference LBAs: "+string.Join(",",hits));
+            }
+            return match&&cc==0;
+        }
+        log("HOME MATRIX START; read-only; reference "+w.OriginalSha256);
+        Compare("whole-before",w.Lba,w.Sectors,await Read(w.Lba,w.Sectors));
+        uint? firstBad=null;
+        foreach(uint size in new uint[]{127,128,64})
+        {
+            for(uint done=0;done<w.Sectors;)
+            {
+                uint n=Math.Min(size,w.Sectors-done),lba=w.Lba+done;
+                byte[] b=await Read(lba,n);
+                if(!Compare("chunk"+size,lba,n,b)&&firstBad==null)
+                {
+                    for(uint i=0;i<n;i++)
+                        if(!expected.AsSpan(checked((int)(done+i)*512),512).SequenceEqual(b.AsSpan(checked((int)i*512),512)))
+                        {firstBad=lba+i;break;}
+                    byte[] repeat=await Read(lba,n);
+                    Compare("repeat-first-mismatch",lba,n,repeat);
+                    log("HOME MATRIX repeated mismatch bytes "+(b.AsSpan().SequenceEqual(repeat)?"IDENTICAL":"DIFFERENT"));
+                }
+                done+=n;
+            }
+        }
+        if(firstBad is uint bad)
+        {
+            uint aligned=bad&~7u;
+            Compare("first-difference-4KiB",aligned,8,await Read(aligned,8));
+            Compare("first-difference-sector",bad,1,await Read(bad,1));
+            // The neighboring 64 KiB windows were suspected of duplicate data.
+            foreach(int delta in new[]{-128,128})
+            {
+                long other=(long)aligned+delta;
+                if(other>=w.Lba&&other+8<=(long)w.Lba+w.Sectors)
+                    Compare("64KiB-neighbor",checked((uint)other),8,await Read(checked((uint)other),8));
+            }
+        }
+        Compare("whole-after",w.Lba,w.Sectors,await Read(w.Lba,w.Sectors));
+        await check();
+        log($"HOME MATRIX COMPLETE; requests {requests}; mismatches {mismatches}; no NAND write authority.");
+        if(mismatches!=0)throw new IOException("HOME MATRIX: расхождения подтверждены; изучите адреса и хеши, запись запрещена.");
+    }
+    internal static bool IsLegacyHomeMismatch(string journal)=>
+        journal.Contains("source=OEM aligned preflight;",StringComparison.Ordinal)&&
+        journal.Contains("RAM TRANSFER ACK; no automatic retry",StringComparison.Ordinal)&&
+        journal.Contains("ALIGNED GPT AGREED; exact layout",StringComparison.Ordinal)&&
+        journal.Contains("ALIGNED WINDOW boot LBA 0x6200 sectors 1024 SHA256 "+Windows[0].OriginalSha256+"; MATCH",StringComparison.Ordinal)&&
+        journal.Contains("EXPERIMENT ERROR: Segmented aligned read differs.",StringComparison.Ordinal)&&
+        journal.Contains("EXPERIMENT STOPPED",StringComparison.Ordinal);
+    internal static string? PreviousMatrix(string root)=>PreviousAttempt(root,"OEM home matrix");
     // A previous attempt suppresses automatic repeats, not a proof of safety.
-    internal static string? PreviousAttempt(string root)
+    internal static string? PreviousAttempt(string root,string source="OEM aligned preflight")
     {
         if(!Directory.Exists(root))return null;
         foreach(string dir in Directory.EnumerateDirectories(root,"PVCR-5004-read-limit-experiment-*").OrderByDescending(Directory.GetLastWriteTimeUtc).Take(64))
@@ -129,7 +224,7 @@ internal static class Pvcr5004AlignedReview
             {
                 if(!File.Exists(path)||(File.GetAttributes(path)&FileAttributes.ReparsePoint)!=0||new FileInfo(path).Length>1024*1024)continue;
                 string log=File.ReadAllText(path);
-                if(log.Contains("source=OEM aligned preflight;",StringComparison.Ordinal)&&log.Contains("RAM TRANSFER START;",StringComparison.Ordinal))return path;
+                if(log.Contains("source="+source+";",StringComparison.Ordinal)&&log.Contains("RAM TRANSFER START;",StringComparison.Ordinal))return path;
             }
             catch(IOException){}catch(UnauthorizedAccessException){}
         }
@@ -145,6 +240,9 @@ internal static class Pvcr5004AlignedReview
                 Pvcr5004RepairReview.Observed.Where(x=>x.Partition==w.Partition).Any(x=>x.Lba<w.Lba||(ulong)x.Lba+x.Sectors>(ulong)w.Lba+w.Sectors))
                 throw new Exception("Aligned partition containment");
         }
+        string old="source=OEM aligned preflight;\nRAM TRANSFER ACK; no automatic retry\nALIGNED GPT AGREED; exact layout\nALIGNED WINDOW boot LBA 0x6200 sectors 1024 SHA256 "+Windows[0].OriginalSha256+"; MATCH\nEXPERIMENT ERROR: Segmented aligned read differs.\nEXPERIMENT STOPPED";
+        if(!IsLegacyHomeMismatch(old)||IsLegacyHomeMismatch(old.Replace("MATCH","OTHER"))||IsLegacyHomeMismatch(old.Replace("RAM TRANSFER ACK","RAM TRANSFER START")))
+            throw new Exception("Home matrix routing");
         bool rejected=false;
         try{Validate(Windows[0],new byte[0x400*512],new byte[0x400*512]);}catch(InvalidDataException){rejected=true;}
         if(!rejected)throw new Exception("Wrong source accepted");

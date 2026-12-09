@@ -1,0 +1,21 @@
+{
+  "date": "2026-12-09",
+  "app": "0.45.12",
+  "source_log": {
+    "name": "Вставленный текст(9).txt",
+    "size": 34218,
+    "sha256": "a58611201b48fe8dfc45c007c35aa3e5cdb925ae4498378ba50f9540640cac56"
+  },
+  "offline_simulation": true,
+  "cli_help_direct_wl": true,
+  "ram_transfer_ack": true,
+  "gpt": "Agreed",
+  "boot_window": "Match",
+  "home_window_direct": "Match inferred from preflight source control flow",
+  "home_segmented127": "Mismatch",
+  "guard_reads": "Not reached",
+  "error": "Segmented aligned read differs.",
+  "nand_write": false,
+  "next": "bounded home matrix",
+  "write_authority": false
+}

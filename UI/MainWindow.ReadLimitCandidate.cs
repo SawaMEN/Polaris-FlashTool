@@ -5,7 +5,7 @@ internal sealed partial class MainWindow
     ReadLimitExperimentPolicy? readLimitExperiment;
     // Do not register this candidate as an original catalog Loader.
     Task TestReadLimitCandidate()=>RunReadLimitCandidate(null);
-    async Task RunReadLimitCandidate(ServiceInspection? service,bool probeOnly=false,bool oemExpanded=false,string? alignedDump=null)
+    async Task RunReadLimitCandidate(ServiceInspection? service,bool probeOnly=false,bool oemExpanded=false,string? alignedDump=null,bool homeMatrix=false)
     {
         string model=SelectedModel();
         if(!ReadLimitExperimentPolicy.SupportsModel(model)||cliQuarantined||ramRepairWriteLock||donorWriteAttempted)
@@ -13,6 +13,7 @@ internal sealed partial class MainWindow
         if(localForumLoader==null)throw new IOException("Нет оригинального Loader 2.11.143.");
         bool oem=service!=null;
         bool aligned=alignedDump!=null;
+        if(homeMatrix&&!aligned)throw new IOException("Home matrix requires an exact local dump.");
         if(aligned&&(!oemExpanded||!oem||!probeOnly||model!="PVCR 5004"))throw new IOException("Invalid aligned preflight mode.");
         if(oemExpanded&&(!oem||!probeOnly||model!="PVCR 5004"))throw new IOException("OEM candidate only for bounded 5004 read.");
         if(probeOnly&&model!="PVCR 5004")throw new IOException("Точечная проверка только для исследованного 5004.");
@@ -32,7 +33,7 @@ internal sealed partial class MainWindow
         string root=AutomaticBackupRoot();Directory.CreateDirectory(root);
         if(!probeOnly&&new DriveInfo(Path.GetPathRoot(root)!).AvailableFreeSpace<OperationLimits.CaptureSpace(950272L*512,false))
             throw new IOException("Недостаточно места для двойного чтения.");
-        if(!Ask((aligned?"Подготовить офлайн-симуляцию и проверить два выровненных диапазона, четыре соседних блока и обе GPT без записи? Подключён именно тот PVCR 5004? ":probeOnly?"Точечная проверка трёх подозрительных диапазонов без полного чтения. Подключён именно тот PVCR 5004, с которого получен ранее сохранённый дамп? ":"")+"Проверить "+(oemExpanded?"OEM MiniLoaderAll.bin 2024 с расширенным лимитом":oem?"заводской MiniLoaderAll.bin 2024":"экспериментальный Loader 2.11.143 с изменённым лимитом чтения")+" на "+model+"? "+
+        if(!Ask((homeMatrix?"Проверить расхождение home по матрице чтения без записи? Подключён именно тот PVCR 5004? ":aligned?"Подготовить офлайн-симуляцию и проверить два выровненных диапазона, четыре соседних блока и обе GPT без записи? Подключён именно тот PVCR 5004? ":probeOnly?"Точечная проверка трёх подозрительных диапазонов без полного чтения. Подключён именно тот PVCR 5004, с которого получен ранее сохранённый дамп? ":"")+"Проверить "+(oemExpanded?"OEM MiniLoaderAll.bin 2024 с расширенным лимитом":oem?"заводской MiniLoaderAll.bin 2024":"экспериментальный Loader 2.11.143 с изменённым лимитом чтения")+" на "+model+"? "+
             "Сначала проверим текущие данные, затем потребуется холодный MaskROM. "+
             "Программа передаст Loader только в RAM, не будет записывать NAND и не будет перезагружать робот. "+
             (oemExpanded?"Изменённый OEM Loader подтвердил чтение home на исследованном 5004; новый сеанс проверяется заново. ":oem?"Исходный OEM Loader проверяется без изменений. ":"Для модифицированного 2.11.143 получено подтверждение двойного чтения PVCR 5004; новый сеанс проверяется заново. ")+"Продолжить?"))return;
@@ -46,7 +47,7 @@ internal sealed partial class MainWindow
         using(var f=new FileStream(file,FileMode.CreateNew,FileAccess.Write,FileShare.None))
         {await f.WriteAsync(candidate.Bytes);f.Flush(true);}
         Log("EXPERIMENTAL READ ONLY; operator-selected model "+model+"; candidate SHA256 "+candidate.Sha256+
-            "; source="+(aligned?"OEM aligned preflight":oemExpanded?"OEM read-limit candidate":oem?"OEM service package":"patched 2.11.143")+"; current NAND contents, not original pre-flash firmware.");
+            "; source="+(homeMatrix?"OEM home matrix":aligned?"OEM aligned preflight":oemExpanded?"OEM read-limit candidate":oem?"OEM service package":"patched 2.11.143")+"; current NAND contents, not original pre-flash firmware.");
         RecoveryIdentity before;
         byte[][] low;
         uint[] lowAddresses=[0,8192];
@@ -166,6 +167,12 @@ internal sealed partial class MainWindow
                 byte[] a=await session.Read(lowAddresses[i],64),b=await session.Read(lowAddresses[i],64);
                 if(!a.AsSpan().SequenceEqual(low[i])||!b.AsSpan().SequenceEqual(low[i]))
                     throw new IOException("Данные ниже границы изменились.");
+            }
+            if(homeMatrix)
+            {
+                status.Text="Матрица чтения home; 127/128/64 сектора…";
+                await Pvcr5004AlignedReview.DiagnoseHome(Path.Combine(dir,"offline-review"),session.Read,Check,()=>readStopRequested,Log);
+                SetOutcome("Матрица чтения завершена без расхождений. Отправьте capture.txt; NAND не записывалась.");return;
             }
             if(aligned)
             {
