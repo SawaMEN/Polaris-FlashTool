@@ -5,18 +5,19 @@ internal sealed partial class MainWindow
     ReadLimitExperimentPolicy? readLimitExperiment;
     // Do not register this candidate as an original catalog Loader.
     Task TestReadLimitCandidate()=>RunReadLimitCandidate(null);
-    async Task RunReadLimitCandidate(ServiceInspection? service,bool probeOnly=false)
+    async Task RunReadLimitCandidate(ServiceInspection? service,bool probeOnly=false,bool oemExpanded=false)
     {
         string model=SelectedModel();
         if(!ReadLimitExperimentPolicy.SupportsModel(model)||cliQuarantined||ramRepairWriteLock||donorWriteAttempted)
             throw new IOException("Нужен новый сеанс PVCR 5001 или PVCR 5004 без ранее начатой записи или RAM-эксперимента.");
         if(localForumLoader==null)throw new IOException("Нет оригинального Loader 2.11.143.");
         bool oem=service!=null;
+        if(oemExpanded&&(!oem||!probeOnly||model!="PVCR 5004"))throw new IOException("OEM candidate only for bounded 5004 read.");
         if(probeOnly&&model!="PVCR 5004")throw new IOException("Точечная проверка только для исследованного 5004.");
         if(oem&&(model!="PVCR 5004"||service!.Package.Version!=ServiceFirmware.P34))
             throw new IOException("OEM эксперимент ограничен PVCR 5004 и точным пакетом 03.19.0020.0807.");
         var candidate=await Task.Run(()=>{
-            if(service!=null)return ServiceFirmware.GetOemLoader(service);
+            if(service!=null)return oemExpanded?OemReadLimitCandidate.Build(service):ServiceFirmware.GetOemLoader(service);
             using var f=File.OpenRead(localForumLoader);
             if(f.Length!=LoaderCatalog.ForumCandidate.Bytes)throw new IOException("Размер оригинального Loader изменился.");
             byte[] data=new byte[LoaderCatalog.ForumCandidate.Bytes];f.ReadExactly(data);
@@ -29,21 +30,21 @@ internal sealed partial class MainWindow
         string root=AutomaticBackupRoot();Directory.CreateDirectory(root);
         if(!probeOnly&&new DriveInfo(Path.GetPathRoot(root)!).AvailableFreeSpace<OperationLimits.CaptureSpace(950272L*512,false))
             throw new IOException("Недостаточно места для двойного чтения.");
-        if(!Ask((probeOnly?"Точечная проверка трёх подозрительных диапазонов без полного чтения. Подключён именно тот PVCR 5004, с которого получен ранее сохранённый дамп? ":"")+"Проверить "+(oem?"заводской MiniLoaderAll.bin 2024":"экспериментальный Loader 2.11.143 с изменённым лимитом чтения")+" на "+model+"? "+
+        if(!Ask((probeOnly?"Точечная проверка трёх подозрительных диапазонов без полного чтения. Подключён именно тот PVCR 5004, с которого получен ранее сохранённый дамп? ":"")+"Проверить "+(oemExpanded?"OEM MiniLoaderAll.bin 2024 с расширенным лимитом":oem?"заводской MiniLoaderAll.bin 2024":"экспериментальный Loader 2.11.143 с изменённым лимитом чтения")+" на "+model+"? "+
             "Сначала проверим текущие данные, затем потребуется холодный MaskROM. "+
             "Программа передаст Loader только в RAM, не будет записывать NAND и не будет перезагружать робот. "+
-            (oem?"OEM Loader на плате ещё не проверен. ":"Для модифицированного 2.11.143 получено подтверждение двойного чтения PVCR 5004; новый сеанс проверяется заново. ")+"Продолжить?"))return;
+            (oemExpanded?"Изменённый OEM Loader ещё не испытан. ":oem?"Исходный OEM Loader проверяется без изменений. ":"Для модифицированного 2.11.143 получено подтверждение двойного чтения PVCR 5004; новый сеанс проверяется заново. ")+"Продолжить?"))return;
         automaticConnection.Checked=false;
         string dir=Path.Combine(root,model.Replace(' ','-')+"-read-limit-experiment-"+Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(dir);
         string temp=Path.Combine(dir,"transport-temp");Directory.CreateDirectory(temp);
         string journal=Path.Combine(dir,"capture.txt");
         void Log(string text){File.AppendAllText(journal,text+"\r\n");Append(text+"\r\n");}
-        string file=Path.Combine(dir,oem?"OEM-2024-RAM-EXPERIMENT.bin":"read-limit480M-RAM-EXPERIMENT.bin");
+        string file=Path.Combine(dir,oemExpanded?"OEM-2024-read-limit480M-RAM-EXPERIMENT.bin":oem?"OEM-2024-RAM-EXPERIMENT.bin":"read-limit480M-RAM-EXPERIMENT.bin");
         using(var f=new FileStream(file,FileMode.CreateNew,FileAccess.Write,FileShare.None))
         {await f.WriteAsync(candidate.Bytes);f.Flush(true);}
         Log("EXPERIMENTAL READ ONLY; operator-selected model "+model+"; candidate SHA256 "+candidate.Sha256+
-            "; source="+(oem?"OEM service package":"patched 2.11.143")+"; current NAND contents, not original pre-flash firmware.");
+            "; source="+(oemExpanded?"OEM read-limit candidate":oem?"OEM service package":"patched 2.11.143")+"; current NAND contents, not original pre-flash firmware.");
         RecoveryIdentity before;
         byte[][] low;
         uint[] lowAddresses=[0,8192];

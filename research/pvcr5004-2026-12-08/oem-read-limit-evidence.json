@@ -1,0 +1,56 @@
+{
+  "date": "2026-12-09",
+  "app": "0.45.9",
+  "source_log": {
+    "name": "Вставленный текст(6).txt",
+    "size": 33059,
+    "sha256": "f934651a809fe295e8a0816408b31d808684c4e169aea3f62a04ff67a3eb4f10"
+  },
+  "hardware": {
+    "state": "Padding",
+    "capabilities": "2302000000000000",
+    "parameter_matches": 8,
+    "boot_ranges_match": 2,
+    "transfer_ack": true,
+    "lba": 239752,
+    "sectors": 8,
+    "cc_sectors": 8,
+    "sha256": "3892007bcf2ef17138ec5e053998923ea1f9340362e2cd9787ea5e483fa78e98",
+    "nand_write": false
+  },
+  "static_analysis": {
+    "source_sha256": "f77bf3228a3c9b2e7bedf092625167aba6cf8176991107597ffb491a4c6343c6",
+    "view": "continuous RC4 AArch64",
+    "component_offset": "0x494a",
+    "component_length": 120832,
+    "initializer": "0x10dbc",
+    "store": "0x10dd0",
+    "relative_global": "0x352ec4",
+    "guards": [
+      "0x11a40",
+      "0x11b40"
+    ],
+    "cc_paths": [
+      "0x11aa8",
+      "0x11b60"
+    ],
+    "original_instruction": "0x321003ee",
+    "candidate_instruction": "0x52a001ee",
+    "limit_sectors": 983040,
+    "original_crc": "0x13447abc",
+    "candidate_crc": "0x80810813",
+    "candidate_sha256": "ed4c92b11c2bbd8912542554a60a871116b27116ac194486e41da7c7b8bb54f9",
+    "candidate_component_sha256": "2679cac00f8ce661d16ad3945b6d00c98bc2e209057ab098bb7d7d0bc5eb6441",
+    "changed_byte_offsets": [
+      "0x15707",
+      "0x15708",
+      "0x15709",
+      "0x4b94a",
+      "0x4b94b",
+      "0x4b94c",
+      "0x4b94d"
+    ],
+    "hardware_tested": false,
+    "write_allowed": false
+  }
+}

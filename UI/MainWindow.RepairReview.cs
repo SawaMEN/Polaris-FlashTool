@@ -28,19 +28,23 @@ internal sealed partial class MainWindow
         using var file=new OpenFileDialog{Title="Выберите capture.txt OEM-диагностики",Filter="Журнал|*.txt"};
         if(file.ShowDialog(this)!=DialogResult.OK)return;
         if(new FileInfo(file.FileName).Length>1024*1024)throw new IOException("Слишком большой журнал.");
-        var result=await Task.Run(()=>Pvcr5004OemReport.Assess(File.ReadAllText(file.FileName)));
+        var result=await Task.Run(()=>{string journal=File.ReadAllText(file.FileName);return Pvcr5004OemReport.Assess(journal,journal.Contains("source=OEM read-limit candidate;",StringComparison.Ordinal));});
         Append("Оценка OEM: "+result.Result+"\r\n"+result.Summary+"\r\n"+result.Recommendation+"\r\n");
         SetOutcome(result.Summary);ShowJournal(true);
     }
     Task ProbeObserved5004Damage()=>RunReadLimitCandidate(null,true);
-    async Task ProbeObserved5004Oem()
+    Task ProbeObserved5004Oem()=>ProbeObserved5004OemCore(false);
+    Task ProbeObserved5004OemExpanded()=>ProbeObserved5004OemCore(true);
+    async Task ProbeObserved5004OemCore(bool expanded)
     {
         if(SelectedModel()!="PVCR 5004")throw new IOException("Точечная проверка OEM только для исследованного PVCR 5004.");
         if(await Task.Run(()=>Pvcr5004RepairReview.FindObservedDump(AutomaticBackupRoot()))==null)
             throw new IOException("Не найден точный исходный дамп 5004; OEM точечная проверка не начата.");
+        if(expanded&&await Task.Run(()=>Pvcr5004OemReport.Latest(AutomaticBackupRoot()).Result)!=Pvcr5004OemReport.State.Padding)
+            throw new IOException("Сначала необходим подтверждённый результат CC оригинального OEM Loader.");
         Append("Для OEM проверки требуется оригинальный PD3E4E1-YXBOT-03.19.0020.0807.img. Только чтение.\r\n");
         var service=await FindLocalServiceFirmware("PVCR 5004")??await ChooseServiceFirmware();
         if(service==null)return;
-        await RunReadLimitCandidate(service,true);
+        await RunReadLimitCandidate(service,true,expanded);
     }
 }

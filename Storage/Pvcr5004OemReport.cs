@@ -17,17 +17,18 @@ internal static class Pvcr5004OemReport
         };
     }
     const string OemHeader="EXPERIMENTAL READ ONLY; operator-selected model PVCR 5004; candidate SHA256 F77BF3228A3C9B2E7BEDF092625167ABA6CF8176991107597FFB491A4C6343C6; source=OEM service package;";
+    const string ExpandedHeader="EXPERIMENTAL READ ONLY; operator-selected model PVCR 5004; candidate SHA256 "+OemReadLimitCandidate.CandidateSha+"; source=OEM read-limit candidate;";
     const string Transfer="RAM TRANSFER START; NO NAND WRITE AUTHORITY";
     const string Ack="RAM TRANSFER ACK; no automatic retry";
     const string Target="OEM TARGETED HOME START;";
     const string Complete="OEM HOME PROBE COMPLETE; independent loader, shared Rockchip CLI; no NAND write authority.";
     static readonly Regex ReadLine=new(@"\AOEM HOME READ LBA 0x([0-9A-F]+) sectors ([0-9]+); bytes ([0-9]+); SHA256 ([0-9A-F]{64}); CC ([0-9]+)\z",RegexOptions.CultureInvariant);
-    internal static Assessment Assess(string journal)
+    internal static Assessment Assess(string journal,bool expanded=false)
     {
         var lines=journal.Split('\n').Select(x=>x.TrimEnd('\r')).ToArray();
-        int header=Array.FindIndex(lines,l=>l.StartsWith(OemHeader,StringComparison.OrdinalIgnoreCase));
+        int header=Array.FindIndex(lines,l=>l.StartsWith(expanded?ExpandedHeader:OemHeader,StringComparison.OrdinalIgnoreCase));
         int transfer=Array.IndexOf(lines,Transfer);
-        if(transfer<0||!journal.Contains("source=OEM service package;",StringComparison.Ordinal))
+        if(transfer<0||!journal.Contains(expanded?"source=OEM read-limit candidate;":"source=OEM service package;",StringComparison.Ordinal))
             return new(State.NotAttempted,"Нет передачи OEM Loader.");
         if(header<0||transfer<=header||lines.Count(x=>x==Transfer)!=1)
             return new(State.Incomplete,"Происхождение OEM Loader или порядок передачи не подтверждены.");
@@ -58,7 +59,7 @@ internal static class Pvcr5004OemReport
             return new(State.Incomplete,"Не хватает подтверждения всех шести запросов, итоговых SHA256 или завершения.");
         return new(State.Match,"Подтверждены 6/6 запросов OEM, три способа чтения блока и окружающие 64 сектора.");
     }
-    internal static Assessment Latest(string root)
+    internal static Assessment Latest(string root,bool expanded=false)
     {
         if(!Directory.Exists(root))return new(State.NotAttempted,"Нет папки отчётов.");
         foreach(string dir in Directory.EnumerateDirectories(root,"PVCR-5004-read-limit-experiment-*").OrderByDescending(Directory.GetLastWriteTimeUtc).Take(64))
@@ -67,7 +68,7 @@ internal static class Pvcr5004OemReport
             try
             {
                 if(!File.Exists(path)||(File.GetAttributes(path)&FileAttributes.ReparsePoint)!=0||new FileInfo(path).Length>1024*1024)continue;
-                var assessment=Assess(File.ReadAllText(path));
+                var assessment=Assess(File.ReadAllText(path),expanded);
                 if(assessment.Result!=State.NotAttempted)return assessment;
             }
             catch(IOException){}catch(UnauthorizedAccessException){}
@@ -90,5 +91,7 @@ internal static class Pvcr5004OemReport
         Test(good.Replace(Read(p.Lba+3,3,h),""),State.Incomplete);
         Test(good+"\nEXPERIMENT STOPPED",State.Incomplete);
         Test(good.Replace("F77BF322","00000000"),State.Incomplete);
+        string expanded=good.Replace(OemHeader,ExpandedHeader,StringComparison.Ordinal);
+        if(Assess(expanded,true).Result!=State.Match||Assess(expanded).Result!=State.NotAttempted||Assess(good,true).Result!=State.NotAttempted)throw new Exception("Separate OEM candidate report routing");
     }
 }

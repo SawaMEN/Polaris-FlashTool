@@ -87,6 +87,7 @@ internal sealed partial class MainWindow
         service.Controls.Add(Make("Проверить / извлечь сервисный IMG",InspectServiceFirmware));
         service.Controls.Add(DeviceButton("Сравнить заводской Parameter и GPT",CompareServiceFirmwareGpt));
         service.Controls.Add(DeviceButton("Точечная проверка 5004 заводским Loader",ProbeObserved5004Oem));
+        service.Controls.Add(DeviceButton("Тест OEM 2024: расширенный лимит (только RAM)",ProbeObserved5004OemExpanded));
         service.Controls.Add(Make("Проверить журнал OEM 5004",ReviewObserved5004OemReport));
         service.Controls.Add(DeviceButton("Тест OEM Loader 2024 (5004, только RAM)",TestOemServiceLoader));
         service.Controls.Add(Make("Автоподготовка USB по модели",PrepareServiceFirmwareAutomatically));

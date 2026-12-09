@@ -31,6 +31,17 @@ internal sealed partial class MainWindow
                 {
                     var report=await Task.Run(()=>Pvcr5004OemReport.Latest(AutomaticBackupRoot()));
                     Append("Предыдущая OEM диагностика: "+report.Result+"\r\n"+report.Summary+"\r\n"+report.Recommendation+"\r\n");
+                    if(report.Result==Pvcr5004OemReport.State.Padding)
+                    {
+                        var expanded=await Task.Run(()=>Pvcr5004OemReport.Latest(AutomaticBackupRoot(),true));
+                        if(expanded.Result==Pvcr5004OemReport.State.NotAttempted&&prior.PatchedComplete)
+                        {
+                            Append("Заводской OEM вернул CC. Предлагается отдельный OEM 2024 с расширенным лимитом, только RAM и чтение.\r\n");
+                            await ProbeObserved5004OemExpanded();return;
+                        }
+                        Append("Результат OEM с расширенным лимитом: "+expanded.Result+"\r\n"+expanded.Summary+"\r\n"+expanded.Recommendation+"\r\n");
+                        SetOutcome(expanded.Summary);return;
+                    }
                     SetOutcome(report.Summary);return;
                 }
                 if(prior.PatchedComplete)
