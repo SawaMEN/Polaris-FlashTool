@@ -13,7 +13,7 @@ internal sealed partial class MainWindow
         usb.Controls.Add(ForModel(Make("Подключить через libusb",AutoConnectLibUsb)));
         usb.Controls.Add(Make("Импорт Loader 2.11.143",ImportForumLoader));
         usb.Controls.Add(ForModel(Make("Сравнить другой Loader или драйвер",CompareLoaderHelp)));
-        usb.Controls.Add(Make("Анализ всех Loader",AnalyzeAllLoaders));
+        usb.Controls.Add(Make("Полный анализ исходных Loader (исследование)",AnalyzeAllLoaders));
         CardActions(Card(setup,"Экспериментальный USBplug 2.11.143",
             "Создание отдельного файла для исследования лимита чтения. Не загружает Loader, не изменяет текущий сеанс и не разрешает запись NAND."))
             .Controls.Add(Make("Тест: создать кандидат снятия 32 МиБ",ExportReadLimitCandidate));
@@ -198,7 +198,7 @@ internal sealed partial class MainWindow
         using(var file=new FileStream(path+".partial",FileMode.CreateNew,FileAccess.Write,FileShare.None))
         {await file.WriteAsync(result.Bytes);file.Flush(true);}
         File.Move(path+".partial",path);
-        string report="Только экспериментальный RAM Loader, аппаратно не проверен. Не импортировать как оригинальный Loader и не записывать постоянно.\r\n"+
+        string report="Модифицированный RAM Loader: полное логическое чтение подтверждалось на исследованных 5001/5004; совместимость других плат и запись не доказаны. Не импортировать как оригинальный Loader и не записывать постоянно.\r\n"+
             "Исходный SHA256: "+LoaderCatalog.ForumCandidate.Sha256+"\r\nКандидат SHA256: "+result.Sha256+
             "\r\nUSBplug SHA256: "+result.ComponentSha256+"\r\nЛимит: 0x"+result.Limit.ToString("X")+" секторов; запросы только в пределах фактической ёмкости.\r\n";
         File.WriteAllText(Path.Combine(directory,"evidence.txt"),report);

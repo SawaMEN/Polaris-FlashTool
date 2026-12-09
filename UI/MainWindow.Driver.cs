@@ -131,7 +131,7 @@ internal sealed partial class MainWindow
     {
         string model=SelectedModel();
         var choice=operationLoaderOverride??(autoLoaderSelect.Checked
-            ?AutomaticLoaderChoice()??throw new IOException("Все подтверждённые автоматические Loader уже проверены и отклонены. Включите ручной режим для экспериментального кандидата.")
+            ?AutomaticLoaderChoice()??throw new IOException("Нет доступного проверенного исходного Loader для этой модели. Исследовательский вариант доступен только при ручном выборе.")
             :loaderSelect.SelectedItem as LoaderChoice??throw new IOException("Выберите RAM Loader."));
         if(choice.RejectedOn5003&&model=="PVCR 5003")
             throw new IOException("Этот Loader уже не подошёл PVCR 5003. Выберите другой.");
@@ -174,7 +174,7 @@ internal sealed partial class MainWindow
         await Identify();
         if(usbMode!="MaskROM"||cliUsbPlugCandidate)throw new IOException("RAM Loader передаётся только в исходном MaskROM. Для USB plug сначала проверьте чтение.");
         bool known=confirmedReadPath&&LoaderCatalog.KnownRamReadPath(SelectedModel(),selected.Choice,ReadBackend.RockchipCli);
-        if(known)Append("Автоподготовка: проверенный файл 2.11.143 для временного подключения PVCR 5001.\r\n");
+        if(known)Append("Автоподготовка: проверенный исходник 2.11.143 для временного подключения "+SelectedModel()+".\r\n");
         if(!known&&!Ask("Загрузить выбранный Loader в RAM? Совместимость не проверена. "+selected.Choice.Label))
             throw new OperationCanceledException();
         {

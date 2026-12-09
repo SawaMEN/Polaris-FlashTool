@@ -91,21 +91,29 @@ internal sealed partial class MainWindow
     void UpdateLoaderStatus()
     {
         string? model=modelSelect.SelectedItem as string;
-        var choice=autoLoaderSelect.Checked?AutomaticLoaderChoice():loaderSelect.SelectedItem as LoaderChoice;
-        if(autoLoaderSelect.Checked&&(loaderSelect.SelectedItem as LoaderChoice)!=choice)
+        var visible=LoaderCatalog.VisibleChoices(model,localForumLoader!=null,autoLoaderSelect.Checked);
+        var previous=loaderSelect.SelectedItem as LoaderChoice;
+        var choice=autoLoaderSelect.Checked?AutomaticLoaderChoice():
+            previous!=null&&visible.Contains(previous)?previous:visible.FirstOrDefault();
+        updatingLoaderSelection=true;
+        try
         {
-            updatingLoaderSelection=true;
-            try{loaderSelect.SelectedItem=choice;}
-            finally{updatingLoaderSelection=false;}
+            if(!loaderSelect.Items.Cast<LoaderChoice>().SequenceEqual(visible))
+            {
+                loaderSelect.Items.Clear();
+                loaderSelect.Items.AddRange(visible.Cast<object>().ToArray());
+            }
+            loaderSelect.SelectedItem=choice;
         }
+        finally{updatingLoaderSelection=false;}
         loaderSelect.Enabled=!autoLoaderSelect.Checked&&!busy;
-        string detail=choice==null
-            ?"все подтверждённые кандидаты уже проверены и отклонены; для эксперимента включите ручной режим"
-            :choice==LoaderCatalog.ForumCandidate
-                ?"2.11.143 • проверены подключение и выборочное чтение; после отказа будет выбран следующий кандидат"
-                :(model is "PVCR 5001" or "PVCR 5004")&&localForumLoader==null
-                    ?"2.11.143 отсутствует; выбран 2.06.136"
-                    :choice.Label;
+        string detail=model=="PVCR 5004"&&autoLoaderSelect.Checked
+            ?"Модифицированный OEM 2024 — продолжение исследования / мастер записи; 2.11.143 — только исходная диагностика при необходимости."
+            :choice==null
+                ?"Нет подтверждённого автоматического Loader. Выберите модель или включите исследовательский ручной режим."
+                :choice==LoaderCatalog.ForumCandidate
+                    ?"2.11.143 — исходник для патча и проверенный путь подключения 5001/5004; без автоматической замены."
+                    :"Исследовательский вариант 2022; полная совместимость не подтверждена.";
         string current=loadedRamChoice!=null&&loadedRamNode==nodeSnapshot?"; сейчас загружен: "+loadedRamChoice.Label:"";
         loaderStatus.Text=(autoLoaderSelect.Checked?"Автовыбор следующего: ":"Ручной выбор следующего: ")+detail+current;
     }
@@ -113,7 +121,7 @@ internal sealed partial class MainWindow
     {
         if(localForumLoader!=null)return;
         localForumLoader=LoaderCatalog.LocateForumLoader(assets.Loader,assets.OwnedRoot!=null?AppContext.BaseDirectory:null,s=>Append(s+"\r\n"));
-        if(localForumLoader!=null&&!loaderSelect.Items.Contains(LoaderCatalog.ForumCandidate))loaderSelect.Items.Add(LoaderCatalog.ForumCandidate);
+        UpdateLoaderStatus();
     }
     async Task ImportForumLoader()
     {
@@ -122,15 +130,8 @@ internal sealed partial class MainWindow
         string path=Path.GetFullPath(dialog.FileName);
         var plan=await Task.Run(()=>{using var f=File.OpenRead(path);return LoaderCatalog.Validate(f,LoaderCatalog.ForumCandidate);});
         localForumLoader=path;
-        if(!loaderSelect.Items.Contains(LoaderCatalog.ForumCandidate))loaderSelect.Items.Add(LoaderCatalog.ForumCandidate);
-        updatingLoaderSelection=true;
-        try
-        {
-            if(autoLoaderSelect.Checked)loaderSelect.SelectedItem=AutomaticLoaderChoice();
-            else loaderSelect.SelectedItem=LoaderCatalog.ForumCandidate;
-        }
-        finally{updatingLoaderSelection=false;}
         UpdateLoaderStatus();
+        if(!autoLoaderSelect.Checked)loaderSelect.SelectedItem=LoaderCatalog.ForumCandidate;
         Append("Локальный кандидат 2.11.143: размер, SHA256, CRC и стадии проверены. Автовыбор использует его для PVCR 5001 и 5004; для остальных моделей требуется ручной режим.\r\n"+plan.Summary()+"\r\n");
         SetOutcome(autoLoaderSelect.Checked?"Loader добавлен в автоматический каталог кандидатов.":"Loader 2.11.143 выбран для текущего сеанса.");
     }
@@ -493,7 +494,8 @@ internal sealed partial class MainWindow
                     bool existing=CliBootState.CanRead(usbMode,cliUsbPlugCandidate);
                     bool raw=usbMode=="MaskROM"&&!cliUsbPlugCandidate;
                     bool available=autoLoaderSelect.Checked?AutomaticLoaderChoice()!=null:loaderSelect.SelectedItem is LoaderChoice;
-                    bool load=raw&&!autoRamAttempted&&available;
+                    bool fast5004=autoLoaderSelect.Checked&&automaticDiagnostic.Checked&&modelSelect.SelectedItem as string=="PVCR 5004"&&activeBackend==ReadBackend.RockchipCli;
+                    bool load=raw&&!autoRamAttempted&&(available||fast5004);
                     if(existing||load)
                     {
                         if(load)autoRamAttempted=true;
@@ -944,7 +946,7 @@ internal sealed partial class MainWindow
         driverSelect.Items.Add("Автоматически (рекомендуется)");
         driverSelect.Items.AddRange(StagedUsbDriver.Services.Select(DriverLabel).Cast<object>().ToArray());driverSelect.SelectedIndex=0;settings.Controls.Add(driverSelect);
         settings.Controls.Add(autoLoaderSelect);
-        loaderSelect.Width=340;loaderSelect.Items.AddRange(LoaderCatalog.Choices.Cast<object>().ToArray());loaderSelect.SelectedIndex=0;
+        loaderSelect.Width=340;
         settings.Controls.Add(loaderSelect);settings.Controls.Add(loaderStatus);
         var connectRow=CardActions(settings);
         prepareAction=ForModel(Primary("Подключить / применить",PrepareDeviceAutomatically));connectAction=prepareAction;connectRow.Controls.Add(prepareAction);
@@ -967,17 +969,12 @@ internal sealed partial class MainWindow
         driverSelect.SelectedIndexChanged+=(_,_)=>{if(!uiReady)return;RefreshActionState();SetOutcome("Выбор драйвера изменён. Нажмите «Подключить / применить».");};
         // No redundant arbitrary image input: writes use reviewed packages only.
         loaderSelect.SelectedIndexChanged+=(_,_)=>{
-            if(!updatingLoaderSelection){confirmed.Checked=false;autoProbedNode=null;InvalidateUsb();}
+            if(updatingLoaderSelection)return;
+            confirmed.Checked=false;autoProbedNode=null;InvalidateUsb();
             UpdateLoaderStatus();
         };
         autoLoaderSelect.CheckedChanged+=(_,_)=>{
-            if(autoLoaderSelect.Checked)
-            {
-                updatingLoaderSelection=true;
-                try{loaderSelect.SelectedItem=AutomaticLoaderChoice();}
-                finally{updatingLoaderSelection=false;}
-            }
-            loaderSelect.Enabled=!autoLoaderSelect.Checked&&!busy;autoProbedNode=null;InvalidateUsb();UpdateLoaderStatus();RefreshActionState();
+            autoProbedNode=null;InvalidateUsb();UpdateLoaderStatus();RefreshActionState();
         };
         modelSelect.SelectedIndexChanged+=(_,_)=>{
             autoDetectedModel=null;
@@ -1000,11 +997,11 @@ internal sealed partial class MainWindow
         DiscoverForumLoader();UpdateLoaderStatus();
         uiReady=true;RefreshActionState();ShowPage(0);ShowJournal(false);
         Append("Подключите один RK3308. Драйвер и временный Loader выбираются автоматически; ручное управление на главной. NAND автоматически не записывается.\r\n");
-        Append(LoaderAnalyzer.Render(LoaderAnalyzer.AnalyzeAll(assets.Loader,localForumLoader),modelSelect.SelectedItem as string,localForumLoader!=null)+"\r\n");
+        Append("Рабочие сценарии: 5001/5004 — проверенный исходник 2.11.143 и модифицированные RAM-кандидаты; 5004 — OEM 2024 с расширенным чтением. Старые Loader не перебираются автоматически. Полный анализ доступен в дополнительных инструментах.\r\n");
     }
     internal void VerifyConstructedUi()
     {
-        if(pages.Count!=8||navigation.Count!=8||modelSelect.Items.Count!=Models.Supported.Count||loaderSelect.Items.Count!=(localForumLoader==null?LoaderCatalog.Choices.Count:LoaderCatalog.Choices.Count+1)||
+        if(pages.Count!=8||navigation.Count!=8||modelSelect.Items.Count!=Models.Supported.Count||loaderSelect.Items.Count!=0||
             !autoLoaderSelect.Checked||loaderSelect.Enabled||pageIndex!=0||workspace==null||!workspace.Panel2Collapsed)throw new Exception("Unexpected runtime UI.");
     }
     internal static void UiSelfTest(string? screenshots=null)
@@ -1036,7 +1033,7 @@ internal sealed partial class MainWindow
             ChooseDriver(node with{Service="unknown"},null)!="Rockusb"||window.taskSelectors.Count==0||
             !window.automaticConnection.Checked||!window.automaticDiagnostic.Checked||window.driverSelect.SelectedIndex!=0)
             throw new Exception("Automatic connection defaults");
-        if(window.modelSelect.SelectedIndex!=-1||window.loaderSelect.SelectedIndex!=0||window.recoveryButtons.Any(b=>b.Enabled)||window.deviceButtons.Keys.Any(b=>b.Enabled)||window.connectAction!.Enabled||window.comLogAction!.Enabled)
+        if(window.modelSelect.SelectedIndex!=-1||window.loaderSelect.SelectedIndex!=-1||window.recoveryButtons.Any(b=>b.Enabled)||window.deviceButtons.Keys.Any(b=>b.Enabled)||window.connectAction!.Enabled||window.comLogAction!.Enabled)
             throw new Exception("Unsafe defaults.");
         // Render a real WinForms window without starting the USB timer or
         // touching the operator's backup library. All identities below are synthetic.
@@ -1058,7 +1055,7 @@ internal sealed partial class MainWindow
         window.driverSelect.SelectedIndex=2;
         if(window.RequestedDriver!=StagedUsbDriver.Services[1])throw new Exception("Manual driver selection");
         window.autoLoaderSelect.Checked=false;
-        if(!window.loaderSelect.Enabled)throw new Exception("Manual loader selection");
+        if(!window.loaderSelect.Enabled||window.loaderSelect.Items.Count!=1||window.loaderSelect.Items.Contains(LoaderCatalog.Choices[1]))throw new Exception("Manual research loader selection");
         window.autoLoaderSelect.Checked=true;window.driverSelect.SelectedIndex=0;
         window.automaticConnection.Checked=true;
         window.ShowPage(4);window.ShowJournal(true);

@@ -16,13 +16,21 @@ internal static class LoaderCatalog
     public static LoaderChoice ForumCandidate {get;}=new("rk3308_loader_v2.11.143.bin","91faec95fa7cc4134ac288dfe7bf7400a06c16196a0e047a1eef8263dda67a31",358734,"RK3308 2.11.143 (UART2 со слов автора)",false);
     public static IReadOnlyList<LoaderChoice> AutomaticOrder(string? model,bool forumAvailable)
     {
-        if((model is "PVCR 5001" or "PVCR 5004")&&forumAvailable)return new[]{ForumCandidate,Choices[0]};
-        // The 2019 eMMC build is excluded for PVCR 5003. The 2.11.143
-        // candidate has verified USB and sample reads on 5001/5004 only.
-        return new[]{Choices[0]};
+        // No automatic fallback to incomplete or unqualified stock loaders.
+        // For investigated 5004, the separate guarded continuation/repair
+        // workflow prefers the modified OEM before this baseline is considered.
+        return (model is "PVCR 5001" or "PVCR 5004")&&forumAvailable
+            ?new[]{ForumCandidate}:Array.Empty<LoaderChoice>();
     }
-    public static LoaderChoice Recommended(string? model,bool forumAvailable)=>
-        AutomaticOrder(model,forumAvailable).FirstOrDefault()??Choices[0];
+    public static LoaderChoice? Recommended(string? model,bool forumAvailable)=>
+        AutomaticOrder(model,forumAvailable).FirstOrDefault();
+    // Original 2019 eMMC is retained as historical evidence only.
+    // 2022 remains available explicitly for existing research tools.
+    public static IReadOnlyList<LoaderChoice> VisibleChoices(string? model,bool forumAvailable,bool automatic)
+    {
+        if(automatic)return AutomaticOrder(model,forumAvailable);
+        return forumAvailable?new[]{ForumCandidate,Choices[0]}:new[]{Choices[0]};
+    }
     public static LoaderChoice? NextAutomatic(string? model,bool forumAvailable,IReadOnlySet<string> failedFiles)=>
         AutomaticOrder(model,forumAvailable).FirstOrDefault(x=>!failedFiles.Contains(x.File));
 
@@ -65,15 +73,18 @@ internal static class LoaderCatalog
     {
         using var resource=Assembly.GetExecutingAssembly().GetManifestResourceStream("PolarisFlashTool.payload.zip")??throw new IOException("Payload absent.");
         using var zip=new ZipArchive(resource,ZipArchiveMode.Read);
-        if(Recommended("PVCR 5001",true)!=ForumCandidate||Recommended("PVCR 5001",false)!=Choices[0]||
-            Recommended("PVCR 5003",true)!=Choices[0]||Recommended(null,true)!=Choices[0]||
-            Recommended("PVCR 5004",true)!=ForumCandidate||Recommended("PVCR 5004",false)!=Choices[0]||
-            !AutomaticOrder("PVCR 5004",true).SequenceEqual(new[]{ForumCandidate,Choices[0]})||
-            NextAutomatic("PVCR 5004",true,new HashSet<string>{ForumCandidate.File})!=Choices[0]||
-            !AutomaticOrder("PVCR 5001",true).SequenceEqual(new[]{ForumCandidate,Choices[0]})||
-            AutomaticOrder("PVCR 5003",true).Contains(Choices[1])||
-            NextAutomatic("PVCR 5001",true,new HashSet<string>{ForumCandidate.File})!=Choices[0]||
-            NextAutomatic("PVCR 5003",true,new HashSet<string>{Choices[0].File})!=null)
+        if(Recommended("PVCR 5001",true)!=ForumCandidate||Recommended("PVCR 5001",false)!=null||
+            Recommended("PVCR 5003",true)!=null||Recommended("PVCR 6001",true)!=null||Recommended(null,true)!=null||
+            Recommended("PVCR 5004",true)!=ForumCandidate||Recommended("PVCR 5004",false)!=null||
+            !AutomaticOrder("PVCR 5004",true).SequenceEqual(new[]{ForumCandidate})||
+            NextAutomatic("PVCR 5004",true,new HashSet<string>{ForumCandidate.File})!=null||
+            !AutomaticOrder("PVCR 5001",true).SequenceEqual(new[]{ForumCandidate})||
+            NextAutomatic("PVCR 5001",true,new HashSet<string>{ForumCandidate.File})!=null||
+            NextAutomatic("PVCR 5003",true,new HashSet<string>())!=null||
+            VisibleChoices("PVCR 5004",true,true).Contains(Choices[0])||
+            VisibleChoices("PVCR 5004",true,false).Contains(Choices[1])||
+            !VisibleChoices("PVCR 5003",false,false).SequenceEqual(new[]{Choices[0]})||
+            VisibleChoices(null,false,true).Count!=0)
             throw new Exception("Unsafe loader recommendation.");
         if(!KnownRamReadPath("PVCR 5001",ForumCandidate,ReadBackend.RockchipCli)||
             !KnownRamReadPath("PVCR 5004",ForumCandidate,ReadBackend.RockchipCli)||

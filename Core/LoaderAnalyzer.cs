@@ -57,8 +57,9 @@ internal static class LoaderAnalyzer
         text.AppendLine("АВТОМАТИЧЕСКИЙ АНАЛИЗ ROCKCHIP LOADER");
         text.AppendLine($"Проверено: {analyses.Count}/3; модель: {model??"не выбрана"}.");
         var automaticOrder=LoaderCatalog.AutomaticOrder(model,forumAvailable);
-        text.AppendLine("Первый автоматический кандидат: "+LoaderCatalog.Recommended(model,forumAvailable).Label);
-        text.AppendLine("Очередь безопасного автовыбора: "+string.Join(" → ",automaticOrder.Select(x=>x.Label)));
+        text.AppendLine("Исходный Loader для базовой диагностики: "+(LoaderCatalog.Recommended(model,forumAvailable)?.Label??"нет подтверждённого варианта"));
+        text.AppendLine("Автовыбор исходников: "+(automaticOrder.Count==0?"отключён":string.Join(" → ",automaticOrder.Select(x=>x.Label))));
+        text.AppendLine("Модифицированные 2.11.143 / OEM 2024 создаются и проверяются отдельными мастерами. Не являются универсальными Loader.");
         text.AppendLine("Неизвестные/отклонённые варианты автоматически не загружаются.");
         foreach(var a in analyses)
         {
