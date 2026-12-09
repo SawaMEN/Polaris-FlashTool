@@ -27,7 +27,7 @@ internal static class SftlRuntimeEvidence
     };
     static readonly Regex Prefix=new(@"^(?:\[\s*\d+(?:\.\d+)?\]\s*)?",RegexOptions.CultureInvariant,TimeSpan.FromSeconds(1));
     static readonly Regex Version=new(@"^SFTL version:\s*(\d{1,3}\.\d{1,3}\.\d{1,3}\s+\d{8})\s*$",RegexOptions.CultureInvariant,TimeSpan.FromSeconds(1));
-    static readonly Regex Id=new(@"^FLASH ID:\s*([0-9a-f]{2}(?:\s+[0-9a-f]{2}){4,7})\s*$",RegexOptions.IgnoreCase|RegexOptions.CultureInvariant,TimeSpan.FromSeconds(1));
+    static readonly Regex Id=new(@"^(?:No\.\d{1,2}\s+)?FLASH ID:\s*([0-9a-f]{2}(?:\s+[0-9a-f]{2}){4,7})\s*$",RegexOptions.IgnoreCase|RegexOptions.CultureInvariant,TimeSpan.FromSeconds(1));
     static readonly Regex Vpc=new(@"^FtlCheckVpc2?\s+[0-9a-fA-F]+\s*=\s*[0-9a-fA-F]+\s+[0-9a-fA-F]+\s*$",RegexOptions.CultureInvariant,TimeSpan.FromSeconds(1));
     internal static Observation Parse(string path,byte[] bytes,Func<bool> cancelled)
     {
@@ -58,7 +58,7 @@ internal static class SftlRuntimeEvidence
     internal static void SelfTest()
     {
         var row=Parse(CurrentLog,Encoding.UTF8.GetBytes("Dec  9 10:11:12 host kernel: [    0.343682] SFTL version: 5.0.56 20210329\n"+
-            "FLASH ID:98 dc 90 26 76 16\nFtlCheckVpc 5 = 81 80\nFtlCheckVpc2 6 = 84 80\n"+
+            "Dec  9 10:11:12 host kernel: [    0.343660] No.1 FLASH ID:98 dc 90 26 76 16\nFtlCheckVpc 5 = 81 80\nFtlCheckVpc2 6 = 84 80\n"+
             "[  14.371174] SQUASHFS error: zlib decompression failed, data probably corrupt\n"+
             "FtlVpcTblFlush error = 1 error count = 2\nFtlGcMarkBadPhyBlk 0 0x12\n"+
             "secret WiFi password FtlCheckVpc 5 = 81 80\n"),()=>false);
