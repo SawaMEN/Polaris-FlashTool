@@ -113,8 +113,10 @@ internal sealed class WinUsbReadTransport: IWriteTransport,IReadMethodTransport,
     public ReadBackend Backend=>backend;
     public string Mode {get;}
     public uint ChunkSectors=>8192;
-    public WinUsbReadTransport(WindowsUsbDevice node,Func<bool> cancelled,bool allowWrite=false,string libusbPath="",bool allowRamPatch=false,bool experimentalDonor=false)
+    public WinUsbReadTransport(WindowsUsbDevice node,Func<bool> cancelled,bool allowWrite=false,string libusbPath="",bool allowRamPatch=false,bool experimentalDonor=false,bool probe5004=false)
     {
+        if(probe5004&&(allowWrite||allowRamPatch||experimentalDonor||!node.Service.Equals("WinUSB",StringComparison.OrdinalIgnoreCase)))
+            throw new IOException("Ambiguous 5004 probe is WinUSB read-only.");
         if(allowWrite&&allowRamPatch||experimentalDonor&&(!allowWrite||allowRamPatch))throw new IOException("Invalid write session combination.");
         this.node=node;this.cancelled=cancelled;this.allowWrite=allowWrite;this.allowRamPatch=allowRamPatch;this.experimentalDonor=experimentalDonor;
         backend=ReadTransportSelector.Select(new[]{node});
@@ -143,13 +145,28 @@ internal sealed class WinUsbReadTransport: IWriteTransport,IReadMethodTransport,
         if(allowWrite&&(maskrom||plug)&&!(experimentalDonor&&maskrom&&plug))
             throw new IOException("Запись WinUSB в MaskROM/USB plug запрещена.");
         ReadTransportSelector.CheckNode(node,WindowsUsbInventory.ScanFast());
-        transport=LibUsbTransport.OpenFor(backend,libusbPath,descriptorOnly:maskrom&&!plug);
+        transport=LibUsbTransport.OpenFor(backend,libusbPath,descriptorOnly:maskrom&&!plug&&!probe5004);
         try
         {
             if(transport.IsMaskrom!=maskrom||transport.IsUsbPlugCandidate!=plug)throw new IOException("Режим USB изменился при открытии.");
             ReadTransportSelector.CheckNode(node,WindowsUsbInventory.ScanFast());
             // Only the read-session contract is promoted; raw MaskROM remains unchanged.
-            Mode=maskrom&&!plug?"MaskROM":"Loader";usb=new RockUsbProtocol(transport);
+            usb=new RockUsbProtocol(transport);
+            if(probe5004&&maskrom&&!plug)
+            {
+                // A raw-looking descriptor alone is not proof of a running
+                // USBplug. The native read-only probe must complete valid
+                // RockUSB replies and match the exact known flash profile.
+                if(cancelled())throw new OperationCanceledException();
+                var current=NativeFlashIdentity.Read(usb);
+                ReadTransportSelector.CheckNode(node,WindowsUsbInventory.ScanFast());
+                var identity=new RecoveryIdentity("WinUSB probe",current.Geometry.Sectors,current.Geometry.FlashId,current.ChipInfo,new LoaderCapabilities(Convert.FromHexString(current.Capability)));
+                string? reject=Pvcr5004FastProfile.Rejection(identity,"WinUSB probe");
+                if(reject!=null)throw new IOException("Native bulk probe rejected: "+reject);
+                initial=current;
+                Mode="Loader";
+            }
+            else Mode=maskrom&&!plug?"MaskROM":"Loader";
         }
         catch{transport.Dispose();throw;}
     }

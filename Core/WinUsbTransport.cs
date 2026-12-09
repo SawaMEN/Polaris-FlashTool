@@ -14,6 +14,8 @@ internal sealed class WinUsbTransport:INativeRockUsb
     byte input,output;
     public bool IsMaskrom {get;}
     public bool IsUsbPlugCandidate {get;}
+    internal ushort BcdUsb {get;}
+    internal byte SerialIndex {get;}
     WinUsbTransport(string path,bool controlOnly,bool descriptorOnly)
     {
         file=CreateFile(path,0xc0000000,0,IntPtr.Zero,3,0x40000000,IntPtr.Zero);
@@ -26,6 +28,7 @@ internal sealed class WinUsbTransport:INativeRockUsb
             if(got!=18||device[0]!=18||device[1]!=1||device[8]!=0x07||device[9]!=0x22||device[10]!=0x0e||device[11]!=0x33)
                 throw new IOException("USB descriptor не подтверждает RK3308.");
             // Same bcdUSB low-bit convention as rkdeveloptool RKScan.cpp.
+            BcdUsb=(ushort)(device[2]|device[3]<<8);SerialIndex=device[16];
             IsMaskrom=(device[2]&1)==0;
             // Some RK3308 usbplug builds retain the MaskROM bcdUSB bit.
             // The serial marker is only a read-only candidate, never write authority.

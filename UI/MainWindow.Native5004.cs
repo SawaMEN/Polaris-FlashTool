@@ -102,6 +102,21 @@ internal sealed partial class MainWindow
             }
             bool resident=!rawNow&&initial.Count==1&&Ask("Продолжить чтение с работающим модифицированным OEM Loader? Выберите «Да» только если он был загружен предыдущим мастером и плата оставалась под питанием. «Нет» — холодное подключение. Запись запрещена.");
             bool useCurrentCold=rawNow&&Ask("Обнаружен исходный MaskROM по USB. Плата уже была полностью обесточена (USB, аккумулятор и внешнее питание отключены), после чего заново введена в MaskROM, и в этом подключении Loader ещё не загружался? Да — использовать текущее подключение. Нет — мастер попросит выполнить холодное подключение.");
+            async Task WaitDetached()
+            {
+                int absent=0;
+                for(int i=0;i<60;i++)
+                {
+                    Stop();
+                    var current=await Task.Run(WindowsUsbInventory.ScanFast);
+                    if(current.Count>1)throw new IOException("Несколько RK3308.");
+                    absent=current.Count==0?absent+1:0;
+                    if(absent>=3){Log("NATIVE PNP DETACHED; three absent snapshots.");return;}
+                    status.Text="Ожидание отключения USB…";
+                    await Task.Delay(500);
+                }
+                throw new IOException("Отключение RK3308 не подтверждено.");
+            }
             async Task<IReadOnlyList<WindowsUsbDevice>> ColdNodes()
             {
                 var current=await Task.Run(WindowsUsbInventory.ScanFast);
@@ -109,7 +124,7 @@ internal sealed partial class MainWindow
                 if(current.Count==1)
                 {
                     if(!Ask("Полностью отключите USB, аккумулятор и внешнее питание исследованного PVCR 5004. Оставьте плату отключённой и нажмите «Да»."))throw new OperationCanceledException();
-                    if((await Task.Run(WindowsUsbInventory.ScanFast)).Count!=0)throw new IOException("Отключение не подтверждено.");
+                    await WaitDetached();
                 }
                 if(!Ask("Подключите ту же плату в холодном MaskROM. Мастер дождётся определения Windows, применит WinUSB и передаст наш OEM Loader в RAM. Только чтение, без записи NAND. Продолжить?"))throw new OperationCanceledException();
                 return await WaitNative5004Node(Log);
@@ -160,18 +175,42 @@ internal sealed partial class MainWindow
                 InvalidateUsb();
                 after=await WaitNative5004Node(Log);
                 Log("NATIVE PNP AFTER BOOT: instance "+(after[0].Instance.Equals(node.Instance,StringComparison.OrdinalIgnoreCase)?"unchanged":"changed")+"; driver="+after[0].Service);
+                // Prove the running OEM before Windows driver replacement.
+                // This is a bounded read-only check, not another RAM transfer.
+                if(StagedUsbDriver.IsActive(after[0],"Rockusb"))
+                {
+                    Log("NATIVE PRE-HANDOFF CLI CHECK; read-only");
+                    string temp=Path.Combine(dir,"cli-handoff-temp");Directory.CreateDirectory(temp);
+                    using(var cli=await OpenReadTransport(temp,ReadBackend.RockchipCli))
+                    {
+                        var id=await cli.Identity();Log(id.Summary());
+                        string? reject=Pvcr5004FastProfile.Rejection(id,"212");
+                        if(reject!=null)throw new IOException("Pre-handoff: "+reject);
+                        byte[] sample=await cli.Read(0x3a888,8);
+                        source.Position=0x3a888L*512;
+                        byte[] reference=new byte[4096];await source.ReadExactlyAsync(reference);
+                        if(!sample.AsSpan().SequenceEqual(reference))
+                            throw new IOException("До смены драйвера OEM не вернул точную высокую выборку.");
+                        Log("NATIVE PRE-HANDOFF CLI MATCH; USB plug and high sample confirmed.");
+                    }
+                }
                 after=await Ensure5004WizardDriver(after,"WinUSB","after boot",Log);
             }
             else Log("NATIVE RESIDENT READ START; no Loader transfer; no write authority");
             if(ReadTransportSelector.Select(after)!=ReadBackend.WinUsb)throw new IOException("WinUSB не подтверждён после привязки.");
-            await Task.Run(()=>{
+            bool ambiguous=await Task.Run(()=>{
                 ReadTransportSelector.CheckNode(after[0],WindowsUsbInventory.ScanFast());
                 using var usb=WinUsbTransport.OpenSingle(descriptorOnly:true);
-                Log($"NATIVE DESCRIPTOR after: maskrom={usb.IsMaskrom}; usbplug={usb.IsUsbPlugCandidate}");
-                if(usb.IsMaskrom&&!usb.IsUsbPlugCandidate)
-                    throw new IOException("USB plug после загрузки/смены драйвера не подтверждён. Повторной передачи нет.");
+                Log($"NATIVE DESCRIPTOR after: maskrom={usb.IsMaskrom}; usbplug={usb.IsUsbPlugCandidate}; bcdUSB={usb.BcdUsb:X4}; iSerial={usb.SerialIndex}");
+                return usb.IsMaskrom&&!usb.IsUsbPlugCandidate;
             });
-            using var session=await Task.Run(()=>new WinUsbReadTransport(after[0],()=>readStopRequested));
+            if(ambiguous)
+            {
+                Log("NATIVE AMBIGUOUS DESCRIPTOR; one read-only bulk identity probe; no boot, RAM write, NAND write or reset.");
+                if(!Ask("После загрузки WinUSB показывает MaskROM без признака USBplug. Выполнить один прямой запрос идентификаторов Flash по Bulk USB? Если Loader действительно остановился, запрос завершится ошибкой. Повторной загрузки и записи нет."))throw new OperationCanceledException();
+            }
+            using var session=await Task.Run(()=>new WinUsbReadTransport(after[0],()=>readStopRequested,probe5004:ambiguous));
+            if(ambiguous)Log("NATIVE BULK IDENTITY CONFIRMED despite raw descriptor; read-only session.");
             if(session.Mode!="Loader")throw new IOException("Нативный USB plug не подтверждён.");
             var identity=await session.Identity();Log(identity.Summary());
             string? mismatch=Pvcr5004FastProfile.Rejection(identity,identity.Location);
