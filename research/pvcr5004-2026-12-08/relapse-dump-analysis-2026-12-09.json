@@ -1,0 +1,119 @@
+{
+  "schema": 1,
+  "date": "2026-12-09",
+  "status": "new-system-data-corruption-confirmed-in-dump-and-runtime-log",
+  "source_dump_sha256": "7eba9a49e520b9ca20647b1e4388ca3916d6098ee8d028bbb60e8a0b0001f587",
+  "expected_repaired_sha256": "f42e29dac299054691726de21b3d00ce0ee30665fc6f5e7eae5555fb70920b5e",
+  "new_dump_sha256": "24699e7ae9a1b0f7bcc6f2ad2072c80c72e00bcee61938d7af62db047cce9f4d",
+  "new_dump_bytes": 486539264,
+  "readback": "operator log: two full USB passes and disk SHA256 identical",
+  "unchanged": [
+    "pre-uboot",
+    "uboot",
+    "trust",
+    "misc",
+    "boot",
+    "recovery",
+    "gap",
+    "tail"
+  ],
+  "changed": [
+    {
+      "partition": "rootfs",
+      "changed_sectors": 1904,
+      "changed_bytes": 971656,
+      "new_sha256": "41aecee2077591632b899435be5a75ada38293287c8f05187d18da7c816ba44f",
+      "ranges": [
+        {
+          "lba": 47248,
+          "sectors": 1024
+        },
+        {
+          "lba": 81040,
+          "sectors": 880
+        }
+      ],
+      "file_errors": [
+        "/lib/firmware/rtlbt/20230921_LINUX_BT_DRIVER .tar",
+        "/usr/sbin/wpa_supplicant"
+      ],
+      "reference_readable_files": 2096
+    },
+    {
+      "partition": "home",
+      "changed_sectors": 3080,
+      "changed_bytes": 1571699,
+      "new_sha256": "50eb920c8d2439c3b61b0cca4d8ffd596a16d7254aac9e92b0ab4f77ea0f32b7",
+      "ranges": [
+        {
+          "lba": 219360,
+          "sectors": 1024
+        },
+        {
+          "lba": 230624,
+          "sectors": 1024
+        },
+        {
+          "lba": 235744,
+          "sectors": 1024
+        },
+        {
+          "lba": 239880,
+          "sectors": 8
+        }
+      ],
+      "file_errors": [
+        "/robot/program/bin/robot.svc",
+        "/robot/program/lib/libproto_private_old.so",
+        "/robot/program/lib/libtuya_iot.so"
+      ],
+      "reference_readable_files": 47
+    },
+    {
+      "partition": "userdata",
+      "changed_sectors": 1499,
+      "changed_bytes": 635497,
+      "new_sha256": "b8caceeeb05094111b22c3d276bf8e5d7362f017954393870cb2383f23a3f3a1",
+      "ext_state_before": 1,
+      "ext_state_after": 0,
+      "regular_files_before": 371,
+      "regular_files_after": 378,
+      "interpretation": "mutable runtime data; no corruption conclusion from hash difference alone"
+    }
+  ],
+  "page_alias": [
+    {
+      "lba": 47248,
+      "pages": 128,
+      "exact_nonuniform_matches_in_original_userdata": 124,
+      "uniform": 3,
+      "unmatched": 1
+    },
+    {
+      "lba": 219360,
+      "pages": 128,
+      "exact_nonuniform_matches_in_original_userdata": 127,
+      "uniform": 0,
+      "unmatched": 1
+    }
+  ],
+  "runtime": {
+    "sftl_version": "5.0.56 20210329",
+    "original_messages_vpc_lines": 2,
+    "original_messages_last_vpc_lines": 2,
+    "new_messages_vpc_lines": 601,
+    "new_messages_last_vpc_lines": 2,
+    "new_messages_last_squashfs_zlib_errors": 4,
+    "error_uptime_seconds": [
+      14.371174,
+      14.371419,
+      16.468614,
+      18.571887
+    ],
+    "new_messages_last_root_mounted_readonly": true,
+    "new_messages_root_mount_line_present": false
+  },
+  "operator_led_report": "После загрузки начали мигать красный, розовый, синий",
+  "conclusion": "Data substitution and runtime decompression failure confirmed. FTL mapping inconsistency is a leading hypothesis; physical NAND wear, driver/FTL compatibility, DDR and power are unresolved. VPC line count is not bad-block count. No repeat write or erase authorized.",
+  "private_raw_data_included": false
+}
