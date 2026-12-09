@@ -251,8 +251,9 @@ internal sealed partial class MainWindow
                 Log("OFFLINE USERDATA NOT EXPORTED: "+e.Message+"; verified full dump retained");
             }
         }
-        catch
+        catch(Exception e)
         {
+            Log("EXPERIMENT ERROR: "+e.Message);
             string final=Path.Combine(dir,"full-dump.img");
             if(File.Exists(final)&&!File.Exists(final+".partial"))File.Move(final,final+".partial");
             Log("EXPERIMENT STOPPED; no automatic retry, no NAND write, no reboot");
@@ -262,7 +263,7 @@ internal sealed partial class MainWindow
         {
             stopRead.Enabled=false;InvalidateUsb();confirmed.Checked=false;
             operationProgress.Value=0;operationProgress.Style=ProgressBarStyle.Blocks;
-            Append("Файлы эксперимента: "+dir+"\r\nДля обычной работы после передачи кандидата необходим холодный MaskROM и новый запуск программы.\r\n");
+            Append("Файлы эксперимента: "+dir+"\r\n"+(readLimitExperiment!=null?"Для обычной работы после передачи кандидата необходим холодный MaskROM и новый запуск программы.":"Кандидат в RAM не передавался; NAND не записывалась.")+"\r\n");
         }
     }
 }

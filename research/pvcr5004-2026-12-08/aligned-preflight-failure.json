@@ -1,0 +1,28 @@
+{
+  "date": "2026-12-09",
+  "app": "0.45.11",
+  "source_log": {
+    "name": "Вставленный текст(8).txt",
+    "size": 29301,
+    "sha256": "712fc22264b629205a6f047ab0dedabac7fe05df58cddcd523409b86c543f6f0"
+  },
+  "stage": "offline reconstruction",
+  "ram_transfer": false,
+  "nand_write": false,
+  "root_cause": {
+    "range_lba": 25120,
+    "sectors": 544,
+    "incorrect_reference": "adce51d2c4f7b7ec4dcedc618207af690b0c303225ba646fa7e749657689ecc2",
+    "verified_reference": "adce51d2c4f7b7ec4dcedd618207af690b0c303225ba646fa7e749657689ecc2"
+  },
+  "offline_recheck": {
+    "source_sha256": "7eba9a49e520b9ca20647b1e4388ca3916d6098ee8d028bbb60e8a0b0001f587",
+    "changed_sectors": 873,
+    "corrected_boot_sha256": "271c88c29a69b35c4be4779bc6703e08280c850e4673de4b1dcbc5958a22841a",
+    "corrected_home_sha256": "f0f19e9249c196b3125dbcaa725b7ed8aaea7cc7c0da2e97ba363eb67120ca82",
+    "aligned_window_hashes_match": 4,
+    "guard_hashes_match": 4
+  },
+  "next": "read-only aligned preflight",
+  "write_authority": false
+}

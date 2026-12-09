@@ -9,7 +9,7 @@ internal static class Pvcr5004RepairReview
 {
     internal sealed record Range(string Partition,uint Lba,uint Sectors,string OriginalSha256,string ReplacementSha256);
     internal static IReadOnlyList<Range> Observed {get;}=Array.AsReadOnly(new[]{
-        new Range("boot",25120,544,"DF035628C4D01ACAD6393A644952F634960775DFAC7966D3C72E45823D62A27C","ADCE51D2C4F7B7EC4DCEDC618207AF690B0C303225BA646FA7E749657689ECC2"),
+        new Range("boot",25120,544,"DF035628C4D01ACAD6393A644952F634960775DFAC7966D3C72E45823D62A27C","ADCE51D2C4F7B7EC4DCEDD618207AF690B0C303225BA646FA7E749657689ECC2"),
         new Range("boot",25672,321,"2E84893502D4A1045C9A92BFE4E9113E33A6585413383C5C067F89C2DAC742FC","01218C613FCCABBAEE89D4E63A28E77E5B3D4E59636ED68A02BD62A45C331A6B"),
         new Range("home",239752,8,"BBDDC935EA9D51AB699D966F4F941B1B4C68FEC9E27B295E2D52C266E0D17612","B8D52BB23A678A595A7DC7E0EB91F317A5DA259C27FA5CA893E9DC89DC1DEBDC")});
     static string Hash(ReadOnlySpan<byte> b)=>Convert.ToHexString(SHA256.HashData(b));
@@ -105,9 +105,18 @@ internal static class Pvcr5004RepairReview
             oem.AsSpan(0,4).SequenceEqual("hsqs"u8),"OEM home отличается.");
         byte[] fixedHome=(byte[])home.Clone();oem.CopyTo(fixedHome,0);
         var ranges=Differences("boot",0x4100,boot,fixedBoot).Concat(Differences("home",0x30000,home,fixedHome)).ToArray();
-        Need(ranges.SequenceEqual(Observed)&&Hash(fixedBoot)=="271C88C29A69B35C4BE4779BC6703E08280C850E4673DE4B1DCBC5958A22841A"&&
-            Hash(fixedHome)=="F0F19E9249C196B3125DBCAA725B7ED8AAEA7CC7C0DA2E97BA363EB67120CA82",
-            "Диапазоны или итоговые SHA256 не соответствуют исследованному результату.");
+        Need(ranges.Length==Observed.Count,$"Число исправляемых диапазонов: {ranges.Length}, ожидается {Observed.Count}.");
+        for(int i=0;i<ranges.Length;i++)
+        {
+            var actual=ranges[i];var expected=Observed[i];
+            Need(actual.Partition==expected.Partition&&actual.Lba==expected.Lba&&actual.Sectors==expected.Sectors,
+                $"Диапазон {i+1}: {actual.Partition} LBA 0x{actual.Lba:X}/{actual.Sectors}, ожидается {expected.Partition} LBA 0x{expected.Lba:X}/{expected.Sectors}.");
+            Need(actual.OriginalSha256==expected.OriginalSha256,$"Исходный SHA256 {actual.Partition} LBA 0x{actual.Lba:X}: {actual.OriginalSha256}; ожидается {expected.OriginalSha256}.");
+            Need(actual.ReplacementSha256==expected.ReplacementSha256,$"Исправленный SHA256 {actual.Partition} LBA 0x{actual.Lba:X}: {actual.ReplacementSha256}; ожидается {expected.ReplacementSha256}.");
+        }
+        string bootHash=Hash(fixedBoot),homeHash=Hash(fixedHome);
+        Need(bootHash=="271C88C29A69B35C4BE4779BC6703E08280C850E4673DE4B1DCBC5958A22841A","Исправленный boot SHA256 не совпал: "+bootHash);
+        Need(homeHash=="F0F19E9249C196B3125DBCAA725B7ED8AAEA7CC7C0DA2E97BA363EB67120CA82","Исправленный home SHA256 не совпал: "+homeHash);
         string staging=output+".partial";Need(!Directory.Exists(staging)&&!Directory.Exists(output),"Папка уже существует.");
         Directory.CreateDirectory(staging);
         try
@@ -205,8 +214,26 @@ internal static class Pvcr5004RepairReview
         }
         log((bootOnly?"STOCK BOOT PROBE COMPLETE":oem?"OEM RANGE PROBE COMPLETE":"PATCHED RANGE PROBE COMPLETE")+"; alternative boundaries; not independent hardware transport; no NAND write authority.");
     }
+    // The independently generated, archived manifest is embedded at build time.
+    // A transcription error in a hardcoded reference must fail CI, not a live session.
+    static void CheckArchivedManifest()
+    {
+        using var stream=typeof(Pvcr5004RepairReview).Assembly.GetManifestResourceStream("PolarisFlashTool.pvcr5004-repair-reference.json")
+            ??throw new Exception("Missing archived PVCR5004 manifest");
+        using var json=JsonDocument.Parse(stream);
+        var root=json.RootElement;
+        string ReadHash(JsonElement e,string name)=>e.GetProperty(name).GetString()?.ToUpperInvariant()??"";
+        var entries=root.GetProperty("ranges").EnumerateArray().Select(e=>new Range(
+            e.GetProperty("partition").GetString()??"",e.GetProperty("lba").GetUInt32(),e.GetProperty("sectors").GetUInt32(),
+            ReadHash(e,"original_sha256"),ReadHash(e,"replacement_sha256"))).ToArray();
+        if(!entries.SequenceEqual(Observed)||ReadHash(root,"source_dump_sha256")!=Pvcr5004CaptureReview.ObservedHash||
+            ReadHash(root,"corrected_offline_dump_sha256")!=Pvcr5004AlignedReview.CorrectedSha||
+            root.GetProperty("changed_sectors").GetInt32()!=873)
+            throw new Exception("PVCR5004 archived manifest differs from compiled references");
+    }
     internal static void SelfTest()
     {
+        CheckArchivedManifest();
         string journal="source=patched 2.11.143;\nSTOCK BOOT PROBE COMPLETE;\nPATCHED RANGE PROBE COMPLETE;\n"+string.Join("\n",Observed.SelectMany(p=>Enumerable.Repeat($"RANGE {p.Partition} LBA 0x{p.Lba:X} sectors {p.Sectors}: direct {p.OriginalSha256} (ORIGINAL); shifted {p.OriginalSha256} (ORIGINAL); segmented{(p.Partition=="home"?3:37)} {p.OriginalSha256} (ORIGINAL); CONSISTENT",p.Partition=="boot"?2:1)));
         if(!IsCompletedPatchedProbe(journal)||IsCompletedPatchedProbe(journal.Replace("CONSISTENT","MISMATCH"))||IsCompletedPatchedProbe(journal+"\nEXPERIMENT STOPPED"))throw new Exception("Prior diagnostic evidence routing");
         if(ClassifyOemHomeContext(new byte[64*512])!="OTHER"||ClassifyOemHomeContext(new byte[512])!="INVALID_LENGTH"||ClassifyOemHomeContext(Enumerable.Repeat((byte)0xcc,64*512).ToArray())!="CC_PADDING")throw new Exception("OEM home context classification");
