@@ -655,7 +655,7 @@ internal sealed partial class MainWindow
         try{await PrepareConnection();}
         finally{autoProbedNode=nodeSnapshot;}
         if(connectionReady){SetOutcome(suspectMemory?"Подключено • есть ограничения чтения":"Подключено. Выберите задачу.");await RunAutomaticDiagnostic();return;}
-        SetOutcome("Подключение не подтверждено. Проверьте журнал.");
+        if(readLimitExperiment==null)SetOutcome("Подключение не подтверждено. Проверьте журнал.");
     }
     async Task RunWizard()
     {
@@ -688,6 +688,7 @@ internal sealed partial class MainWindow
         if(usbMode=="MaskROM"&&!cliUsbPlugCandidate)
         {
             if(!allowLoader)throw new IOException("Устройство вернулось в MaskROM. Подключитесь заново.");
+            if(expected==null&&!preferLibUsb&&await TryFast5004Continuation(initialNode,backend))return;
             var selected=await PreflightAutomaticLoader();
             LoaderChoice? attemptedAutomaticLoader=autoLoaderSelect.Checked?selected.Choice:null;
             transferredChoice=selected.Choice;

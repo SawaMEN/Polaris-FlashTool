@@ -120,8 +120,8 @@ internal static class Pvcr5004AlignedReview
     }
     // A separate bounded diagnostic for the 0.45.12 segmented-home mismatch.
     // It reports exact failing requests, never relaxes the preflight or writes.
-    internal static async Task DiagnoseHome(string offlineDirectory,Func<uint,uint,Task<byte[]>> read,
-        Func<Task> check,Func<bool> cancelled,Action<string> log)
+    internal static async Task<int> DiagnoseHome(string offlineDirectory,Func<uint,uint,Task<byte[]>> read,
+        Func<Task> check,Func<bool> cancelled,Action<string> log,bool collectAll=false)
     {
         var w=Windows.Single(x=>x.Partition=="home");
         string path=Path.Combine(offlineDirectory,$"aligned-home-{w.Lba:X8}-before.bin");
@@ -134,7 +134,10 @@ internal static class Pvcr5004AlignedReview
         {
             if(cancelled())throw new OperationCanceledException();
             Need(n>0&&lba>=w.Lba&&(ulong)lba+n<=(ulong)w.Lba+w.Sectors,"Diagnostic range outside home window.");
-            await check();byte[] b=await read(lba,n);await check();
+            // CLI ReadRange itself checks PnP/LocationID/mode before and after each
+            // range and refreshes full Flash identity every 8 reads or 60 seconds.
+            // Fast path explicitly checks at each group boundary as well.
+            if(!collectAll)await check();byte[] b=await read(lba,n);if(!collectAll)await check();
             Need(b.Length==n*512L,"Incomplete home diagnostic read.");
             requests++;return b;
         }
@@ -166,11 +169,12 @@ internal static class Pvcr5004AlignedReview
             }
             return match&&cc==0;
         }
-        log("HOME MATRIX START; read-only; reference "+w.OriginalSha256);
+        await check();log("HOME MATRIX START; read-only; reference "+w.OriginalSha256);
         Compare("whole-before",w.Lba,w.Sectors,await Read(w.Lba,w.Sectors));
         uint? firstBad=null;
         foreach(uint size in new uint[]{127,128,64})
         {
+            if(collectAll)await check();
             for(uint done=0;done<w.Sectors;)
             {
                 uint n=Math.Min(size,w.Sectors-done),lba=w.Lba+done;
@@ -203,7 +207,63 @@ internal static class Pvcr5004AlignedReview
         Compare("whole-after",w.Lba,w.Sectors,await Read(w.Lba,w.Sectors));
         await check();
         log($"HOME MATRIX COMPLETE; requests {requests}; mismatches {mismatches}; no NAND write authority.");
-        if(mismatches!=0)throw new IOException("HOME MATRIX: расхождения подтверждены; изучите адреса и хеши, запись запрещена.");
+        if(mismatches!=0&&!collectAll)throw new IOException("HOME MATRIX: расхождения подтверждены; изучите адреса и хеши, запись запрещена.");
+        return mismatches;
+    }
+    // Remaining read-only checks run even when the matrix reports a data
+    // mismatch. Transport/identity failure still aborts the entire session.
+    internal static async Task<int> CheckRemaining(uint capacity,Func<uint,uint,Task<byte[]>> read,Func<Task> check,Func<bool> cancelled,Action<string> log)
+    {
+        Need(capacity==Pvcr5004CaptureReview.Capacity,"Capacity differs.");
+        int mismatch=0;
+        async Task<byte[]> Read(uint lba,uint n)
+        {
+            if(cancelled())throw new OperationCanceledException();
+            byte[] b=await read(lba,n);
+            Need(n>0&&b.Length==n*512L,"Incomplete read.");
+            return b;
+        }
+        async Task<byte[]> Twice(uint lba,uint n)
+        {
+            byte[] a=await Read(lba,n),b=await Read(lba,n);
+            Need(a.AsSpan().SequenceEqual(b)&&ReadComparison.CcSectors(a)==0,"Repeat GPT read differs or contains CC.");
+            return a;
+        }
+        await check();
+        var gpt=await PartitionLayout.AssessGpt(capacity,Twice);
+        bool match=gpt.State==GptState.Agreed&&gpt.DiagnosticPartitions!=null&&Pvcr5004CaptureReview.Matches(gpt.DiagnosticPartitions);
+        log("FAST GPT "+gpt.State+"; "+(match?"MATCH":"MISMATCH"));
+        if(!match)mismatch++;
+        foreach(var w in Windows)
+        {
+            await check();
+            byte[] whole=await Read(w.Lba,w.Sectors);
+            string h=Hash(whole);
+            bool wholeOk=h==w.OriginalSha256&&ReadComparison.CcSectors(whole)==0;
+            log($"FAST WINDOW {w.Partition} whole LBA 0x{w.Lba:X} sectors {w.Sectors}; expected {w.OriginalSha256}; actual {h}; "+(wholeOk?"MATCH":"MISMATCH"));
+            if(!wholeOk)mismatch++;
+            using var segmented=IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
+            bool cc=false;
+            for(uint done=0;done<w.Sectors;)
+            {
+                uint n=Math.Min(512u,w.Sectors-done);byte[] part=await Read(w.Lba+done,n);
+                cc|=ReadComparison.CcSectors(part)!=0;segmented.AppendData(part);done+=n;
+            }
+            string split=Convert.ToHexString(segmented.GetHashAndReset());
+            bool splitOk=!cc&&split==w.OriginalSha256;
+            log($"FAST WINDOW {w.Partition} aligned512 SHA256 {split}; "+(splitOk?"MATCH":"MISMATCH"));
+            if(!splitOk)mismatch++;
+        }
+        await check();
+        foreach(var g in Guards)
+        {
+            byte[] a=await Read(g.Lba,DonorCliWrite.BlockSectors),b=await Read(g.Lba,DonorCliWrite.BlockSectors);
+            string h=Hash(a);bool ok=a.AsSpan().SequenceEqual(b)&&h==g.Hash&&ReadComparison.CcSectors(a)==0;
+            log($"FAST GUARD LBA 0x{g.Lba:X}; expected {g.Hash}; actual {h}; repeat {Hash(b)}; "+(ok?"MATCH":"MISMATCH"));
+            if(!ok)mismatch++;
+        }
+        await check();log($"FAST REMAINING COMPLETE; mismatches {mismatch}; no NAND write authority.");
+        return mismatch;
     }
     internal static bool IsLegacyHomeMismatch(string journal)=>
         journal.Contains("source=OEM aligned preflight;",StringComparison.Ordinal)&&
