@@ -1,0 +1,31 @@
+{
+  "date": "2026-12-09",
+  "app": "0.45.19",
+  "source": "operator log",
+  "chip_info": "38303333BFFFFFFFFFFFFFFFFFFFFFFF",
+  "requests": 11,
+  "mismatches": 5,
+  "cli_ranges": 23,
+  "seconds": 65.9,
+  "combined": {
+    "lba": "0x3A800",
+    "sectors": 1024,
+    "sha256": "8fd47d70a54958cd503c511a0cdafc067c2507757386bd46d25cbc4cd8b7015e",
+    "matches": 2
+  },
+  "guard": {
+    "first_diff_sectors": 8,
+    "second_diff_sectors": 136,
+    "first_sha256": "cb8540a586b995fc40b3d9facd5fe18e646dfb4a591c1ee0c0d555c5b0fd8d65",
+    "second_sha256": "2ede57a18aca2cec96a6180e984f9bc4e67f5deba3906697f023ba0c75bb3308"
+  },
+  "home": {
+    "chunk128_diff_sectors": 24,
+    "chunk64_diff_sectors": 24,
+    "first_diff": "0x3A8D8",
+    "last_diff": "0x3A8FF",
+    "patch8_match": true,
+    "filesystem_diff_sectors": 0
+  },
+  "nand_write": false
+}

@@ -116,12 +116,43 @@ internal sealed partial class MainWindow
                 (Lba:8192u,Hash:"075A4755C6B194F9106EE01AD0AA24DE29C64E8766CAEA56727AB24DEF8D4F97")})
                 Need(DeviceDiagnostic.Digest(await Twice(sample.Lba,64))==sample.Hash,"Исходные контрольные выборки отличаются.");
             await Gpt();Progress(1,"Проверка двух диапазонов");
+            // The 0.45.19 guard report invalidated the assumption that every
+            // aligned128 read is reliable. Combined 1024 reads matched twice.
+            // Still require exact intended home bytes, including padding, in
+            // both combined reads. Separately verify filesystem and patch.
+            bool homePaddingDisagreed=false;
+            bool homeCombinedGuardUnverified=false;
             async Task CheckWindow(Pvcr5004AlignedReview.Window w,string expected)
             {
+                if(w.Partition=="home")
+                {
+                    byte[] a=await Read(w.Lba,1024),b=await Read(w.Lba,1024);
+                    int n=checked((int)w.Sectors*512);
+                    byte[] wholeHome=a.AsSpan(0,n).ToArray();
+                    Need(wholeHome.AsSpan().SequenceEqual(b.AsSpan(0,n))&&DeviceDiagnostic.Digest(wholeHome)==expected,
+                        "Объединённое чтение home: целевой диапазон не совпал дважды.");
+                    string ga=Convert.ToHexString(SHA256.HashData(a.AsSpan(n))),gb=Convert.ToHexString(SHA256.HashData(b.AsSpan(n)));
+                    bool guardOk=ga==gb&&ga=="215BB9B491332EEF0866592351C4C2AA97F03CFBD3D61450C1372919AC379CB9";
+                    homeCombinedGuardUnverified|=!guardOk;
+                    Log($"TRIAL COMBINED HOME SHA256 {expected}; guard {ga}; repeat {gb}; "+(guardOk?"MATCH":"UNVERIFIED"));
+                    // All filesystem sectors in the write window, rounded up
+                    // through the padded OEM image end (0x3A8D0 exclusive).
+                    byte[] first=await Read(0x3a800,128),second=await Read(0x3a880,128);
+                    Need(first.AsSpan().SequenceEqual(wholeHome.AsSpan(0,128*512))&&
+                        second.AsSpan(0,80*512).SequenceEqual(wholeHome.AsSpan(128*512,80*512)),
+                        "Чтение используемой области home отличается.");
+                    bool paddingMatches=second.AsSpan(80*512).SequenceEqual(wholeHome.AsSpan(208*512,48*512));
+                    homePaddingDisagreed|=!paddingMatches;
+                    Log("TRIAL HOME 128-sector padding: "+(paddingMatches?"MATCH":"UNVERIFIED; outside OEM image"));
+                    byte[] patch=await Twice(0x3a888,8);
+                    Need(patch.AsSpan().SequenceEqual(wholeHome.AsSpan(0x88*512,8*512)),
+                        "Независимые границы чтения исправляемого блока home не совпали.");
+                    await Check();Log($"TRIAL WINDOW home SHA256 {expected}; combined1024 x2 + used prefix + patch match; physical write safety unproven");
+                    return;
+                }
                 byte[] whole=await Twice(w.Lba,w.Sectors);
                 Need(DeviceDiagnostic.Digest(whole)==expected,"SHA256 диапазона "+w.Partition+" отличается.");
-                // 128-sector aligned requests worked in the prior home matrix.
-                // Do not conceal disagreement within the actual write window.
+                // Boot retains strict full/repeat/aligned128 verification.
                 for(uint done=0;done<w.Sectors;done+=128)
                 {
                     uint n=Math.Min(128u,w.Sectors-done);
@@ -180,7 +211,8 @@ internal sealed partial class MainWindow
             bool beforeRight=await RightGuard("before-home");
             await Check();
             if(!Ask("boot: запись и обратное чтение совпали. Записать исправленный home: LBA 0x3A800, 512 секторов (256 КиБ)? "+
-                (beforeRight?"Соседний блок сейчас совпадает, но ранее наблюдалась нестабильность. ":"Соседний блок 0x3AA00 НЕ подтверждён. Это известное расхождение; невозможно доказать, что запись не затронет соседние данные. ")+
+                (beforeRight&&!homeCombinedGuardUnverified?"Соседний блок сейчас совпадает, но ранее наблюдалась нестабильность. ":"Соседний блок 0x3AA00 НЕ подтверждён. Это известное расхождение; невозможно доказать, что запись не затронет соседние данные. ")+
+                (homePaddingDisagreed?"Дробное чтение области за концом OEM образа не совпало; при этом два объединённых чтения целевого диапазона и используемая область совпали. ":"")+
                 "Риск необратимого повреждения остаётся. Соседний блок не входит в команду WL. Продолжить?"))
             {Log("TRIAL HOME DECLINED; boot verified; no reboot");SetOutcome("boot записан; home не записывался. Пришлите журнал.");return;}
             await Write(home);Progress(4,"Итоговые проверки");
@@ -189,9 +221,9 @@ internal sealed partial class MainWindow
             bool afterRight=await RightGuard("after-home");
             await Check();
             complete=true;
-            Log($"TRIAL COMPLETE; target windows matched {verified}/2; right guard before={(beforeRight?"MATCH":"UNVERIFIED")}; after={(afterRight?"MATCH":"UNVERIFIED")}; no reboot; physical integrity and boot not proven");
+            Log($"TRIAL COMPLETE; target windows matched {verified}/2; right guard before={(beforeRight?"MATCH":"UNVERIFIED")}; after={(afterRight?"MATCH":"UNVERIFIED")}; combined guard unverified={homeCombinedGuardUnverified}; padding disagreement={homePaddingDisagreed}; no reboot; physical integrity and boot not proven");
             Progress(5,"Запись завершена");
-            SetOutcome(beforeRight&&afterRight?"Два диапазона совпали при чтении. Запуск не проверен.":"Два диапазона совпали; соседний блок не подтверждён. Не перезагружайте до анализа.");
+            SetOutcome(beforeRight&&afterRight&&!homeCombinedGuardUnverified&&!homePaddingDisagreed?"Два диапазона совпали при чтении. Запуск не проверен.":"Два диапазона совпали в основном чтении; остаются расхождения контрольных чтений. Не перезагружайте до анализа.");
         }
         catch(Exception e)
         {
