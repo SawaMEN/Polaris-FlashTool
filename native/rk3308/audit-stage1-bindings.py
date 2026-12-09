@@ -15,6 +15,7 @@ USB = "/usb@ff400000"
 PHY = "/syscon@ff008000/usb2phy@100"
 OLD_PHY = "/syscon@ff008000/usb2-phy@100"
 OLD_HASH = "3d488000f0d529e481468e591c1dd5fe648b57b6511fb7faecdba4c4aee92277"
+PVCR5004_HASH = "ece64cc46635e8ffe8e07081f69739ce8322dd65f001b8f28a9a7f02c2f8f36c"
 PINS = {"flash-csn0": [13], "flash-rdy": [12], "flash-ale": [11],
         "flash-cle": [9], "flash-wrn": [8], "flash-rdn": [10],
         "flash-bus8": list(range(8))}
@@ -77,8 +78,8 @@ def usb(nodes, refs, phy, legacy=False):
     for key, values in FIFO.items():
         prop(nodes,USB,key,cells(*values))
 
-def original(blob):
-    need(hashlib.sha256(blob).hexdigest()==OLD_HASH, "unexpected original DTB digest")
+def original(blob,expected_hash=OLD_HASH):
+    need(hashlib.sha256(blob).hexdigest()==expected_hash, "unexpected original DTB digest")
     _, nodes=PORT["FDT"]["nodes"](blob)
     refs=phandles(nodes)
     prop(nodes,"/nandc@ff4b0000","compatible",strs("rockchip,rk-nandc"))
@@ -127,19 +128,50 @@ def drivers(src):
     need(re.search(r'\.compatible\s*=\s*"rockchip,rk3066-usb"',d), "DWC2 match missing")
     need(re.search(r'\.compatible\s*=\s*"rockchip,rk3308-usb2phy"',p), "USB2 PHY match missing")
 
+def original5004(path):
+    # Both exact locally captured images contain identical recovery.
+    expected={"7eba9a49e520b9ca20647b1e4388ca3916d6098ee8d028bbb60e8a0b0001f587",
+              "24699e7ae9a1b0f7bcc6f2ad2072c80c72e00bcee61938d7af62db047cce9f4d"}
+    with path.open("rb") as f:
+        need(f.seek(0,2)==486539264,"unexpected logical size")
+        f.seek(0)
+        digest=hashlib.file_digest(f,"sha256").hexdigest()
+        need(digest in expected,"not an exact recorded PVCR 5004 capture")
+        f.seek(0x29000*512)
+        recovery=f.read(0x6000*512)
+    need(hashlib.sha256(recovery).hexdigest()=="bf823ad55d7515f3aab32de07daca5c7bb3dd05487d73ff9969029cca201bf4b","recovery differs")
+    dtb=recovery[11163648:11163648+86876]
+    original(dtb,PVCR5004_HASH)
+    _,nodes=PORT["FDT"]["nodes"](dtb)
+    need(not any(p.startswith("/memory") for p in nodes),"unexpected RAM description")
+    need(nodes["/serial@ff0c0000"].get("reg")==cells(0,0xff0c0000,0,0x100),"UART2 range")
+    need(nodes["/serial@ff0c0000"].get("reg-shift")==cells(2),"UART2 shift")
+    need(nodes["/serial@ff0c0000"].get("reg-io-width")==cells(4),"UART2 width")
+    return digest
+
 def main():
     a=argparse.ArgumentParser()
     a.add_argument("--dtb",type=Path,required=True)
     a.add_argument("--kernel-source",type=Path,required=True)
     a.add_argument("--original-archive",type=Path)
+    a.add_argument("--pvcr5004-dump",type=Path)
+    a.add_argument("--model",choices=("5001","5004"),default="5001")
     args=a.parse_args()
     _,nodes=PORT["FDT"]["nodes"](args.dtb.read_bytes())
     candidate(nodes)
     drivers(args.kernel_source)
+    need(not (args.original_archive and args.pvcr5004_dump),"ambiguous input")
+    need(not args.original_archive or args.model=="5001","5001 archive only")
+    need(not args.pvcr5004_dump or args.model=="5004","5004 RAW only")
+    need(nodes["/"].get("compatible")==strs("polaris,pvcr"+args.model+"-unqualified","rockchip,rk3308"),"candidate board model")
+    need(not any(p.startswith("/memory") for p in nodes),"candidate memory invented")
+    source_hash=None
     if args.original_archive:
         original(PORT["archive"](args.original_archive))
-    print(json.dumps({"schema":1,"kernel":"6.12.121","original_dtb_sha256":OLD_HASH,
-        "original_rechecked":bool(args.original_archive),"driver_matches":True,
+    if args.pvcr5004_dump:source_hash=original5004(args.pvcr5004_dump)
+    print(json.dumps({"schema":1,"kernel":"6.12.121","model":args.model,
+        "source_dump_sha256":source_hash,"original_dtb_sha256":PVCR5004_HASH if args.model=="5004" else OLD_HASH,
+        "original_rechecked":bool(args.original_archive or source_hash),"driver_matches":True,
         "inactive_binding_candidate":True,"boot_allowed":False,"hardware_qualified":False,
         "remaining":["actual NAND chip select and geometry","physical ECC/OOB and boot layout",
                      "board power, VBUS and DDR/BL31 handoff","physical USB enumeration"]},indent=2))

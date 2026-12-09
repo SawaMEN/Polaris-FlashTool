@@ -50,6 +50,17 @@ dtc -I dts -O dtb -o "$work/pvcr5001-candidate.dtb" "$work/pvcr5001-candidate.dt
 python3 "$here/audit-stage1-bindings.py" --dtb "$work/pvcr5001-candidate.dtb" \
   --kernel-source "$src" "${board_args[@]}" > "$out/board-bindings-evidence.json"
 cat "$out/board-bindings-evidence.json"
+aarch64-linux-gnu-gcc -E -nostdinc -undef -D__DTS__ -x assembler-with-cpp \
+  -I "$src/include" -I "$src/arch/arm64/boot/dts/rockchip" \
+  "$here/pvcr5004-stage1-candidate.dts" -o "$work/pvcr5004-candidate.dts"
+dtc -I dts -O dtb -o "$work/pvcr5004-candidate.dtb" "$work/pvcr5004-candidate.dts"
+board5004_args=()
+if [[ -n "${POLARIS_PVCR5004_DUMP:-}" ]]; then
+  board5004_args=(--pvcr5004-dump "$POLARIS_PVCR5004_DUMP")
+fi
+python3 "$here/audit-stage1-bindings.py" --model 5004 --dtb "$work/pvcr5004-candidate.dtb" \
+  --kernel-source "$src" "${board5004_args[@]}" > "$out/board-5004-bindings-evidence.json"
+cat "$out/board-5004-bindings-evidence.json"
 python3 "$here/audit-stage1-memory.py" "${board_args[@]}" > "$out/board-memory-evidence.json"
 cat "$out/board-memory-evidence.json"
 make -C "$src" O="$build" -j"$(nproc)" Image

@@ -1,0 +1,11 @@
+// SPDX-License-Identifier: GPL-2.0-only
+// Inactive migration reference, NOT a bootable DT.
+// Exact local recovery DTB sha256:
+// ece64cc46635e8ffe8e07081f69739ce8322dd65f001b8f28a9a7f02c2f8f36c
+// The observed NAND/USB/PHY and pin groups match the audited 5001 reference.
+// The CS0/ECC settings are still hypotheses, not verified physical geometry.
+#include "pvcr5001-stage1-candidate.dts"
+/ {
+    model = "Polaris PVCR 5004 - UNQUALIFIED RESEARCH ONLY";
+    compatible = "polaris,pvcr5004-unqualified", "rockchip,rk3308";
+};

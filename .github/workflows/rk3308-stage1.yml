@@ -6,6 +6,7 @@ on:
       - 'native/rk3308/*stage1*.py'
       - 'native/rk3308/pvcr5001-unqualified.dts'
       - 'native/rk3308/pvcr5001-stage1-candidate.dts'
+      - 'native/rk3308/pvcr5004-stage1-candidate.dts'
       - 'native/rk3308/board-evidence.py'
       - 'native/rk3308/compare-board-dt.py'
       - 'native/rk3308/inspect-original-boot.py'
@@ -72,6 +73,7 @@ jobs:
             out/board-skeleton-evidence.json
             out/board-port-evidence.json
             out/board-bindings-evidence.json
+            out/board-5004-bindings-evidence.json
             out/board-memory-evidence.json
             out/board-ddr-image-evidence.json
             out/board-layout-evidence.json
