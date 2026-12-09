@@ -13,7 +13,9 @@ internal sealed partial class MainWindow
         string root=AutomaticBackupRoot();
         string? attempt=await Task.Run(()=>Pvcr5004AlignedReview.PreviousAttempt(root));
         if(attempt==null||!Pvcr5004AlignedReview.IsLegacyHomeMismatch(await File.ReadAllTextAsync(attempt)))return false;
-        if(await Task.Run(()=>Pvcr5004AlignedReview.PreviousMatrix(root))!=null)return false;
+        string? previousMatrix=await Task.Run(()=>Pvcr5004AlignedReview.PreviousMatrix(root));
+        bool retryLegacy=previousMatrix!=null&&Pvcr5004FastProfile.IsLegacyProfileStop(await File.ReadAllTextAsync(previousMatrix));
+        if(previousMatrix!=null&&!retryLegacy)return false;
         var prior=await Task.Run(()=>Pvcr5004RepairReview.PriorProbeState(root));
         if(!prior.PatchedComplete||!prior.OemAttempted||
             await Task.Run(()=>Pvcr5004OemReport.Latest(root).Result)!=Pvcr5004OemReport.State.Padding||
@@ -22,7 +24,7 @@ internal sealed partial class MainWindow
         if(dump==null)return false;
         var service=await FindLocalServiceFirmware("PVCR 5004");
         if(service==null)return false;
-        if(!Ask("Продолжить ускоренную диагностику именно ранее исследованного PVCR 5004? "+
+        if(!Ask((retryLegacy?"Предыдущая ускоренная проверка завершилась до чтения из-за сравнения профиля. Разрешить одну новую диагностическую попытку? ":"")+"Продолжить ускоренную диагностику именно ранее исследованного PVCR 5004? "+
             "Программа пропустит повторную загрузку 2.11.143, сразу передаст проверенный OEM Loader в RAM и выполнит все оставшиеся проверки чтения. "+
             "Подтвердите, что это та же плата, полностью обесточенная перед текущим входом в MaskROM. "+
             "Запись NAND, стирание и автоматический перезапуск запрещены.")){SetOutcome("Ускоренная диагностика отменена.");return true;}
@@ -42,7 +44,7 @@ internal sealed partial class MainWindow
         try
         {
             var candidate=await Task.Run(()=>OemReadLimitCandidate.Build(service));
-            Log("EXPERIMENTAL READ ONLY; operator-selected model PVCR 5004; candidate SHA256 "+candidate.Sha256+"; source=OEM home matrix; fast continuation; current NAND contents, not original pre-flash firmware.");
+            Log("EXPERIMENTAL READ ONLY; operator-selected model PVCR 5004; candidate SHA256 "+candidate.Sha256+"; source=OEM home matrix; fast continuation v2; current NAND contents, not original pre-flash firmware.");
             Log("FAST CONTINUATION: previous stock, OEM and aligned results select next task only. One RAM transfer; no write authority.");
             Progress(0,"Проверка локального дампа");
             Log(await Task.Run(()=>Pvcr5004RepairReview.Build(dump,service,Path.Combine(dir,"offline-review"),()=>readStopRequested)));
@@ -79,11 +81,12 @@ internal sealed partial class MainWindow
                 throw new IOException("USB plug / LocationID не подтверждены.");
             using var session=await OpenReadTransport(temp,ReadBackend.RockchipCli);
             var identity=await session.Identity();
-            if(identity.Location!=loc||identity.Capacity!=Pvcr5004CaptureReview.Capacity||
-                !identity.FlashId.Equals("98DC902676",StringComparison.OrdinalIgnoreCase)||
-                !identity.ChipInfo.Equals("38303333FFFFFFFFFFFFFFFFFFFFFFFF",StringComparison.OrdinalIgnoreCase)||
-                Convert.ToHexString(identity.Capabilities.Raw)!="2302000000000000"||!DeviceDiagnostic.CanRead(identity))
-                throw new IOException("OEM Flash profile differs from observed 5004.");
+            Log("FAST LIVE PROFILE: "+identity.Summary());
+            string? mismatch=Pvcr5004FastProfile.Rejection(identity,loc);
+            if(mismatch!=null)throw new IOException("OEM Flash profile rejected: "+mismatch);
+            if(Convert.ToHexString(identity.Capabilities.Raw)!="2302000000000000"||
+                !identity.ChipInfo.Equals("38303333FFFFFFFFFFFFFFFFFFFFFFFF",StringComparison.OrdinalIgnoreCase))
+                Log("FAST PROFILE VARIANT: read-only candidate; exact low samples and stable live profile mandatory. No write permission.");
             async Task Check()
             {
                 if(readStopRequested)throw new OperationCanceledException();
@@ -96,7 +99,19 @@ internal sealed partial class MainWindow
                 if(a.Length!=32768||!a.AsSpan().SequenceEqual(b)||DeviceDiagnostic.Digest(a)!=sample.Hash)
                     throw new IOException("Контрольные данные не соответствуют исходному дампу.");
             }
-            await Check();Log("FAST IDENTITY VERIFIED; exact OEM profile and repeated low samples.");
+            await Check();Log("FAST IDENTITY VERIFIED; bounded OEM profile and exact repeated low samples.");
+            async Task<byte[]> TwiceGpt(uint lba,uint n)
+            {
+                if(readStopRequested)throw new OperationCanceledException();
+                byte[] a=await session.Read(lba,n),b=await session.Read(lba,n);
+                if(a.Length!=n*512L||!a.AsSpan().SequenceEqual(b)||ReadComparison.CcSectors(a)>0)
+                    throw new IOException($"FAST GPT read failed at 0x{lba:X}.");
+                return a;
+            }
+            var gpt=await PartitionLayout.AssessGpt(identity.Capacity,TwiceGpt);
+            if(gpt.State!=GptState.Agreed||gpt.DiagnosticPartitions==null||!Pvcr5004CaptureReview.Matches(gpt.DiagnosticPartitions))
+                throw new IOException("FAST GPT: exact original layout not confirmed.");
+            await Check();Log("FAST INITIAL GPT AGREED; exact layout; no write authority.");
             Progress(2,"Матрица чтения home");
             int mismatches=await Pvcr5004AlignedReview.DiagnoseHome(Path.Combine(dir,"offline-review"),session.Read,Check,()=>readStopRequested,Log,collectAll:true);
             Progress(3,"GPT, boot и соседние блоки");
