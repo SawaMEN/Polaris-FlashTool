@@ -37,7 +37,10 @@ internal static class PartitionHealth
         using var source=new FileStream(path,FileMode.Open,FileAccess.Read,FileShare.Read);
         if(source.Length<68*512L||source.Length%512!=0||source.Length/512>uint.MaxValue)throw new InvalidDataException("Нужен полный логический RAW.");
         uint capacity=(uint)(source.Length/512);
-        string digest=Convert.ToHexString(await SHA256.HashDataAsync(source));
+        using var full=IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
+        byte[] fullBuffer=new byte[1024*1024];
+        while(true){Stop();int n=await source.ReadAsync(fullBuffer);if(n==0)break;full.AppendData(fullBuffer,0,n);}
+        string digest=Convert.ToHexString(full.GetHashAndReset());
         Task<byte[]> Read(uint lba,uint n)
         {
             Stop();if(n==0||n>8192||(ulong)lba+n>capacity)throw new InvalidDataException("GPT range.");
@@ -128,6 +131,9 @@ internal static class PartitionHealth
         using var data=new MemoryStream(new byte[]{1,2,3,4,5});
         using var slice=new Slice(data,1,2);byte[] b=new byte[5];
         if(slice.Read(b,0,5)!=2||b[0]!=2||b[1]!=3||slice.ReadByte()!=-1)throw new Exception("Partition slice bounds");
+        if(Known5004("boot","271C88C29A69B35C4BE4779BC6703E08280C850E4673DE4B1DCBC5958A22841A")!=State.KnownRepaired||
+            Known5004("home","18FB9374D4C3920F575F2579F82CC2686C331F0CFBDAC6183D124D6787E1DF9F")!=State.KnownDamage||
+            Known5004("userdata",new string('0',64))!=null)throw new Exception("Known partition classification");
         var w=Pvcr5004AlignedReview.Windows[0];
         if(!NeedsWrite(w,w.OriginalSha256)||NeedsWrite(w,w.ReplacementSha256))throw new Exception("Partition state");
         try{NeedsWrite(w,new string('0',64));throw new Exception("Unknown state accepted");}catch(IOException){}

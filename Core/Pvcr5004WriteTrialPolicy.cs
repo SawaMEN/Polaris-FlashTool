@@ -26,7 +26,7 @@ internal sealed class Pvcr5004WriteTrialPolicy(string location,string loader)
     }
     internal void Arm(DonorCliWrite syntax,Pvcr5004AlignedReview.Window w,string path)
     {
-        if(pendingDb||finished||armed!=null||next>=plan.Count||
+        if(pendingDb||finished||!planSelected||armed!=null||next>=plan.Count||
             w!=plan[next])throw new IOException("Invalid trial write sequence.");
         armed=["-s",location,..WriteArgs(syntax,w,path)];
     }
@@ -54,6 +54,9 @@ internal sealed class Pvcr5004WriteTrialPolicy(string location,string loader)
         Reject(()=>p.Check(["-s","212","db","other.bin"]));
         p.Check(["-s","212","db","loader.bin"]);
         Reject(()=>p.Check(["-s","212","db","loader.bin"]));
+        Reject(()=>p.Arm(syntax,home,"home.bin"));
+        Reject(()=>p.Arm(syntax,boot,"boot.bin"));
+        p.SelectPlan(Pvcr5004AlignedReview.Windows);
         Reject(()=>p.Arm(syntax,home,"home.bin"));
         Reject(()=>p.Check(["-s","212","wl","0x6200","boot.bin"]));
         Reject(()=>p.Arm(new DonorCliWrite("wlx",false),boot,"boot.bin"));

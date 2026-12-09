@@ -7,7 +7,8 @@ internal sealed partial class MainWindow
     Pvcr5004WriteTrialPolicy? writeTrial5004;
     // Explicit UI action only. Cold MaskROM is mandatory for write trials;
     // a resident read-only session never grants write authority.
-    async Task Run5004RepairTrial()
+    Task Run5004RepairTrial()=>Run5004RepairTrialCore(null);
+    async Task Run5004RepairTrialCore(string? selectedDump)
     {
         if(SelectedModel()!="PVCR 5004")throw new IOException("Выберите PVCR 5004.");
         if(cliQuarantined||ramRepairWriteLock||donorWriteAttempted||readLimitExperiment!=null||writeTrial5004!=null)
@@ -20,7 +21,7 @@ internal sealed partial class MainWindow
                 throw new IOException("Уже зарегистрирована попытка записи. Не повторяйте её без анализа: "+previous);
         }
         automaticConnection.Checked=false;
-        string? dump=await Task.Run(()=>Pvcr5004RepairReview.FindObservedDump(root));
+        string? dump=selectedDump??await Task.Run(()=>Pvcr5004RepairReview.FindObservedDump(root));
         if(dump==null)throw new IOException("Не найден точный исходный полный дамп 5004. Донорский архив здесь не используется.");
         var service=await FindLocalServiceFirmware("PVCR 5004")??await ChooseServiceFirmware();
         if(service==null)return;
@@ -188,8 +189,10 @@ internal sealed partial class MainWindow
             // Classify BOTH windows before any write. Unknown content is not
             // permission to replace it. Confirm even already-repaired windows.
             string bootHash=DeviceDiagnostic.Digest(await Twice(boot.Lba,boot.Sectors));
-            byte[] homeProbe=await Twice(home.Lba,1024);
-            string homeHash=DeviceDiagnostic.Digest(homeProbe.AsSpan(0,checked((int)home.Sectors*512)).ToArray());
+            byte[] homeProbe=await Read(home.Lba,1024),homeRepeat=await Read(home.Lba,1024);
+            int homeLength=checked((int)home.Sectors*512);
+            Need(homeProbe.AsSpan(0,homeLength).SequenceEqual(homeRepeat.AsSpan(0,homeLength)),"Целевые данные home различаются; план записи не формируется.");
+            string homeHash=DeviceDiagnostic.Digest(homeProbe.AsSpan(0,homeLength).ToArray());
             bool needBoot=PartitionHealth.NeedsWrite(boot,bootHash),needHome=PartitionHealth.NeedsWrite(home,homeHash);
             await CheckWindow(boot,bootHash);await CheckWindow(home,homeHash);
             await CheckStableGuards();
@@ -225,7 +228,7 @@ internal sealed partial class MainWindow
                 (beforeRight&&!homeCombinedGuardUnverified?"Соседний блок сейчас совпадает, но ранее наблюдалась нестабильность. ":"Соседний блок 0x3AA00 НЕ подтверждён. Это известное расхождение; невозможно доказать, что запись не затронет соседние данные. ")+
                 (homePaddingDisagreed?"Дробное чтение области за концом OEM образа не совпало; при этом два объединённых чтения целевого диапазона и используемая область совпали. ":"")+
                 "Риск необратимого повреждения остаётся. Соседний блок не входит в команду WL. Продолжить?"))
-            {Log("TRIAL HOME DECLINED; boot verified; no reboot");SetOutcome("boot записан; home не записывался. Пришлите журнал.");return;}
+            {Log("TRIAL HOME DECLINED; no reboot");SetOutcome(needBoot?"boot записан; home не записывался. Пришлите журнал.":"home не записывался. Запись отменена.");return;}
             if(needHome)await Write(home);else Log("TRIAL SKIP home; already repaired");
             Progress(4,"Итоговые проверки");
             await CheckWindow(boot,boot.ReplacementSha256);
@@ -235,7 +238,7 @@ internal sealed partial class MainWindow
             complete=true;
             Log($"TRIAL COMPLETE; target windows matched {verified}/{(needBoot?1:0)+(needHome?1:0)}; right guard before={(beforeRight?"MATCH":"UNVERIFIED")}; after={(afterRight?"MATCH":"UNVERIFIED")}; combined guard unverified={homeCombinedGuardUnverified}; padding disagreement={homePaddingDisagreed}; no reboot; physical integrity and boot not proven");
             Progress(5,"Запись завершена");
-            SetOutcome(beforeRight&&afterRight&&!homeCombinedGuardUnverified&&!homePaddingDisagreed?"Выбранные диапазоны записаны и проверены. Запуск не проверен.":"Два диапазона совпали в основном чтении; остаются расхождения контрольных чтений. Не перезагружайте до анализа.");
+            SetOutcome(beforeRight&&afterRight&&!homeCombinedGuardUnverified&&!homePaddingDisagreed?"Выбранные диапазоны записаны и проверены. Запуск не проверен.":"Выбранные диапазоны совпали в основном чтении; остаются расхождения контрольных чтений. Не перезагружайте до анализа.");
         }
         catch(Exception e)
         {
