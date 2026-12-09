@@ -21,6 +21,7 @@ internal sealed partial class MainWindow
     readonly Label backupDestination=new(){AutoSize=true};
     readonly Label donorAvailability=new(){AutoSize=true,MaximumSize=new Size(650,0)};
     Button? prepareAction,forceDonorAction,pilotDonorAction,nativeDonorAction;
+    Button? native5004QuickAction,write5004QuickAction;
     bool useDefaultBackupFolder=true;
     readonly CheckBox automaticFolder=new(){Text="Сохранять автоматически в папку резервных копий",AutoSize=true,Checked=true};
     LoaderChoice? operationLoaderOverride;
@@ -69,10 +70,10 @@ internal sealed partial class MainWindow
     Button? connectAction;
     FlowLayoutPanel? deviceActions;
     readonly Dictionary<Button,ReadBackend?> deviceButtons=new();
-    // The donor workflow owns RAM loading while the firmware page is open.
-    // Generic automatic connection must not race a Rockusb driver change.
-    static bool PauseAutomaticForDonor(int page,string? model)=>page==3&&model=="PVCR 5001"||
-        model=="PVCR 5004"&&page is 4 or 5;
+    // 5004 has several distinct, explicitly selected workflows. Passive USB
+    // discovery is always allowed, but no background driver/Loader action
+    // may race their preparation on ANY page. Other models are unchanged.
+    static bool PauseAutomaticForDonor(int page,string? model)=>model=="PVCR 5004"||page==3&&model=="PVCR 5001";
     static bool NeedsDonorColdStart(bool rawMaskrom,bool ramAttempted,bool sameResident,bool driverChanged)=>
         rawMaskrom?ramAttempted:driverChanged||!sameResident;
     static string? DonorPreparationBlocker(bool busy,string? model,RecoveryHints.UsbState usb,bool ramLock,bool writeAttempt,bool quarantined)=>
@@ -336,6 +337,11 @@ internal sealed partial class MainWindow
         bool driverReady=usbState==RecoveryHints.UsbState.Ready;
         bool canOperate=CanOperate(modelSelected,usbState,connectionReady);
         foreach(var button in modelButtons)button.Enabled=!busy&&modelSelected;
+        bool selected5004=model=="PVCR 5004";
+        bool wizard5004=!busy&&selected5004&&!ramRepairWriteLock&&!donorWriteAttempted&&!cliQuarantined&&readLimitExperiment==null&&writeTrial5004==null;
+        if(native5004QuickAction!=null)native5004QuickAction.Enabled=wizard5004;
+        if(write5004QuickAction!=null)write5004QuickAction.Enabled=wizard5004;
+        automaticConnection.Text=selected5004?"Автоподключение приостановлено для 5004 — выберите мастер":"Подключаться автоматически";
         foreach(var (button,backend) in deviceButtons)
             button.Enabled=!busy&&canOperate&&(!backend.HasValue||backend==activeBackend);
         foreach(var button in recoveryButtons)button.Enabled=!busy&&canOperate&&activeBackend!=ReadBackend.LibUsb&&has&&!suspectMemory&&!cliUsbPlugCandidate&&preparedIdentity!=null&&DeviceDiagnostic.HasFullAddressing(preparedIdentity)&&(!deviceButtons.TryGetValue(button,out var required)||!required.HasValue||required==activeBackend);
@@ -952,6 +958,12 @@ internal sealed partial class MainWindow
         var connectRow=CardActions(settings);
         prepareAction=ForModel(Primary("Подключить / применить",PrepareDeviceAutomatically));connectAction=prepareAction;connectRow.Controls.Add(prepareAction);
         connectRow.Controls.Add(Make("Как подключить",ConnectionHelp));
+        var quick5004=Card(home,"PVCR 5004 — выбрать сценарий","Автоматическое обнаружение USB работает, но Loader не загружается до выбора задачи. Мастер сам подготовит нужный драйвер и подключение. Запись требует отдельных подтверждений.");
+        var quick5004Actions=CardActions(quick5004);
+        native5004QuickAction=ForModel(Primary("5004: нативная проверка WinUSB",RunNative5004Comparison));
+        quick5004Actions.Controls.Add(native5004QuickAction);
+        write5004QuickAction=ForModel(Make("5004: экспериментальная прошивка",Run5004RepairTrial));
+        quick5004Actions.Controls.Add(write5004QuickAction);
         var operation=Card(home,"Выберите задачу","Доступные функции после подключения. Запись требует отдельного подтверждения.");
         connectedTasks=operation;
         toolStage.ForeColor=Muted;operation.Controls.Add(toolStage);
@@ -998,7 +1010,7 @@ internal sealed partial class MainWindow
         DiscoverForumLoader();UpdateLoaderStatus();
         uiReady=true;RefreshActionState();ShowPage(0);ShowJournal(false);
         Append("Подключите один RK3308. Драйвер и временный Loader выбираются автоматически; ручное управление на главной. NAND автоматически не записывается.\r\n");
-        Append("Рабочие сценарии: 5001/5004 — проверенный исходник 2.11.143 и модифицированные RAM-кандидаты; 5004 — OEM 2024 с расширенным чтением. Старые Loader не перебираются автоматически. Полный анализ доступен в дополнительных инструментах.\r\n");
+        Append("PVCR 5004: USB определяется автоматически, но драйвер и Loader подготавливаются только после выбора мастера на главной. Не используйте обычное подключение для нативной проверки. Для 5001 сохранён проверенный исходник 2.11.143. Старые Loader не перебираются автоматически.\r\n");
     }
     internal void VerifyConstructedUi()
     {
@@ -1014,7 +1026,7 @@ internal sealed partial class MainWindow
             if(!window.buttons.Any(b=>b.Text==caption))throw new Exception("Experimental action label missing: "+caption);
         if(!window.automaticDiagnostic.Text.Contains("экспериментальные"))throw new Exception("Experimental automatic diagnostics label");
         if(!PauseAutomaticForDonor(3,"PVCR 5001")||PauseAutomaticForDonor(0,"PVCR 5001")||PauseAutomaticForDonor(3,"PVCR 5003")||
-            !PauseAutomaticForDonor(4,"PVCR 5004")||!PauseAutomaticForDonor(5,"PVCR 5004")||PauseAutomaticForDonor(0,"PVCR 5004")||
+            Enumerable.Range(0,SectionNames.Length).Any(page=>!PauseAutomaticForDonor(page,"PVCR 5004"))||
             !NeedsDonorColdStart(false,true,false,true)||!NeedsDonorColdStart(true,true,false,false)||
             !NeedsDonorColdStart(false,true,true,true)||NeedsDonorColdStart(true,false,false,true)||
             NeedsDonorColdStart(false,true,true,false)||!NeedsDonorColdStart(false,false,false,false))
@@ -1085,6 +1097,17 @@ internal sealed partial class MainWindow
             if(i>0)Snapshot($"{i:00}-section");
         }
         window.ShowPage(0);
+        window.modelSelect.SelectedItem="PVCR 5004";
+        window.usbState=RecoveryHints.UsbState.Missing;
+        window.RefreshActionState();Application.DoEvents();
+        if(window.native5004QuickAction?.Enabled!=true||window.write5004QuickAction?.Enabled!=true||
+            !window.automaticConnection.Text.Contains("приостановлено")||
+            !window.native5004QuickAction.Visible||!window.write5004QuickAction.Visible)
+            throw new Exception("5004 explicit wizard must be available before USB connection.");
+        window.ramRepairWriteLock=true;window.RefreshActionState();
+        if(window.native5004QuickAction.Enabled||window.write5004QuickAction.Enabled)
+            throw new Exception("5004 wizard enabled in locked session.");
+        window.ramRepairWriteLock=false;window.RefreshActionState();
         window.modelSelect.SelectedIndex=0;window.location="test";window.liveCapacity=10;window.confirmed.Checked=true;
         window.modelSelect.SelectedIndex=1;
         if(window.location!=null||window.liveCapacity!=0||window.confirmed.Checked)throw new Exception("Model change did not reset state.");

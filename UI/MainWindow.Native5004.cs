@@ -71,7 +71,7 @@ internal sealed partial class MainWindow
             Log("NATIVE 5004 COMPARISON; exact original reference and OEM candidate; WinUSB; no NAND mutation; one volatile boot upload; no reboot.");
             var initial=await Task.Run(WindowsUsbInventory.ScanFast);
             if(initial.Count>1)throw new IOException("Отключите остальные RK3308.");
-            bool resident=initial.Count==1&&Ask("Если это тот же PVCR 5004, оставшийся подключённым и под питанием после предыдущей загрузки OEM, продолжить с работающим Loader без повторной загрузки? Да — только проверка работающего USB plug; Нет — холодное подключение. Происхождение уже работающего Loader не подтверждается этим режимом. Записи NAND нет.");
+            bool resident=initial.Count==1&&Ask("Продолжить только если сейчас работает модифицированный OEM Loader (расширенный лимит), загруженный предыдущим мастером WinUSB, и плата оставалась под питанием. Если ранее загружался обычный 2.11.143, появился 0xCC после 32 МиБ или Loader неизвестен — нажмите «Нет» для холодного подключения. Да — только чтение с работающим USB plug; происхождение Loader не доказано. Записи NAND нет.");
             IReadOnlyList<WindowsUsbDevice> nodes;
             if(resident)
             {
@@ -170,6 +170,14 @@ internal sealed partial class MainWindow
                 byte[] actual=await Twice(lba,64),expected=await Reference(lba,64);
                 if(!actual.AsSpan().SequenceEqual(expected))throw new IOException("Native low samples differ from reference.");
             }
+            // A stock 2.11.143 can pass both low samples but returns CC
+            // above 32 MiB. Check the known home patch first, not a long scan.
+            byte[] high=await session.Read(0x3a888,8);
+            byte[] highRef=await Reference(0x3a888,8);
+            Log("NATIVE HIGH SAMPLE: actual "+DeviceDiagnostic.Digest(high)+"; reference "+DeviceDiagnostic.Digest(highRef)+"; CC "+ReadComparison.CcSectors(high));
+            if(!high.AsSpan().SequenceEqual(highRef))
+                throw new IOException("Высокая выборка home не совпала. Возможно, работает исходный Loader с лимитом 32 МиБ. Для нового теста нужен холодный MaskROM и модифицированный OEM. Повторной загрузки в этом сеансе нет.");
+            await Check();
             var gpt=await PartitionLayout.AssessGpt(identity.Capacity,Twice);
             if(gpt.State!=GptState.Agreed||gpt.DiagnosticPartitions==null||
                 !Pvcr5004CaptureReview.Matches(gpt.DiagnosticPartitions))
