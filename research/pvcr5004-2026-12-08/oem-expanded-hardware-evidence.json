@@ -1,0 +1,80 @@
+{
+  "date": "2026-12-09",
+  "app": "0.45.10",
+  "source_log": {
+    "name": "Вставленный текст(7).txt",
+    "size": 34196,
+    "sha256": "dd3049530d5c3f18aca406a264da1efb4fd62533c177677118fb016ac1fe536c"
+  },
+  "candidate_sha256": "ed4c92b11c2bbd8912542554a60a871116b27116ac194486e41da7c7b8bb54f9",
+  "capability": "2302000000000000",
+  "transfer_ack": true,
+  "parameter_matches": 8,
+  "stock_boot_ranges_match": 2,
+  "read_requests": [
+    {
+      "lba": "0x3A888",
+      "sectors": 8,
+      "sha256": "bbddc935ea9d51ab699d966f4f941b1b4c68fec9e27b295e2d52c266e0d17612",
+      "cc_sectors": 0
+    },
+    {
+      "lba": "0x3A887",
+      "sectors": 10,
+      "sha256": "60f1d898ee100358007a531b9f0d6a3f2fcadd136c5f975adc06ca4bc9d901f0",
+      "cc_sectors": 0
+    },
+    {
+      "lba": "0x3A888",
+      "sectors": 3,
+      "sha256": "6ccae132a741ad7fe10fc38b6f0d97688a5d1bf31ea8f9e2cb9df6f11daca6c4",
+      "cc_sectors": 0
+    },
+    {
+      "lba": "0x3A88B",
+      "sectors": 3,
+      "sha256": "ee4ec0cf382b8480d9bfbdbfc2545f1c574b8d63c4f4b2b931ae5040f9982b09",
+      "cc_sectors": 0
+    },
+    {
+      "lba": "0x3A88E",
+      "sectors": 2,
+      "sha256": "55c689ae3431a1c43731b7318639affb0db7f0063cf1588cb04818d5313a0c19",
+      "cc_sectors": 0
+    },
+    {
+      "lba": "0x3A880",
+      "sectors": 64,
+      "sha256": "58517f3cfd3c1d3a4c1e0ebfb5d5beb8b2e666dc878004cfe8b3060a7b965486",
+      "cc_sectors": 0
+    }
+  ],
+  "result": "Match",
+  "nand_write": false,
+  "offline_rehearsal": {
+    "source_sha256": "7eba9a49e520b9ca20647b1e4388ca3916d6098ee8d028bbb60e8a0b0001f587",
+    "corrected_virtual_sha256": "f42e29dac299054691726de21b3d00ce0ee30665fc6f5e7eae5555fb70920b5e",
+    "windows": [
+      {
+        "partition": "boot",
+        "lba": 25088,
+        "sectors": 1024,
+        "changed": 865,
+        "source_sha256": "2036d1469c47688b5e50cd576754ccaa6213692729d23985292d8834b5ed30b0",
+        "replacement_sha256": "b4b79e21f0dcfd282b66671ad9f976f8957e46634bc6951a2956c476df8c2945"
+      },
+      {
+        "partition": "home",
+        "lba": 239616,
+        "sectors": 512,
+        "changed": 8,
+        "source_sha256": "d37add58164e86f4cc80eda40f9f825b72678541273a78b06ea7f747aaffd810",
+        "replacement_sha256": "377062c5f6d294073365b423a56da323f82639feb67423ff11ff547aafe973ae"
+      }
+    ],
+    "changed": 873,
+    "preserved": 663,
+    "hardware_preflight": "pending",
+    "write_authority": false
+  }
+}

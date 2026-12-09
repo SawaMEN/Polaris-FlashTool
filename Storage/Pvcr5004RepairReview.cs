@@ -121,12 +121,13 @@ internal static class Pvcr5004RepairReview
                 string path=Path.Combine(staging,$"{p.Partition}_LBA_{p.Lba:X8}_{p.Sectors}_sectors.bin");
                 using var f=new FileStream(path,FileMode.CreateNew,FileAccess.Write,FileShare.None);f.Write(data);f.Flush(true);
             }
+            await Pvcr5004AlignedReview.SaveSimulation(source,staging,boot,fixedBoot,home,fixedHome,cancelled);
             File.WriteAllText(Path.Combine(staging,"offline-review.json"),JsonSerializer.Serialize(new{schema=1,status="offline-only-not-flash-package",model="PVCRDC 5004",sourceSha256=sha,changedSectors=ranges.Sum(x=>(long)x.Sectors),bootHeaderSha1=LegacyAndroidBoot.Parse(fixedBoot).HeaderSha1,ranges},new JsonSerializerOptions{WriteIndented=true}));
             File.WriteAllText(Path.Combine(staging,"README.txt"),"Только исследовательские кандидаты. Не записывать NAND. Оба GPT совпали; boot SHA1 восстановлена; home совпадает с оригинальным OEM в пределах OEM image. Не подтверждает физическую неисправность; нужна независимая проверка адресации.");
             Stop();Directory.Move(staging,output);
         }
         catch{try{Directory.Delete(staging,true);}catch(IOException){}catch(UnauthorizedAccessException){}throw;}
-        return "Получены три офлайн-диапазона, 873 сектора; boot SHA1 и OEM home подтверждены. Запись запрещена. "+output;
+        return "Получены три исправления и два выровненных офлайн-диапазона (1536 секторов, изменено 873, сохранено 663). SHA256 виртуального полного образа подтверждён. Запись запрещена. "+output;
     }
     // Same transport, but different request boundaries and sizes. Not an
     // independent physical transport, never sufficient for write permission.

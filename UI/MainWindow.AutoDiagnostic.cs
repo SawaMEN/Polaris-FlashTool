@@ -40,6 +40,16 @@ internal sealed partial class MainWindow
                             await ProbeObserved5004OemExpanded();return;
                         }
                         Append("Результат OEM с расширенным лимитом: "+expanded.Result+"\r\n"+expanded.Summary+"\r\n"+expanded.Recommendation+"\r\n");
+                        if(expanded.Result==Pvcr5004OemReport.State.Match)
+                        {
+                            string? attempt=await Task.Run(()=>Pvcr5004AlignedReview.PreviousAttempt(AutomaticBackupRoot()));
+                            if(attempt==null&&prior.PatchedComplete)
+                            {
+                                Append("OEM home подтверждён. Следующий этап: офлайн-симуляция выровненных диапазонов, чтение обеих GPT и соседних блоков; без записи.\r\n");
+                                await ProbeObserved5004Aligned();return;
+                            }
+                            if(attempt!=null)Append("Предварительная проверка уже запускалась: "+attempt+"\r\nАвтоповтора нет. Передайте журнал для анализа.\r\n");
+                        }
                         SetOutcome(expanded.Summary);return;
                     }
                     SetOutcome(report.Summary);return;

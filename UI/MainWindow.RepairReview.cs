@@ -35,16 +35,20 @@ internal sealed partial class MainWindow
     Task ProbeObserved5004Damage()=>RunReadLimitCandidate(null,true);
     Task ProbeObserved5004Oem()=>ProbeObserved5004OemCore(false);
     Task ProbeObserved5004OemExpanded()=>ProbeObserved5004OemCore(true);
-    async Task ProbeObserved5004OemCore(bool expanded)
+    Task ProbeObserved5004Aligned()=>ProbeObserved5004OemCore(true,true);
+    async Task ProbeObserved5004OemCore(bool expanded,bool aligned=false)
     {
         if(SelectedModel()!="PVCR 5004")throw new IOException("Точечная проверка OEM только для исследованного PVCR 5004.");
-        if(await Task.Run(()=>Pvcr5004RepairReview.FindObservedDump(AutomaticBackupRoot()))==null)
+        string? dump=await Task.Run(()=>Pvcr5004RepairReview.FindObservedDump(AutomaticBackupRoot()));
+        if(dump==null)
             throw new IOException("Не найден точный исходный дамп 5004; OEM точечная проверка не начата.");
         if(expanded&&await Task.Run(()=>Pvcr5004OemReport.Latest(AutomaticBackupRoot()).Result)!=Pvcr5004OemReport.State.Padding)
             throw new IOException("Сначала необходим подтверждённый результат CC оригинального OEM Loader.");
+        if(aligned&&await Task.Run(()=>Pvcr5004OemReport.Latest(AutomaticBackupRoot(),true).Result)!=Pvcr5004OemReport.State.Match)
+            throw new IOException("Нужен успешный журнал модифицированного OEM.");
         Append("Для OEM проверки требуется оригинальный PD3E4E1-YXBOT-03.19.0020.0807.img. Только чтение.\r\n");
         var service=await FindLocalServiceFirmware("PVCR 5004")??await ChooseServiceFirmware();
         if(service==null)return;
-        await RunReadLimitCandidate(service,true,expanded);
+        await RunReadLimitCandidate(service,true,expanded,aligned?dump:null);
     }
 }
