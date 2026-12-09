@@ -9,7 +9,8 @@ internal sealed class NandRuntimeProtocol(Stream input,Stream output,bool allowS
     uint id;bool failed,ready;
     readonly object gate=new();
     uint version;
-    internal bool SupportsMemory=>version==2;
+    internal bool SupportsMemory=>version>=2;
+    internal bool SupportsBlockHealth=>version>=3;
     internal bool Simulation {get;private set;}
     internal sealed record Geometry(uint Bytes,uint Page,uint Oob,uint Erase,uint Flags);
     Geometry? geometry;
@@ -59,7 +60,7 @@ internal sealed class NandRuntimeProtocol(Stream input,Stream output,bool allowS
         {
             byte[] hello=Exchange(1,[],8);uint mode=Get(hello,4);
             version=Get(hello,0);
-            if(version is not (1 or 2)||mode>1||mode==1&&!allowSimulation)throw new IOException("Unapproved or simulated runtime.");
+            if(version is not (1 or 2 or 3)||mode>1||mode==1&&!allowSimulation)throw new IOException("Unapproved or simulated runtime.");
             Simulation=mode==1;byte[] g=Exchange(2,[],20);
             var value=new Geometry(Get(g,0),Get(g,4),Get(g,8),Get(g,12),Get(g,16));
             if(value.Bytes!=536870912||value.Page!=4096||value.Oob is not (224 or 256)||value.Erase!=262144)
@@ -111,6 +112,49 @@ internal sealed class NandRuntimeProtocol(Stream input,Stream output,bool allowS
             return rows.AsReadOnly();
         }
     }
+    internal enum PageHealthState:uint { Clean=0,Corrected=1,Uncorrectable=2,MarkedSkip=3 }
+    internal sealed record HealthAttempt(PageHealthState State,uint Corrected,uint Max,uint Uncorrectable);
+    internal sealed record PhysicalPageHealth(uint Page,HealthAttempt A,HealthAttempt B,uint? DataBitDifferences);
+    internal IReadOnlyList<PhysicalPageHealth> BlockHealth(uint block,uint count)
+    {
+        lock(gate)
+        {
+            var g=geometry??throw new IOException("Runtime handshake required.");
+            if(!ready||failed||!SupportsBlockHealth||(g.Flags&0x400)!=0||count==0||count>32||
+                (ulong)block+count>g.Bytes/g.Erase)
+                throw new IOException("Read-only v3 physical block health unavailable.");
+            byte[] data=Exchange(7,Range(block,count),checked((int)count*80));
+            var rows=new List<PhysicalPageHealth>();
+            try
+            {
+                HealthAttempt Attempt(int offset)
+                {
+                    uint state=Get(data,offset),corrected=Get(data,offset+4),max=Get(data,offset+8),uncorrectable=Get(data,offset+12);
+                    if(state>3||corrected>g.Page*8||max>corrected||uncorrectable>g.Page/512||
+                        (state==0||state==3)&&(corrected!=0||max!=0||uncorrectable!=0)||
+                        state==1&&(corrected==0||uncorrectable!=0)||state==2&&uncorrectable==0)
+                        throw new IOException("Invalid ECC health status.");
+                    return new((PageHealthState)state,corrected,max,uncorrectable);
+                }
+                uint ppb=g.Erase/g.Page;
+                for(uint i=0;i<count*2;i++)
+                {
+                    int at=(int)i*40;uint page=Get(data,at),diff=Get(data,at+36);
+                    var a=Attempt(at+4);var b=Attempt(at+20);
+                    bool skip=a.State==PageHealthState.MarkedSkip;
+                    bool comparable=(uint)a.State<2&&(uint)b.State<2;
+                    if(page!=(block+i/2)*ppb+(i%2==0?0:ppb-1)||
+                        skip!=(b.State==PageHealthState.MarkedSkip)||
+                        (comparable?diff>g.Page*8:diff!=uint.MaxValue)||
+                        i%2==1&&(rows[^1].A.State==PageHealthState.MarkedSkip)!=skip)
+                        throw new IOException("Invalid physical block sample.");
+                    rows.Add(new(page,a,b,comparable?diff:null));
+                }
+                return rows.AsReadOnly();
+            }
+            catch{failed=true;throw;}
+        }
+    }
     internal sealed record MemoryBank(ulong Start,ulong Bytes);
     internal sealed record MemoryEvidence(bool MapAvailable,ulong LinuxVisibleBytes,IReadOnlyList<MemoryBank> Banks,bool PhysicalDdrVerified);
     internal MemoryEvidence Memory()
@@ -155,6 +199,20 @@ internal sealed class NandRuntimeProtocol(Stream input,Stream output,bool allowS
         if(session.Ecc(7,1).Single()!=new EccPage(7,1,2,1,0,0))throw new Exception("Runtime ECC evidence");
         Reject(()=>session.Read(131071,2));
         Reject(()=>session.Ecc(131071,2));
+        Reject(()=>session.BlockHealth(0,1));
+        byte[] v3=new byte[8];Put(v3,0,3);Put(v3,4,1);
+        byte[] health=new byte[80];Put(health,0,64);Put(health,4,2);Put(health,16,1);Put(health,36,uint.MaxValue);
+        Put(health,40,127);Put(health,44,1);Put(health,48,2);Put(health,52,2);
+        using var healthSource=new MemoryStream(Frame(1,0,1,v3).Concat(Frame(2,0,2,g)).Concat(Frame(7,0,3,health)).ToArray());
+        var healthSession=new NandRuntimeProtocol(healthSource,Stream.Null,true);healthSession.Connect();
+        var healthRows=healthSession.BlockHealth(1,1);
+        if(healthRows.Count!=2||healthRows[0].A.State!=PageHealthState.Uncorrectable||
+            healthRows[0].DataBitDifferences!=null||healthRows[1].A.Corrected!=2||healthRows[1].DataBitDifferences!=0)
+            throw new Exception("Runtime v3 health");
+        Put(health,36,0);
+        using var invalidHealth=new MemoryStream(Frame(1,0,1,v3).Concat(Frame(2,0,2,g)).Concat(Frame(7,0,3,health)).ToArray());
+        var invalidSession=new NandRuntimeProtocol(invalidHealth,Stream.Null,true);invalidSession.Connect();
+        Reject(()=>invalidSession.BlockHealth(1,1));Reject(()=>invalidSession.BadBlocks(0,1));
         byte[] wrong=(byte[])ecc.Clone();Put(wrong,0,8);
         using var wrongSource=new MemoryStream(Frame(1,0,1,hello).Concat(Frame(2,0,2,g)).Concat(Frame(5,0,3,wrong)).ToArray());
         using var wrongOutput=new MemoryStream();var wrongSession=new NandRuntimeProtocol(wrongSource,wrongOutput,true);

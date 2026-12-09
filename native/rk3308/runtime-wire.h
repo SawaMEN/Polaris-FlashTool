@@ -112,7 +112,7 @@ static int wire_serve(int fd,const struct mtd_info_user *initial,int simulated)
         if(!simulated&&check(fd,g)){wire_reply(op,3,id,NULL,0);break;}
         if(op==1&&len==0){
             /* Synthetic sessions must never be accepted as real NAND. */
-            wire_put(out,2);wire_put(out+4,simulated?1:0);size=8;
+            wire_put(out,3);wire_put(out+4,simulated?1:0);size=8;
         }else if(op==2&&len==0){
             wire_put(out,g->size);wire_put(out+4,g->writesize);wire_put(out+8,g->oobsize);
             wire_put(out+12,g->erasesize);wire_put(out+16,g->flags);size=20;
@@ -153,6 +153,32 @@ static int wire_serve(int fd,const struct mtd_info_user *initial,int simulated)
             }
         }else if(op==6&&len==0){
             memory_evidence(out,simulated);size=MEMORY_BYTES;
+        }else if(op==7&&len==8){
+            /* Fixed samples: first and last physical page of each block.
+             * Not a full-page scan; no logical LBA/FTL mapping is assumed. */
+            uint32_t block=wire_get(request),count=wire_get(request+4);
+            uint32_t total=g->size/g->erasesize,ppb=g->erasesize/g->writesize;
+            if(!count||count>32||block>=total||count>total-block||
+               (!simulated&&(g->flags&MTD_WRITEABLE)))status=2;
+            else{
+                size=count*2u*HEALTH_WORDS*4u;
+                for(uint32_t i=0;i<count&&!status;i++){
+                    int marked=simulated?((block+i)%17==0):health_marked(fd,g,block+i);
+                    if(marked<0){status=3;break;}
+                    for(unsigned j=0;j<2;j++){
+                        uint32_t page=(block+i)*ppb+(j?ppb-1:0),v[HEALTH_WORDS]={0};
+                        if(simulated){
+                            v[0]=page;
+                            if(marked){v[1]=v[5]=HEALTH_MARKED_SKIP;v[9]=UINT32_MAX;}
+                            else if((block+i)%4==1){v[1]=v[5]=HEALTH_CORRECTED;v[2]=v[3]=v[6]=v[7]=2;}
+                            else if((block+i)%4==2){v[1]=HEALTH_UNCORRECTABLE;v[4]=1;v[9]=UINT32_MAX;}
+                            else if((block+i)%4==3)v[9]=1;
+                        }else if(health_page(fd,g,page,marked,v)){status=3;break;}
+                        for(unsigned k=0;k<HEALTH_WORDS;k++)
+                            wire_put(out+((i*2u+j)*HEALTH_WORDS+k)*4u,v[k]);
+                    }
+                }
+            }
         }else status=1;
         if(!simulated&&!status&&check(fd,g))status=3;
         if(wire_reply(op,status,id,out,status?0:size)){errno=EIO;break;}

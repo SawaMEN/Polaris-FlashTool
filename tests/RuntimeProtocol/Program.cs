@@ -27,6 +27,12 @@ try
     if(ecc.Count!=32||ecc.Where((row,i)=>row.Page!=131040u+(uint)i||row.DataBitDifferences!=1||
         row.CorrectedA!=1||row.MaxA!=1||row.CorrectedB!=1||row.MaxB!=1).Any())
         throw new Exception("Cross-language ECC evidence");
+    var health=session.BlockHealth(0,5);
+    if(!session.SupportsBlockHealth||health.Count!=10||
+       health[0].A.State!=NandRuntimeProtocol.PageHealthState.MarkedSkip||
+       health[2].A.Corrected!=2||health[4].A.Uncorrectable!=1||health[4].DataBitDifferences!=null||
+       health[6].DataBitDifferences!=1||health[8].DataBitDifferences!=0)
+        throw new Exception("Cross-language v3 physical health");
     p.StandardInput.Close();
     if(!p.WaitForExit(5000)||p.ExitCode!=0)throw new Exception("Agent exit");
     Console.WriteLine("C# / C runtime wire interoperability OK (synthetic only)");

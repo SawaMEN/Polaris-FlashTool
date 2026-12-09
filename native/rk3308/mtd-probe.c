@@ -189,6 +189,58 @@ static int ecc_evidence(int fd,const struct mtd_info_user *g,uint32_t page,uint3
     values[4]=second.corrected_bitflips;values[5]=second.max_bitflips;
     return 0;
 }
+/* PRK1 v3: media health, not recovered data. Documented ECC errors are
+ * evidence; unexpected ioctl errors, short transfers and geometry changes
+ * remain fatal. Do not compare undefined/unrecoverable page buffers. */
+#define HEALTH_WORDS 10u
+enum health_state { HEALTH_CLEAN=0, HEALTH_CORRECTED=1,
+                    HEALTH_UNCORRECTABLE=2, HEALTH_MARKED_SKIP=3 };
+static int health_status(const struct mtd_read_req *req,uint32_t page_bytes,
+                         int status,int error,uint32_t *state)
+{
+    const struct mtd_read_req_ecc_stats *s=&req->ecc_stats;
+    if(req->len!=page_bytes||req->ooblen!=0||
+       s->corrected_bitflips>page_bytes*8u||s->max_bitflips>s->corrected_bitflips||
+       s->uncorrectable_errors>page_bytes/512u){errno=EIO;return -1;}
+    if(status<0&&error==EBADMSG&&s->uncorrectable_errors){
+        *state=HEALTH_UNCORRECTABLE;return 0;
+    }
+    if(s->uncorrectable_errors||
+       (status<0&&!(error==EUCLEAN&&s->corrected_bitflips))){errno=status<0?error:EIO;return -1;}
+    *state=s->corrected_bitflips?HEALTH_CORRECTED:HEALTH_CLEAN;
+    return 0;
+}
+static int health_attempt(int fd,const struct mtd_info_user *g,uint32_t page,
+                          unsigned char *buf,uint32_t result[4])
+{
+    struct mtd_read_req req={0};
+    req.start=(uint64_t)page*g->writesize;req.len=g->writesize;
+    req.usr_data=(uintptr_t)buf;req.mode=MTD_OPS_PLACE_OOB;
+    int status=ioctl(fd,MEMREAD,&req),error=errno;
+    if(health_status(&req,g->writesize,status,error,&result[0]))return -1;
+    result[1]=req.ecc_stats.corrected_bitflips;
+    result[2]=req.ecc_stats.max_bitflips;
+    result[3]=req.ecc_stats.uncorrectable_errors;return 0;
+}
+static int health_page(int fd,const struct mtd_info_user *g,uint32_t page,
+                       int marked,uint32_t out[HEALTH_WORDS])
+{
+    memset(out,0,HEALTH_WORDS*sizeof(*out));out[0]=page;out[9]=UINT32_MAX;
+    if(marked){out[1]=out[5]=HEALTH_MARKED_SKIP;return 0;}
+    unsigned char a[4096],b[4096];
+    memset(a,0x55,sizeof(a));memset(b,0xaa,sizeof(b));
+    if(check(fd,g)||health_attempt(fd,g,page,a,out+1)||
+       health_attempt(fd,g,page,b,out+5)||check(fd,g))return -1;
+    if(out[1]<HEALTH_UNCORRECTABLE&&out[5]<HEALTH_UNCORRECTABLE)
+        out[9]=(uint32_t)bitdiff(a,b,g->writesize);
+    return 0;
+}
+static int health_marked(int fd,const struct mtd_info_user *g,uint32_t block)
+{
+    __kernel_loff_t a=(__kernel_loff_t)block*g->erasesize,b=a;
+    int x=ioctl(fd,MEMGETBADBLOCK,&a),y=ioctl(fd,MEMGETBADBLOCK,&b);
+    if(x!=y||(x!=0&&x!=1)){errno=EIO;return -1;}return x;
+}
 #include "runtime-wire.h"
 static int map_blocks(int fd,const struct mtd_info_user *g)
 {
@@ -223,6 +275,16 @@ static int selftest(void)
     if(validate_read(&req,4096,0,-1,EUCLEAN,0)||!validate_read(&req,4096,0,-1,EUCLEAN,1))return 1;
     req.ecc_stats.uncorrectable_errors=1;
     if(!validate_read(&req,4096,0,-1,EBADMSG,0)||!validate_read(&req,4096,0,0,0,0))return 1;
+    uint32_t health=99;
+    if(health_status(&req,4096,-1,EBADMSG,&health)||health!=HEALTH_UNCORRECTABLE||
+       !health_status(&req,4096,0,0,&health))return 1;
+    req.ecc_stats.uncorrectable_errors=0;
+    if(health_status(&req,4096,-1,EUCLEAN,&health)||health!=HEALTH_CORRECTED||
+       !health_status(&req,4096,-1,EIO,&health))return 1;
+    req.ecc_stats.corrected_bitflips=0;req.ecc_stats.max_bitflips=0;
+    if(health_status(&req,4096,0,0,&health)||health!=HEALTH_CLEAN||
+       !health_status(&req,4096,-1,EBADMSG,&health))return 1;
+    req.len=4095;if(!health_status(&req,4096,0,0,&health))return 1;
     const unsigned char x[]={0,255,1},y[]={255,0,0};
     if(bitdiff(x,y,sizeof(x))!=17)return 1;
     g.oobsize=256;if(!geometry(&g))return 1;
