@@ -118,7 +118,10 @@ def main():
     p=argparse.ArgumentParser()
     p.add_argument("--elf",type=Path);p.add_argument("--symbols",type=Path)
     p.add_argument("--config",type=Path);p.add_argument("--dtb",type=Path)
-    p.add_argument("--gd-offsets",type=Path);p.add_argument("--original-archive",type=Path)
+    p.add_argument("--gd-offsets",type=Path)
+    source=p.add_mutually_exclusive_group()
+    source.add_argument("--original-archive",type=Path)
+    source.add_argument("--pvcr5004-dump",type=Path)
     p.add_argument("--self-test",action="store_true")
     a=p.parse_args()
     if a.self_test:selftest();return
@@ -130,12 +133,13 @@ def main():
     if a.gd_offsets and a.gd_offsets.is_file():
         m=re.search(r"^\s*#define\s+GENERATED_GBL_DATA_SIZE\s+([0-9a-fA-Fx]+)",a.gd_offsets.read_text(),re.M)
         if m:gd=int(m.group(1),0)
-    known=BASELINE
-    if a.original_archive:
-        original=MEM["inspect"](MEM["PORT"]["archive"](a.original_archive),MEM["OLD"]["inspect"](a.original_archive))
-        known=original["observed_firmware_ranges"]
+    original=MEM["original_memory"](a.original_archive,a.pvcr5004_dump)
+    known=original["observed_firmware_ranges"] if original else BASELINE
     report=footprint(cfg(a.config.read_text()),syms(a.symbols.read_text()),segments,a.dtb.stat().st_size,gd,known)
     print(json.dumps(dict(schema=1,state="reference-placement-evidence-only",elf_sha256=e["sha256"],
-          original_dtb_sha256=EXPECTED,original_archive_rechecked=bool(a.original_archive),
+          original_model=original["model"] if original else "5001",
+          original_dtb_sha256=original["original_dtb_sha256"] if original else EXPECTED,
+          original_archive_rechecked=bool(a.original_archive),
+          source_dump_sha256=original["source_dump_sha256"] if original else None,
           original_payload_ranges=known,generated_gd_bytes=gd,**report),indent=2))
 if __name__=="__main__":main()

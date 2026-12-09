@@ -78,3 +78,12 @@ Same guarded MTD architecture; protocol version 3 adds opcode 7 with bounded blo
 
 ### PVCR 5004 inactive board migration
 New separately named inactive 5004 binding candidate uses the observed matching NAND/OTG pin groups, addresses and FIFO properties, not the donor as a boot authority. The exact original 5004 logical dump or the exact post-relapse capture may be supplied through POLARIS_PVCR5004_DUMP to recheck recovery and DTB hashes, original pinctrl/clock/IRQ/PHY properties against the pinned kernel. No memory node or boot placement inferred; no enabled controller or boot artifact. CI compiles and audits the inactive reference without private captures; the optional exact-dump check is local only.
+
+The same local RAW can now supply the 5004 boot layout to the SPL and ARM64 placement audits. Both U-Boot and Trust copies are checked, and each BL31 payload is verified against the Trust table. The confirmed firmware image ranges are 0x40000–0x4C800 and 0xFFF82000–0xFFF84000 for BL31, and 0x600000–0x6A8018 for U-Boot (exclusive upper bounds). The second BL31 segment intersects the upstream DDR/suspend SRAM reservation. These are stored firmware ranges. A boot trial still requires the live DDR banks, the full runtime reservations and the handoff state. The Linux layout audit also requires the 5004 candidate compatible string when checking against a 5004 dump.
+
+```bash
+python3 native/rk3308/inspect-original-boot.py --pvcr5004-dump /path/to/5004.img
+python3 native/rk3308/audit-stage1-memory.py --pvcr5004-dump /path/to/5004.img
+```
+
+Set `POLARIS_PVCR5004_DUMP` for the local Stage1 and SPL build scripts to include their respective 5004 memory and placement reports. Keep the RAW local. The guarded Stage1 Rockchip driver now rejects raw, hardware-ECC and OOB writes at their callback entry points and keeps the controller's write-protect bit in its protected state during initialization and chip selection. Physical protection and read/ECC operation still require validation on the board.

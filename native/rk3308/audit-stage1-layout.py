@@ -99,6 +99,8 @@ def review(layout,image,dtb,initrd,original):
     if original is None:
         errors.append("Original validated boot evidence missing")
     else:
+        if original.get("model")=="5004" and "polaris,pvcr5004-unqualified" not in dtb.get("compatible",[]):
+            errors.append("Candidate DTB does not declare the PVCR 5004 profile")
         for r in original["observed_firmware_ranges"]:
             role="uboot" if r["name"].startswith("U-Boot") else "bl31" if r["name"].startswith("BL31") else "other"
             if not covered(r,[x for x in reserved if x["name"]==role]):
@@ -123,7 +125,9 @@ def dtb_info(blob):
     for key in ("linux,initrd-start","linux,initrd-end"):
         raw=chosen.get(key,b"")
         if len(raw) in (4,8):initrd.append(int.from_bytes(raw,"big"))
+    compatible=nodes["/"].get("compatible",b"")
     return dict(bytes=len(blob),sha256=hashlib.sha256(blob).hexdigest(),
+                compatible=PORT["strings"](compatible) if compatible else [],
                 banks=banks,reserved=reserved,unresolved=unresolved,initrd=initrd)
 
 def selftest():
@@ -149,6 +153,9 @@ def selftest():
     assert not review(layout,image,dict(dtb,reserved=[]),initrd,original)["static_checks_passed"]
     assert not review(layout,image,dict(dtb,initrd=[]),initrd,original)["static_checks_passed"]
     assert not review(layout,image,dtb,initrd,None)["static_checks_passed"]
+    pvcr5004=dict(original,model="5004")
+    assert not review(layout,image,dict(dtb,compatible=["polaris,pvcr5001-unqualified"]),initrd,pvcr5004)["static_checks_passed"]
+    assert review(layout,image,dict(dtb,compatible=["polaris,pvcr5004-unqualified"]),initrd,pvcr5004)["static_checks_passed"]
     bad=copy.deepcopy(layout);bad["banks"].append(dict(start=64*MIB,bytes=64*MIB))
     assert not review(bad,image,dtb,initrd,original)["static_checks_passed"]
     assert covered(region("test",0,8192),[region("x",0,4096),region("y",4096,4096)])
@@ -160,7 +167,9 @@ def main():
     p.add_argument("--image",type=Path)
     p.add_argument("--dtb",type=Path)
     p.add_argument("--initramfs",type=Path)
-    p.add_argument("--original-archive",type=Path)
+    source=p.add_mutually_exclusive_group()
+    source.add_argument("--original-archive",type=Path)
+    source.add_argument("--pvcr5004-dump",type=Path)
     p.add_argument("--self-test",action="store_true")
     a=p.parse_args()
     if a.self_test:selftest();return
@@ -170,9 +179,11 @@ def main():
     need(packed[:2]==b"\x1f\x8b","Expected gzip initramfs")
     initrd=dict(bytes=len(packed),sha256=hashlib.sha256(packed).hexdigest())
     dtb=dtb_info(read(a.dtb,2*MIB)) if a.dtb else None
-    original=MEM["inspect"](PORT["archive"](a.original_archive),MEM["OLD"]["inspect"](a.original_archive)) if a.original_archive else None
+    original=MEM["original_memory"](a.original_archive,a.pvcr5004_dump)
     result=dict(schema=1,state="offline-layout-review-only",image=image,initramfs=initrd,
                 dtb=dict(bytes=dtb["bytes"],sha256=dtb["sha256"]) if dtb else None,
+                original_board=dict(model=original["model"],dtb_sha256=original["original_dtb_sha256"],
+                                    dump_sha256=original["source_dump_sha256"]) if original else None,
                 static_checks_passed=False,boot_allowed=False,hardware_qualified=False,
                 errors=["No candidate layout or DTB supplied"])
     if a.layout:

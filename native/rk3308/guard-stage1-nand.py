@@ -8,6 +8,14 @@ def once(text, old, new):
         raise ValueError("unexpected kernel source: " + old[:100])
     return text.replace(old, new, 1)
 
+def reject_write_callback(text, name):
+    head = "static int " + name + "("
+    if text.count(head) != 1:
+        raise ValueError("unexpected kernel write callback: " + name)
+    start = text.index("\n{", text.index(head))
+    end = text.index("\n}", start)
+    return text[:start] + "\n{\n\treturn -EROFS;" + text[end:]
+
 def guard(text):
     text = once(text, "chip->bbt_options = NAND_BBT_USE_FLASH | NAND_BBT_NO_OOB;",
                 "/* POLARIS: RAM-only bad-block table. */\n\tchip->bbt_options = 0;")
@@ -34,21 +42,14 @@ def guard(text):
 \t}
 \tif (!check_only)
 \t\trk_nfc_select_chip(chip, op->cs);""")
-    # Keep upstream implementations compiled but ensure callbacks cannot
-    # issue DMA/program transfers, even if they ignore exec_op errors.
-    text = once(text, "\tchip->ecc.write_page_raw = rk_nfc_write_page_raw;",
-                "\tchip->ecc.write_page_raw = rk_nfc_write_page_raw;")
-    for name in ("rk_nfc_write_page_raw", "rk_nfc_write_page_hwecc"):
-        start = text.index("static int " + name + "(")
-        body = text.index("{", start)
-        # Preserve declaration placement and use an unconditional return
-        # immediately before the first executable line of each function.
-        anchor = ("\tpages_per_blk = mtd->erasesize / mtd->writesize;" if name.endswith("_raw")
-                  else "\tnand_prog_page_begin_op(chip, page, 0, NULL, 0);")
-        end = text.index("\n}", body)
-        block = text[body:end]
-        block = once(block, anchor, "\t/* POLARIS compile-only write guard. */\n\treturn -EROFS;\n\n" + anchor)
-        text = text[:body] + block + text[end:]
+    # Reject page and OOB writes at their entry points before any DMA or data
+    # is submitted, even if the NAND core bypasses the MTD master flags.
+    for kind in ("page_raw", "page_hwecc", "oob"):
+        text = reject_write_callback(text, "rk_nfc_write_" + kind)
+    text = once(text, "\t/* Disable flash wp. */\n\twritel(FMCTL_WP, nfc->regs + NFC_FMCTL);",
+                "\t/* Keep NAND write protection asserted. */\n\twritel(0, nfc->regs + NFC_FMCTL);")
+    for anchor in ("\t\tval &= ~FMCTL_CE_SEL_M;", "\n\tval &= ~FMCTL_CE_SEL_M;"):
+        text = once(text, anchor, anchor.replace("~FMCTL_CE_SEL_M", "~(FMCTL_CE_SEL_M | FMCTL_WP)"))
     text = once(text, "\tret = mtd_device_register(mtd, NULL, 0);",
                 "\t/* Do not expose a writable MTD master. */\n\tmtd->flags &= ~MTD_WRITEABLE;\n\tret = mtd_device_register(mtd, NULL, 0);")
     return text

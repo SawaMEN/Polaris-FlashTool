@@ -63,6 +63,10 @@ python3 "$here/audit-stage1-bindings.py" --model 5004 --dtb "$work/pvcr5004-cand
 cat "$out/board-5004-bindings-evidence.json"
 python3 "$here/audit-stage1-memory.py" "${board_args[@]}" > "$out/board-memory-evidence.json"
 cat "$out/board-memory-evidence.json"
+if ((${#board5004_args[@]})); then
+  python3 "$here/audit-stage1-memory.py" "${board5004_args[@]}" > "$out/board-5004-memory-evidence.json"
+  cat "$out/board-5004-memory-evidence.json"
+fi
 make -C "$src" O="$build" -j"$(nproc)" Image
 install -m 0644 "$build/arch/arm64/boot/Image" "$out/Image-rk3308-COMPILE-ONLY"
 python3 "$here/audit-stage1-ddr.py" --image "$out/Image-rk3308-COMPILE-ONLY" > "$out/board-ddr-image-evidence.json"

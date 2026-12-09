@@ -137,12 +137,17 @@ cat "$out/pvcr5001-spl-evidence.json"
 # Inspect the actual reference linker footprint and fixed PPB1 DMA BSS object.
 python3 "$here/audit-spl-placement.py" --self-test
 aarch64-linux-gnu-nm -n -S --defined-only "$usbbuild/spl/u-boot-spl" > "$work/dwc2-sized-symbols.txt"
-python3 "$here/audit-spl-placement.py" --elf "$usbbuild/spl/u-boot-spl" \
-    --symbols "$work/dwc2-sized-symbols.txt" --config "$usbbuild/.config" \
-    --dtb "$usbbuild/spl/u-boot-spl.dtb" \
-    --gd-offsets "$usbbuild/include/generated/generic-asm-offsets.h" \
-    "${original_args[@]}" > "$out/spl-placement-evidence.json"
+placement_args=(--elf "$usbbuild/spl/u-boot-spl"
+    --symbols "$work/dwc2-sized-symbols.txt" --config "$usbbuild/.config"
+    --dtb "$usbbuild/spl/u-boot-spl.dtb"
+    --gd-offsets "$usbbuild/include/generated/generic-asm-offsets.h")
+python3 "$here/audit-spl-placement.py" "${placement_args[@]}" "${original_args[@]}" > "$out/spl-placement-evidence.json"
 cat "$out/spl-placement-evidence.json"
+if [[ -n "${POLARIS_PVCR5004_DUMP:-}" ]]; then
+    python3 "$here/audit-spl-placement.py" "${placement_args[@]}" --pvcr5004-dump "$POLARIS_PVCR5004_DUMP" \
+        > "$out/pvcr5004-spl-placement-evidence.json"
+    cat "$out/pvcr5004-spl-placement-evidence.json"
+fi
 
 # Extract diagnostic strings from hash/CRC-checked vendor DDR stages, no execution.
 python3 "$here/inspect-ddr-diagnostics.py" --self-test

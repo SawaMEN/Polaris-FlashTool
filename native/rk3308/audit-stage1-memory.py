@@ -9,6 +9,7 @@ import runpy
 PORT=runpy.run_path(str(Path(__file__).with_name("compare-board-dt.py")))
 OLD=PORT["OLD"]
 EXPECTED="3d488000f0d529e481468e591c1dd5fe648b57b6511fb7faecdba4c4aee92277"
+BOARD_DTB_SHA={"5001":EXPECTED,"5004":OLD["PVCR5004_DTB_SHA"]}
 
 def region(name,start,size):
     if type(start) is not int or type(size) is not int or start<0 or size<=0 or start+size>2**64:
@@ -23,7 +24,8 @@ def contains(a,b):
 
 def inspect(blob,boot):
     digest=hashlib.sha256(blob).hexdigest()
-    if digest!=EXPECTED or boot["board"]["sha256"]!=digest:
+    model=boot.get("model","5001")
+    if digest!=BOARD_DTB_SHA.get(model) or boot["board"]["sha256"]!=digest:
         raise ValueError("Unexpected original board digest")
     _,nodes=PORT["FDT"]["nodes"](blob)
     dt=PORT["summarize"](blob)
@@ -45,7 +47,8 @@ def inspect(blob,boot):
     ddr_sram=region("upstream DDR/suspend SRAM reservation",0xfff80000,0x8000)
     vad_sram=region("upstream VAD SRAM reservation",0xfff88000,0x38000)
     overlaps=[dict(a=a["name"],b=b["name"]) for i,a in enumerate(components) for b in components[i+1:] if overlap(a,b)]
-    return dict(schema=1,state="original-memory-evidence-only",original_dtb_sha256=digest,
+    return dict(schema=1,state="original-memory-evidence-only",model=model,original_dtb_sha256=digest,
+                source_dump_sha256=boot.get("source_dump_sha256"),
                 declared_dram=active_memory,declared_dram_bytes=sum(x["bytes"] for x in active_memory),
                 declared_dram_known=bool(active_memory),physical_dram_verified=False,
                 fdt_reservations=reserved,unresolved_reservations=unresolved,
@@ -65,6 +68,16 @@ def inspect(blob,boot):
                 boot_allowed=False,hardware_qualified=False,
                 note="No memory capacity inferred from missing DT nodes. Payload sizes are not complete runtime footprints. No load plan emitted.")
 
+def original_memory(archive=None,pvcr5004_dump=None):
+    if archive and pvcr5004_dump:
+        raise ValueError("Select exactly one original board source")
+    if pvcr5004_dump:
+        boot,dtb=OLD["inspect5004"](pvcr5004_dump)
+        return inspect(dtb,boot)
+    if archive:
+        return inspect(PORT["archive"](archive),OLD["inspect"](archive))
+    return None
+
 def selftest():
     a=region("a",0x1000,0x1000)
     assert not overlap(a,region("adjacent",0x2000,1))
@@ -79,16 +92,17 @@ def selftest():
 
 def main():
     p=argparse.ArgumentParser()
-    p.add_argument("--original-archive",type=Path)
+    source=p.add_mutually_exclusive_group()
+    source.add_argument("--original-archive",type=Path)
+    source.add_argument("--pvcr5004-dump",type=Path)
     p.add_argument("--self-test",action="store_true")
     args=p.parse_args()
     if args.self_test:
         selftest()
         return
-    if not args.original_archive:
+    result=original_memory(args.original_archive,args.pvcr5004_dump)
+    if result is None:
         result=dict(schema=1,state="original-archive-not-provided",boot_allowed=False,hardware_qualified=False)
-    else:
-        result=inspect(PORT["archive"](args.original_archive),OLD["inspect"](args.original_archive))
     print(json.dumps(result,indent=2))
 
 if __name__=="__main__":
