@@ -232,6 +232,7 @@ internal sealed partial class MainWindow : Form
         if(backupList!=null)backupList.Enabled=v;
         if(pluginList!=null)pluginList.Enabled=v;
         foreach(var b in navigation)b.Enabled=v;
+        specialistMode.Enabled=v;
         capacity.ReadOnly=true;
         if(v)RefreshActionState();
     }

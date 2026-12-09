@@ -297,6 +297,7 @@ internal sealed partial class MainWindow
     void ShowPage(int index)
     {
         if(index<0||index>=pages.Count)throw new ArgumentOutOfRangeException(nameof(index));
+        if(!IsSpecialist&&!SimplePage(index))index=0;
         pageIndex=index;
         pageHost.SuspendLayout();
         try
@@ -358,7 +359,8 @@ internal sealed partial class MainWindow
             loadedRamChoice!=null&&loadedRamNode==nodeSnapshot?"Активный Loader: "+loadedRamChoice.Label:
             CliBootState.CanRead(usbMode,cliUsbPlugCandidate)?"Активный Loader: уже запущен, версия не определена":
             "Активный Loader: не подтверждён";
-        if(connectedTasks!=null)connectedTasks.Visible=canOperate;
+        if(connectedTasks!=null)connectedTasks.Visible=IsSpecialist&&canOperate;
+        RefreshSimpleState(model);
         if(nativeResearchAction!=null)nativeResearchAction.Enabled=!busy&&driverReady&&activeBackend is (ReadBackend.WinUsb or ReadBackend.LibUsb);
         modelDetection.Text=modelSelected?"Модель: "+model:"Модель: выберите по наклейке, если USB не сообщает название.";
         if(modelSelected&&autoDetectedModel==model)modelDetection.Text+=" (по имени USB, проверьте наклейку)";
@@ -472,7 +474,7 @@ internal sealed partial class MainWindow
             connection.ForeColor=usbState==RecoveryHints.UsbState.Ready?Color.FromArgb(20,117,84):Muted;
             // Auto mode keeps a working supported driver; if absent, bind
             // verified Rockusb once per attached device. No retry loop or NAND write.
-            if(automaticConnection.Checked&&!PauseAutomaticForDonor(pageIndex,modelSelect.SelectedItem as string)&&RequestedDriver==null&&nodes.Count==1&&
+            if(IsSpecialist&&automaticConnection.Checked&&!PauseAutomaticForDonor(pageIndex,modelSelect.SelectedItem as string)&&RequestedDriver==null&&nodes.Count==1&&
                 usbState is (RecoveryHints.UsbState.DriverMissing or RecoveryHints.UsbState.Unsupported)&&
                 autoDriverAttemptedInstance!=nodes[0].Instance&&!cliQuarantined&&!readStopRequested)
             {
@@ -489,7 +491,7 @@ internal sealed partial class MainWindow
                 catch(Exception e){lastAdvice="Автоматическая установка остановлена. Выберите драйвер и нажмите «Подключить / применить».";Append("Драйвер: "+e.Message+"\r\n");SetOutcome(lastAdvice);}
                 finally{busy=false;operationProgress.Visible=false;EnableInputs(true);}
             }
-            if(automaticConnection.Checked&&!PauseAutomaticForDonor(pageIndex,modelSelect.SelectedItem as string)&&!connectionReady&&modelSelect.SelectedItem is string&&
+            if(IsSpecialist&&automaticConnection.Checked&&!PauseAutomaticForDonor(pageIndex,modelSelect.SelectedItem as string)&&!connectionReady&&modelSelect.SelectedItem is string&&
                 usbState==RecoveryHints.UsbState.Ready&&autoProbedNode!=key&&!cliQuarantined&&!readStopRequested&&
                 (RequestedDriver==null||RequestedDriver.Equals(activeDriverService,StringComparison.OrdinalIgnoreCase)))
             {
@@ -903,6 +905,7 @@ internal sealed partial class MainWindow
         sidebar.Controls.Add(brand,0,0);
         var navList=new FlowLayoutPanel{Dock=DockStyle.Fill,FlowDirection=FlowDirection.TopDown,WrapContents=false,AutoScroll=true,Margin=new Padding(0)};
         for(int i=0;i<SectionNames.Length;i++)navList.Controls.Add(SidebarButton(i));
+        navList.Controls.Add(specialistMode);
         sidebar.Controls.Add(navList,0,1);
         sidebar.Controls.Add(TextLabel("RK3308  /  v"+typeof(MainWindow).Assembly.GetName().Version?.ToString(3),9,false,Color.FromArgb(148,167,190)),0,2);
         shell.Controls.Add(sidebar,0,0);
@@ -978,6 +981,8 @@ internal sealed partial class MainWindow
 
         BuildTools();
         foreach(var page in pages.Skip(1))CompactActionRows(page);
+        BuildSimplePages();
+        automaticConnection.Checked=false;automaticDiagnostic.Checked=false;
         automaticConnection.CheckedChanged+=(_,_)=>{if(automaticConnection.Checked){autoProbedNode=null;readStopRequested=false;}};
         driverSelect.SelectedIndexChanged+=(_,_)=>{if(!uiReady)return;RefreshActionState();SetOutcome("Выбор драйвера изменён. Нажмите «Подключить / применить».");};
         // No redundant arbitrary image input: writes use reviewed packages only.
@@ -1009,8 +1014,8 @@ internal sealed partial class MainWindow
         FormClosed+=(_,_)=>{usbTimer.Stop();usbTimer.Dispose();};
         DiscoverForumLoader();UpdateLoaderStatus();
         uiReady=true;RefreshActionState();ShowPage(0);ShowJournal(false);
-        Append("Подключите один RK3308. Драйвер и временный Loader выбираются автоматически; ручное управление на главной. NAND автоматически не записывается.\r\n");
-        Append("PVCR 5004: USB определяется автоматически, но драйвер и Loader подготавливаются только после выбора мастера на главной. Не используйте обычное подключение для нативной проверки. Для 5001 сохранён проверенный исходник 2.11.143. Старые Loader не перебираются автоматически.\r\n");
+        Append("Выберите модель и задачу. Мастера сами готовят подключение; NAND без отдельного подтверждения не записывается. Исследовательские инструменты скрыты.\r\n");
+        Append("PVCR 5004: прямое чтение через модифицированный OEM; известный ремонт boot/home. PVCR 5001: сохранён проверенный донорский сценарий. Другие модели — по квалифицированному пакету.\r\n");
     }
     internal void VerifyConstructedUi()
     {
@@ -1045,7 +1050,7 @@ internal sealed partial class MainWindow
         var node=new WindowsUsbDevice("test","RK3308","WinUSB","test","1","test.inf",8,null);
         if(ChooseDriver(node,null)!="WinUSB"||ChooseDriver(node,"Rockusb")!="Rockusb"||
             ChooseDriver(node with{Service="unknown"},null)!="Rockusb"||window.taskSelectors.Count==0||
-            !window.automaticConnection.Checked||!window.automaticDiagnostic.Checked||window.driverSelect.SelectedIndex!=0)
+            window.automaticConnection.Checked||window.automaticDiagnostic.Checked||window.driverSelect.SelectedIndex!=0)
             throw new Exception("Automatic connection defaults");
         if(window.modelSelect.SelectedIndex!=-1||window.loaderSelect.SelectedIndex!=-1||window.recoveryButtons.Any(b=>b.Enabled)||window.deviceButtons.Keys.Any(b=>b.Enabled)||window.connectAction!.Enabled||window.comLogAction!.Enabled)
             throw new Exception("Unsafe defaults.");
@@ -1061,10 +1066,19 @@ internal sealed partial class MainWindow
             window.DrawToBitmap(bitmap,new Rectangle(Point.Empty,bitmap.Size));
             bitmap.Save(Path.Combine(screenshots,name+".png"),System.Drawing.Imaging.ImageFormat.Png);
         }
+        if(window.IsSpecialist||window.driverSelect.Visible||window.loaderSelect.Visible||window.navigation.Where((b,i)=>!SimplePage(i)).Any(b=>b.Visible)||
+            window.simpleScan==null||!window.simpleScan.Visible||window.simpleScan.Enabled)
+            throw new Exception("Simplified default workspace");
+        window.modelSelect.SelectedItem="PVCR 5004";window.RefreshActionState();Application.DoEvents();
+        if(!window.simpleScan.Enabled||window.simpleRestore?.Enabled!=true||window.simpleBackup?.Enabled!=true)
+            throw new Exception("Simple wizard requires USB before starting");
+        Snapshot("00-simple-overview");
+        window.modelSelect.SelectedIndex=-1;
+        window.specialistMode.Checked=true;Application.DoEvents();
         if(!window.driverSelect.Visible||!window.loaderSelect.Visible||!window.automaticConnection.Visible||
             !window.actualDriver.Visible||!window.actualLoader.Visible||window.connectedTasks!.Visible)
             throw new Exception("Overview disconnected layout");
-        Snapshot("00-overview-disconnected");
+        Snapshot("00-specialist-overview-disconnected");
         window.automaticConnection.Checked=false;
         window.driverSelect.SelectedIndex=2;
         if(window.RequestedDriver!=StagedUsbDriver.Services[1])throw new Exception("Manual driver selection");
@@ -1137,7 +1151,7 @@ internal sealed partial class MainWindow
            window.deviceButtons.Where(x=>x.Value==ReadBackend.RockchipCli).Any(x=>x.Key.Enabled)||window.recoveryButtons.Any(b=>b.Enabled))
             throw new Exception("Device/transport/recovery gating.");
         window.EnableInputs(false);
-        if(window.buttons.Any(b=>b.Enabled)||window.navigation.Any(b=>b.Enabled)||window.modelSelect.Enabled||window.loaderSelect.Enabled||window.confirmed.Enabled||window.prepareAction!.Enabled||
+        if(window.buttons.Any(b=>b.Enabled)||window.navigation.Any(b=>b.Enabled)||window.specialistMode.Enabled||window.modelSelect.Enabled||window.loaderSelect.Enabled||window.confirmed.Enabled||window.prepareAction!.Enabled||
             window.driverSelect.Enabled||window.automaticConnection.Enabled||window.automaticDiagnostic.Enabled||window.taskSelectors.Any(x=>x.Enabled))
             throw new Exception("Busy operation input guard.");
         window.EnableInputs(true);

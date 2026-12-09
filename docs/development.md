@@ -41,3 +41,6 @@
 Сохранять независимые проверки SHA-256, границ и идентичности USB-цели. По умолчанию чтение, явное согласие для экспериментальных действий. Не заменять оригиналы или выдавать исследовательские файлы за восстановительные. Оригинальные дампы владельцев и секреты остаются локально.
 
 Подробные исторические отчёты: [снимок документации](https://github.com/SawaMEN/Polaris-FlashTool/tree/b31e693f1c976ba716e80ee95a2d9f6f2e257aed/docs).
+
+## Dev 0.46.0 — task-first workspace
+Default UI exposes three guided tasks and four pages. Specialist mode preserves old guarded functions and enables old background preparation only explicitly. Added new read-only current-state OEM capture for qualified 5004 layout; direct cold RAM transfer, exact candidate and profile, two GPT, OEM Parameter, two full reads, then partition health summary. No new flash authority; original 5004 repair source checks and 5001 donor safety policy retained. Hardware testing of the new workflow pending; 2026-12-09 operational recovery remains the validated prior workflow. UI self-test extended for simplified mode and specialist transition.

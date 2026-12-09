@@ -7,6 +7,7 @@ internal sealed partial class MainWindow
         var report=await Task.Run(()=>PartitionHealth.Scan(path,model,()=>readStopRequested,s=>Append(s+"\r\n")));
         string destination=Path.Combine(ReportsRoot(),"partition-health-"+Guid.NewGuid().ToString("N")+".json");
         File.WriteAllText(destination,JsonSerializer.Serialize(report,new JsonSerializerOptions{WriteIndented=true,Converters={new System.Text.Json.Serialization.JsonStringEnumConverter()}}));
+        DisplayPartitionHealth(report);
         Append(report.Summary()+"\r\nОтчёт: "+destination+"\r\n");ShowJournal(true);
         return report;
     }
