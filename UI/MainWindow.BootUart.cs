@@ -1,7 +1,4 @@
 using System.Diagnostics;
-using System.Security.Cryptography;
-using System.Text;
-using System.Text.Json;
 using Microsoft.Win32;
 
 namespace PolarisFlashTool;
@@ -36,6 +33,8 @@ internal sealed partial class MainWindow
         stopRead.Visible=true;stopRead.Enabled=true;
         const int seconds=90,maxBytes=16*1024*1024;
         string state="not-started";
+        uint receiveErrors=0;
+        int statusChecks=0,failedStatusChecks=0;
         try
         {
             await Task.Run(()=>{
@@ -52,8 +51,10 @@ internal sealed partial class MainWindow
                         uart.BeginRequest();
                         int n=uart.Read(buffer,0,(int)Math.Min(buffer.Length,maxBytes-output.Length));
                         if(n>0)output.Write(buffer,0,n);
+                        if(uart.ReadBootReceiveErrors() is uint errors){receiveErrors|=errors;statusChecks++;}
+                        else failedStatusChecks++;
                         uint elapsed=(uint)Math.Min(seconds,timer.Elapsed.TotalSeconds);
-                        if(elapsed!=previous){ReportRead(elapsed,seconds,"сек. UART");previous=elapsed;output.Flush(true);}
+                        if(elapsed!=previous){ReportRead(elapsed,seconds,"сек. UART");previous=elapsed;}
                     }
                     state=readStopRequested?"stopped-by-operator":output.Length>=maxBytes?"size-limit":"time-limit";
                 }
@@ -67,13 +68,20 @@ internal sealed partial class MainWindow
             stopRead.Enabled=false;stopRead.Visible=false;
             if(File.Exists(raw))
             {
-                byte[] data=await File.ReadAllBytesAsync(raw);
-                File.WriteAllText(logPath,Encoding.UTF8.GetString(data),new UTF8Encoding(false));
-                File.WriteAllText(dest+".json",JsonSerializer.Serialize(new{schema=1,baud=RuntimeCdcPort.BootBaud,
-                    mode="RX-only; operator-confirmed wiring; no commands",state,bytes=data.Length,sha256=Convert.ToHexString(SHA256.HashData(data)),
-                    physical_pinout_verified=false,scope="Local passive boot console. Logs may contain device identifiers; do not publish raw."},new JsonSerializerOptions{WriteIndented=true}));
-                Append("UART: "+state+"; байт "+data.Length+"; "+logPath+"\r\n");
-                SetOutcome(data.Length==0?"UART: данных нет. Проверьте порт, уровень, вывод TX и скорость. Это не доказательство неисправности SoC.":"Журнал UART сохранён. Проверьте его перед передачей; он может содержать индивидуальные данные.");
+                string reportPath=dest+".json";
+                Append("UART: "+state+"; исходная запись "+raw+"\r\n");
+                var report=await Task.Run(()=>{
+                    byte[] data=File.ReadAllBytes(raw);
+                    var result=BootUartReport.Analyze(data,state,new(receiveErrors,statusChecks,failedStatusChecks));
+                    File.WriteAllText(reportPath,result.Json);
+                    File.WriteAllText(logPath,result.Text);
+                    return result;
+                });
+                Append($"UART: {report.Bytes:N0} байт; {report.Stages.Summary()}. {report.Receive.Summary()}\r\n"+
+                    report.Sftl.Summary()+"\r\n"+"Отчёт UART: "+reportPath+"\r\n");
+                SetOutcome(report.Bytes==0?"UART: данных нет. Проверьте порт, уровень, вывод TX и скорость.":
+                    "UART: "+report.Stages.Summary()+". Отчёт сохранён.");
+                ShowJournal(true);
             }
         }
     }

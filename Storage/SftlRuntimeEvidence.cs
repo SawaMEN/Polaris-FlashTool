@@ -32,18 +32,26 @@ internal static class SftlRuntimeEvidence
     internal static Observation Parse(string path,byte[] bytes,Func<bool> cancelled)
     {
         if(!IsLog(path)||bytes.Length>FirmwareFileSystem.MaxFile)throw new InvalidDataException("SFTL log outside reviewed bounds.");
+        return ParseText(path==CurrentLog?"messages":"messages_last",Encoding.UTF8.GetString(bytes),cancelled);
+    }
+    internal static Observation ParseBootUart(string text)=>ParseText("boot-uart",text,()=>false);
+    internal static string KernelPayload(string line)
+    {
+        // Accept raw dmesg and the observed syslog prefix.
+        int kernel=line.IndexOf("kernel: ",StringComparison.Ordinal);
+        if(kernel>=0)line=line[(kernel+8)..];
+        return line[Prefix.Match(line).Length..].Trim();
+    }
+    static Observation ParseText(string slot,string text,Func<bool> cancelled)
+    {
         var versions=new SortedSet<string>(StringComparer.Ordinal);var ids=new SortedSet<string>(StringComparer.Ordinal);
         int vpc=0,vpc2=0,flush=0,gc=0,squash=0;
-        using var reader=new StringReader(Encoding.UTF8.GetString(bytes));
+        using var reader=new StringReader(text);
         while(reader.ReadLine() is string line)
         {
             if(cancelled())throw new OperationCanceledException();
             if(line.Length>512)continue;
-            // Accept raw dmesg and the observed syslog prefix: only a
-            // kernel payload marker or an exact anchored diagnostic token.
-            int kernel=line.IndexOf("kernel: ",StringComparison.Ordinal);
-            if(kernel>=0)line=line[(kernel+8)..];
-            line=line[Prefix.Match(line).Length..].Trim();
+            line=KernelPayload(line);
             var ver=Version.Match(line);
             if(ver.Success&&versions.Count<16)versions.Add(ver.Groups[1].Value);
             var id=Id.Match(line);
@@ -53,7 +61,7 @@ internal static class SftlRuntimeEvidence
             if(line.StartsWith("FtlGcMarkBadPhyBlk ",StringComparison.Ordinal))gc++;
             if(line.StartsWith("SQUASHFS error: zlib decompression failed",StringComparison.Ordinal))squash++;
         }
-        return new(path==CurrentLog?"messages":"messages_last",versions.ToArray(),ids.ToArray(),vpc,vpc2,flush,gc,squash);
+        return new(slot,versions.ToArray(),ids.ToArray(),vpc,vpc2,flush,gc,squash);
     }
     internal static void SelfTest()
     {
