@@ -1,21 +1,26 @@
 namespace PolarisFlashTool;
 internal sealed partial class MainWindow
 {
-    // Continuation of the exact 5004 investigation, only from raw MaskROM.
+    // Continuation of the exact 5004 investigation from raw MaskROM or a
+    // separately consented resident USB plug after the documented v2 stop.
     // Prior reports select a read-only task, never authorize writes or replace
     // fresh identity checks. No stock Loader transfer or reconnect required.
     async Task<bool> TryFast5004Continuation(string initialNode,ReadBackend backend)
     {
         if(SelectedModel()!="PVCR 5004"||backend!=ReadBackend.RockchipCli||
             !automaticConnection.Checked||!automaticDiagnostic.Checked||!autoLoaderSelect.Checked||
-            usbMode!="MaskROM"||cliUsbPlugCandidate||cliQuarantined||ramRepairWriteLock||
+            usbMode!="MaskROM"||cliQuarantined||ramRepairWriteLock||
             donorWriteAttempted||readLimitExperiment!=null||readStopRequested)return false;
+        bool resident=cliUsbPlugCandidate;
         string root=AutomaticBackupRoot();
         string? attempt=await Task.Run(()=>Pvcr5004AlignedReview.PreviousAttempt(root));
         if(attempt==null||!Pvcr5004AlignedReview.IsLegacyHomeMismatch(await File.ReadAllTextAsync(attempt)))return false;
         string? previousMatrix=await Task.Run(()=>Pvcr5004AlignedReview.PreviousMatrix(root));
-        bool retryLegacy=previousMatrix!=null&&Pvcr5004FastProfile.IsLegacyProfileStop(await File.ReadAllTextAsync(previousMatrix));
-        if(previousMatrix!=null&&!retryLegacy)return false;
+        string previous=previousMatrix==null?"":await File.ReadAllTextAsync(previousMatrix);
+        bool retryLegacy=Pvcr5004FastProfile.IsLegacyProfileStop(previous);
+        bool retryV2=Pvcr5004FastProfile.IsV2ChipInfoStop(previous);
+        if(previousMatrix!=null&&!retryLegacy&&!retryV2)return false;
+        if(resident&&(!retryV2||location!="212"))return false;
         var prior=await Task.Run(()=>Pvcr5004RepairReview.PriorProbeState(root));
         if(!prior.PatchedComplete||!prior.OemAttempted||
             await Task.Run(()=>Pvcr5004OemReport.Latest(root).Result)!=Pvcr5004OemReport.State.Padding||
@@ -24,10 +29,11 @@ internal sealed partial class MainWindow
         if(dump==null)return false;
         var service=await FindLocalServiceFirmware("PVCR 5004");
         if(service==null)return false;
-        if(!Ask((retryLegacy?"Предыдущая ускоренная проверка завершилась до чтения из-за сравнения профиля. Разрешить одну новую диагностическую попытку? ":"")+"Продолжить ускоренную диагностику именно ранее исследованного PVCR 5004? "+
-            "Программа пропустит повторную загрузку 2.11.143, сразу передаст проверенный OEM Loader в RAM и выполнит все оставшиеся проверки чтения. "+
-            "Подтвердите, что это та же плата, полностью обесточенная перед текущим входом в MaskROM. "+
-            "Запись NAND, стирание и автоматический перезапуск запрещены.")){SetOutcome("Ускоренная диагностика отменена.");return true;}
+        string question=resident?
+            "Продолжить чтение без переподключения и без загрузки Loader? Подтвердите, что это тот же PVCR 5004, который оставался подключённым и под питанием после предыдущей ошибки. Происхождение работающего Loader не может быть повторно подтверждено; разрешается только чтение после новых проверок.":
+            "Продолжить ускоренную диагностику именно ранее исследованного PVCR 5004? Подтвердите ту же плату и холодный вход в MaskROM. Программа сразу передаст OEM Loader в RAM.";
+        if(!Ask((retryLegacy||retryV2?"Предыдущий тест остановился до чтения. Разрешить одну новую диагностическую попытку? ":"")+question+
+            " Запись NAND, стирание и автоматический перезапуск запрещены.")){SetOutcome("Ускоренная диагностика отменена.");return true;}
         automaticConnection.Checked=false;
         string dir=Path.Combine(root,"PVCR-5004-read-limit-experiment-"+Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(dir);
@@ -44,8 +50,8 @@ internal sealed partial class MainWindow
         try
         {
             var candidate=await Task.Run(()=>OemReadLimitCandidate.Build(service));
-            Log("EXPERIMENTAL READ ONLY; operator-selected model PVCR 5004; candidate SHA256 "+candidate.Sha256+"; source=OEM home matrix; fast continuation v2; current NAND contents, not original pre-flash firmware.");
-            Log("FAST CONTINUATION: previous stock, OEM and aligned results select next task only. One RAM transfer; no write authority.");
+            Log("EXPERIMENTAL READ ONLY; operator-selected model PVCR 5004; candidate SHA256 "+candidate.Sha256+"; source=OEM home matrix; fast continuation v3; current NAND contents, not original pre-flash firmware.");
+            Log("FAST CONTINUATION: previous reports select next task only; "+(resident?"resident USB plug, loader provenance unverified, zero RAM transfers":"one RAM transfer")+"; no write authority.");
             Progress(0,"Проверка локального дампа");
             Log(await Task.Run(()=>Pvcr5004RepairReview.Build(dump,service,Path.Combine(dir,"offline-review"),()=>readStopRequested)));
             using(var f=new FileStream(file,FileMode.CreateNew,FileAccess.Write,FileShare.None))
@@ -55,11 +61,19 @@ internal sealed partial class MainWindow
             if(fresh.Count!=1||NodeKey(fresh)!=initialNode||ReadTransportSelector.Select(fresh)!=ReadBackend.RockchipCli)
                 throw new IOException("USB-устройство изменилось до передачи.");
             await Identify();
-            if(usbMode!="MaskROM"||cliUsbPlugCandidate||location==null)
-                throw new IOException("Нужен исходный MaskROM без работающего USB plug.");
+            if(usbMode!="MaskROM"||cliUsbPlugCandidate!=resident||location==null||resident&&location!="212")
+                throw new IOException("USB-режим или LocationID изменились до продолжения.");
             string loc=location;
             ReadTransportSelector.CheckNode(fresh[0],await Task.Run(WindowsUsbInventory.ScanFast));
-            Progress(1,"Передача OEM Loader");
+            Progress(1,resident?"Продолжение с USB plug":"Передача OEM Loader");
+            if(resident)
+            {
+                if(readStopRequested)throw new OperationCanceledException();
+                ramRepairWriteLock=true;suspectMemory=true;autoRamAttempted=true;
+                readLimitExperiment=new ReadLimitExperimentPolicy(loc,"",residentReadOnly:true);
+                Log("RESIDENT READ START; NO NAND WRITE AUTHORITY; no db allowed; provenance unverified");
+            }
+            else
             using(var source=new FileStream(file,FileMode.Open,FileAccess.Read,FileShare.Read))
             {
                 if(!RamBootPlan.Read(source).Sha256.Equals(candidate.Sha256,StringComparison.OrdinalIgnoreCase))
@@ -77,7 +91,7 @@ internal sealed partial class MainWindow
             if(after.Count!=1||ReadTransportSelector.Select(after)!=ReadBackend.RockchipCli)
                 throw new IOException("Транспорт изменился.");
             await Identify();
-            if(location!=loc||!CliBootState.CanRead(usbMode,cliUsbPlugCandidate))
+            if(location!=loc||!CliBootState.CanRead(usbMode,cliUsbPlugCandidate)||resident&&(!cliUsbPlugCandidate||NodeKey(after)!=initialNode))
                 throw new IOException("USB plug / LocationID не подтверждены.");
             using var session=await OpenReadTransport(temp,ReadBackend.RockchipCli);
             var identity=await session.Identity();
@@ -86,7 +100,7 @@ internal sealed partial class MainWindow
             if(mismatch!=null)throw new IOException("OEM Flash profile rejected: "+mismatch);
             if(Convert.ToHexString(identity.Capabilities.Raw)!="2302000000000000"||
                 !identity.ChipInfo.Equals("38303333FFFFFFFFFFFFFFFFFFFFFFFF",StringComparison.OrdinalIgnoreCase))
-                Log("FAST PROFILE VARIANT: read-only candidate; exact low samples and stable live profile mandatory. No write permission.");
+                Log("FAST PROFILE VARIANT: RK3308 family response; full tail is diagnostic only; exact low samples and stable full live profile mandatory. No write permission.");
             async Task Check()
             {
                 if(readStopRequested)throw new OperationCanceledException();

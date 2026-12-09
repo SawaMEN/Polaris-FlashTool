@@ -685,10 +685,10 @@ internal sealed partial class MainWindow
         status.Text="Проверка режима и памяти…";
         if(!modeAlreadyDetected)await DetectUsbMode();
         else if(initialNode!=nodeSnapshot)throw new IOException("USB-устройство изменилось после проверки режима.");
+        if(expected==null&&!preferLibUsb&&(allowLoader||cliUsbPlugCandidate)&&await TryFast5004Continuation(initialNode,backend))return;
         if(usbMode=="MaskROM"&&!cliUsbPlugCandidate)
         {
             if(!allowLoader)throw new IOException("Устройство вернулось в MaskROM. Подключитесь заново.");
-            if(expected==null&&!preferLibUsb&&await TryFast5004Continuation(initialNode,backend))return;
             var selected=await PreflightAutomaticLoader();
             LoaderChoice? attemptedAutomaticLoader=autoLoaderSelect.Checked?selected.Choice:null;
             transferredChoice=selected.Choice;

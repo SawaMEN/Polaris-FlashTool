@@ -100,7 +100,11 @@ internal sealed partial class MainWindow
             if(allowWrite&&(!CliBootState.CanWrite(usbMode,cliUsbPlugCandidate)||!DeviceDiagnostic.HasFullAddressing(current)))throw new IOException("Режим записи или обязательные флаги не подтверждены.");
             if(!DeviceDiagnostic.CanRead(current))throw new IOException("Direct LBA не заявлен.");
             await CheckNode();
-            if(current.Location!=loc||(first!=null&&!DeviceDiagnostic.Same(first,current)))throw new IOException("USB-цель изменилась.");
+            if(current.Location!=loc||(first!=null&&!DeviceDiagnostic.Same(first,current)))
+            {
+                Append("USB identity mismatch. Previous:\r\n"+(first?.Summary()??loc)+"\r\nCurrent:\r\n"+current.Summary()+"\r\n");
+                throw new IOException("USB-цель или аппаратный профиль изменились в течение сеанса.");
+            }
             first=current;readsSinceIdentity=0;lastIdentity=Environment.TickCount64;identityCount++;return current;
         }
         async Task<byte[]> ReadRange(uint lba,uint sectors)

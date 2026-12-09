@@ -2,13 +2,13 @@ namespace PolarisFlashTool;
 
 // A single explicit DB followed only by read commands. A failed transfer
 // consumes the authorization just as a successful transfer does.
-internal sealed class ReadLimitExperimentPolicy(string location,string path)
+internal sealed class ReadLimitExperimentPolicy(string location,string path,bool residentReadOnly=false)
 {
     internal static bool SupportsModel(string model)=>model is "PVCR 5001" or "PVCR 5004";
     internal static bool ShouldOfferAutomatically(string? model,bool automaticConnection,bool automaticLoader,
         bool boundaryDetected,bool stockSession,bool exactIdentity,bool blocked)=>
         model=="PVCR 5004"&&automaticConnection&&automaticLoader&&boundaryDetected&&stockSession&&exactIdentity&&!blocked;
-    bool pending=true;
+    bool pending=!residentReadOnly;
     internal void Check(string[] args)
     {
         if(args.Length==1&&args[0]=="ld")return;
@@ -57,6 +57,13 @@ internal sealed class ReadLimitExperimentPolicy(string location,string path)
         policy.Check(["-s","212","rfi"]);policy.Check(["-s","212","rid"]);
         policy.Check(["-s","212","rci"]);policy.Check(["-s","212","rcb"]);
         policy.Check(["-s","212","rl","0","64","file"]);
+        var resident=new ReadLimitExperimentPolicy("212","",residentReadOnly:true);
+        resident.Check(["ld"]);resident.Check(["-s","212","rfi"]);resident.Check(["-s","212","rl","0","64","file"]);
+        foreach(var args in new[]{new[]{"-s","212","db",""},new[]{"-s","212","wl","0","file"},new[]{"-s","212","rd"},new[]{"-s","213","rid"}})
+        {
+            bool refused=false;try{resident.Check(args);}catch(IOException){refused=true;}
+            if(!refused)throw new Exception("Resident read-only policy accepted mutation");
+        }
         byte[] empty=new byte[32768],data=new byte[32768];data[5]=1;
         VerifyUpper(empty,empty,[empty]);VerifyUpper(data,data,[empty]);
         void RejectSample(byte[] a,byte[] b,byte[][] old)
