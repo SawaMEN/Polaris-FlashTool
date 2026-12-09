@@ -71,6 +71,7 @@ internal sealed partial class MainWindow
         Item("Проверить сохранённый дамп",AnalyzePartitionHealth,true);
         Item("Открыть папку резервных копий",OpenAutomaticBackups);
         Item("Открыть отчёты",OpenReportsFolder);
+        Item("Записать загрузочный журнал UART",CaptureBootUart);
         simpleMenu.Items.Add(new ToolStripSeparator());
         Item("Подготовить USB с заводской прошивкой",PrepareServiceFirmwareAutomatically,true);
         Item("Как подключить",ConnectionHelp);

@@ -1,0 +1,41 @@
+{
+  "schema": 1,
+  "date": "2026-12-09",
+  "uboot_sha256": "7a9330724e0b8f2e04001642a0877c309916ce6f7ba7e355510f54949747ac66",
+  "uboot_version": "2017.09 (Aug 07 2024 - 10:43:26 +0800)",
+  "both_copies_string_evidence": {
+    "sftl": "5.0.56 20210329",
+    "bootdelay": 0,
+    "baudrate": 1500000,
+    "command_strings": [
+      "bootm",
+      "booti",
+      "usb",
+      "tftpboot",
+      "rockusb"
+    ],
+    "raw_nand_command_string_found": false
+  },
+  "linux_memory_log": {
+    "original_messages": true,
+    "original_messages_last": true,
+    "relapse_messages": true,
+    "relapse_messages_last": true,
+    "total_kib": 522240,
+    "available_kib": 503268,
+    "reserved_kib": 18972,
+    "cma_reserved_kib": 0
+  },
+  "uart": {
+    "mmio": "ff0c0000",
+    "reg_shift": 2,
+    "reg_io_width": 4,
+    "baud_source": "original U-Boot defaults",
+    "physical_pad_verified": false,
+    "voltage_verified": false,
+    "live_capture_verified": false
+  },
+  "physical_dram_verified": false,
+  "boot_allowed": false,
+  "raw_private_data_included": false
+}

@@ -43,19 +43,28 @@ internal sealed class RuntimeCdcPort:Stream
     readonly SafeFileHandle handle;
     readonly Stopwatch clock=new();
     readonly Func<bool> cancelled;
-    internal RuntimeCdcPort(string port,Func<bool> cancelled)
+    readonly bool passiveBootLog;
+    internal const uint BootBaud=1500000;
+    internal RuntimeCdcPort(string port,Func<bool> cancelled,bool passiveBootLog=false)
     {
         if(!RuntimeUsbProfile.PortName(port))throw new IOException("Invalid COM name.");
-        this.cancelled=cancelled;
-        handle=CreateFileW(@"\\.\"+port,0xc0000000,0,IntPtr.Zero,3,0,IntPtr.Zero);
+        this.cancelled=cancelled;this.passiveBootLog=passiveBootLog;
+        handle=CreateFileW(@"\\.\"+port,passiveBootLog?0x80000000u:0xc0000000u,0,IntPtr.Zero,3,0,IntPtr.Zero);
         if(handle.IsInvalid){var e=Error("Open CDC port");handle.Dispose();throw e;}
         try
         {
             var d=new Dcb{Length=(uint)Marshal.SizeOf<Dcb>()};
             if(!GetCommState(handle,ref d))throw Error("GetCommState");
-            d.Baud=115200;d.Flags=0x1011;d.ByteSize=8;d.Parity=0;d.StopBits=0;
+            d.Baud=passiveBootLog?BootBaud:115200;d.Flags=passiveBootLog?1u:0x1011u;d.ByteSize=8;d.Parity=0;d.StopBits=0;
             if(!SetCommState(handle,ref d))throw Error("SetCommState");
-            var t=new Timeouts{ReadInterval=50,ReadConstant=2000,WriteConstant=2000};
+            if(passiveBootLog)
+            {
+                var actual=new Dcb{Length=(uint)Marshal.SizeOf<Dcb>()};
+                if(!GetCommState(handle,ref actual))throw Error("GetCommState after UART configuration");
+                if(actual.Baud!=BootBaud||actual.ByteSize!=8||actual.Parity!=0||actual.StopBits!=0||actual.Flags!=1)
+                    throw new IOException("UART driver did not confirm passive 1500000 8N1 with control lines disabled.");
+            }
+            var t=new Timeouts{ReadInterval=50,ReadConstant=passiveBootLog?250u:2000u,WriteConstant=2000};
             if(!SetCommTimeouts(handle,ref t))throw Error("SetCommTimeouts");
         }
         catch{handle.Dispose();throw;}
@@ -76,18 +85,19 @@ internal sealed class RuntimeCdcPort:Stream
         if(count==0)return 0;Check();
         byte[] chunk=new byte[Math.Min(count,16384)];
         if(!ReadFile(handle,chunk,(uint)chunk.Length,out uint got,IntPtr.Zero))throw Error("CDC read");
-        Check();if(got==0||got>chunk.Length)throw new IOException("CDC response timeout or invalid length.");
+        Check();if(got>chunk.Length||got==0&&!passiveBootLog)throw new IOException("CDC response timeout or invalid length.");
         chunk.AsSpan(0,(int)got).CopyTo(buffer.AsSpan(offset));return (int)got;
     }
     public override void Write(byte[] buffer,int offset,int count)
     {
         ArgumentNullException.ThrowIfNull(buffer);if(offset<0||count<0||offset>buffer.Length-count)throw new ArgumentOutOfRangeException();
+        if(passiveBootLog)throw new NotSupportedException("Passive boot UART does not transmit.");
         Check();if(count==0)return;byte[] data=buffer.AsSpan(offset,count).ToArray();
         if(!WriteFile(handle,data,(uint)data.Length,out uint sent,IntPtr.Zero))throw Error("CDC write");
         Check();if(sent!=data.Length)throw new IOException("Short CDC write.");
     }
     public override void Flush(){Check();}
-    public override bool CanRead=>true;public override bool CanWrite=>true;public override bool CanSeek=>false;
+    public override bool CanRead=>true;public override bool CanWrite=>!passiveBootLog;public override bool CanSeek=>false;
     public override long Length=>throw new NotSupportedException();
     public override long Position{get=>throw new NotSupportedException();set=>throw new NotSupportedException();}
     public override long Seek(long offset,SeekOrigin origin)=>throw new NotSupportedException();
