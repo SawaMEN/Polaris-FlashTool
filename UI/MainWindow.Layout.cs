@@ -962,7 +962,7 @@ internal sealed partial class MainWindow
         var quick5004Actions=CardActions(quick5004);
         native5004QuickAction=ForModel(Primary("5004: нативная проверка WinUSB",RunNative5004Comparison));
         quick5004Actions.Controls.Add(native5004QuickAction);
-        write5004QuickAction=ForModel(Make("5004: экспериментальная прошивка",Run5004RepairTrial));
+        write5004QuickAction=ForModel(Make("5004: найти и исправить повреждения",Run5004RepairTrial));
         quick5004Actions.Controls.Add(write5004QuickAction);
         var operation=Card(home,"Выберите задачу","Доступные функции после подключения. Запись требует отдельного подтверждения.");
         connectedTasks=operation;

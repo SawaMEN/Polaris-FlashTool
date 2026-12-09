@@ -305,6 +305,10 @@ internal sealed partial class MainWindow
         operationProgress.Style=ProgressBarStyle.Marquee;
         try{Append(await Task.Run(()=>DumpExport.Split(Path.Combine(dir,"full-dump.img"),Path.Combine(dir,"blocks"),s=>Append(s+"\r\n")))+"\r\n");}
         catch(InvalidDataException e){Append("GPT не подтверждена: "+e.Message+"\r\nПолный дамп сохранён; для Parameter используйте отдельные функции.\r\n");}
+        stopRead.Enabled=true;
+        try{await SavePartitionHealth(Path.Combine(dir,"full-dump.img"),model);}
+        catch(Exception e) when(e is IOException or InvalidDataException or UnauthorizedAccessException or OperationCanceledException){Append("Анализ разделов не завершён: "+e.Message+"\r\n");}
+        finally{stopRead.Enabled=false;}
         SetOutcome("Логический дамп и карта сохранены; два чтения совпали.");ShowJournal(true);
         await RefreshBackupInventoryQuietly();
     }

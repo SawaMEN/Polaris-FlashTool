@@ -7,6 +7,8 @@ internal sealed class Pvcr5004WriteTrialPolicy(string location,string loader)
 {
     bool pendingDb=true,finished;
     int next;
+    IReadOnlyList<Pvcr5004AlignedReview.Window> plan=Pvcr5004AlignedReview.Windows;
+    bool planSelected;
     string[]? armed;
     internal static string[] WriteArgs(DonorCliWrite syntax,Pvcr5004AlignedReview.Window w,string path)
     {
@@ -15,10 +17,17 @@ internal sealed class Pvcr5004WriteTrialPolicy(string location,string loader)
             throw new IOException("Only exact aligned 5004 WL ranges allowed.");
         return syntax.ExplicitLength?["wl",$"0x{w.Lba:X}",$"0x{w.Sectors:X}",path]:["wl",$"0x{w.Lba:X}",path];
     }
+    internal void SelectPlan(IReadOnlyList<Pvcr5004AlignedReview.Window> windows)
+    {
+        if(pendingDb||finished||planSelected||next!=0||armed!=null||windows.Count==0||
+            !windows.SequenceEqual(Pvcr5004AlignedReview.Windows.Where(w=>windows.Contains(w))))
+            throw new IOException("Invalid selected 5004 repair plan.");
+        plan=Array.AsReadOnly(windows.ToArray());planSelected=true;
+    }
     internal void Arm(DonorCliWrite syntax,Pvcr5004AlignedReview.Window w,string path)
     {
-        if(pendingDb||finished||armed!=null||next>=Pvcr5004AlignedReview.Windows.Count||
-            w!=Pvcr5004AlignedReview.Windows[next])throw new IOException("Invalid trial write sequence.");
+        if(pendingDb||finished||armed!=null||next>=plan.Count||
+            w!=plan[next])throw new IOException("Invalid trial write sequence.");
         armed=["-s",location,..WriteArgs(syntax,w,path)];
     }
     internal void Finish(){finished=true;armed=null;}
@@ -59,5 +68,10 @@ internal sealed class Pvcr5004WriteTrialPolicy(string location,string loader)
         Reject(()=>p.Check(["-s","212","wl","0x3A800","0x200","home.bin"]));
         p.Finish();Reject(()=>p.Check(["-s","212","ef"]));Reject(()=>p.Check(["-s","212","rd"]));
         p.Check(["-s","212","rl","0x6200","0x400","read.bin"]);
+        var only=new Pvcr5004WriteTrialPolicy("212","loader.bin");
+        only.Check(["-s","212","db","loader.bin"]);only.SelectPlan(new[]{home});
+        Reject(()=>only.SelectPlan(new[]{boot}));Reject(()=>only.Arm(syntax,boot,"boot.bin"));
+        only.Arm(syntax,home,"home.bin");only.Check(["-s","212","wl","0x3A800","home.bin"]);
+        Reject(()=>only.Arm(syntax,home,"home.bin"));
     }
 }

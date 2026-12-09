@@ -42,6 +42,7 @@ internal sealed partial class MainWindow
         backupActions.Controls.Add(Make("Открыть папку копий",OpenAutomaticBackups));
         CardActions(Card(backup,"PVCR 5004 — офлайн восстановление","Проверить исходный SHA256, boot/recovery SHA1 и заводской home; подготовить три диапазона без записи.")).Controls.Add(Make("Подготовить точечное восстановление 5004",BuildObserved5004Repair));
         CardActions(Card(backup,"PVCR 5004 — ранее прочитанный дамп","Проверка SHA256 известного двойного чтения от 08.12.2026, анализ GPT и извлечение без повторного USB. Не пакет восстановления.")).Controls.Add(Make("Проверить и извлечь дамп 5004",ReviewObserved5004Dump));
+        CardActions(Card(backup,"Автоматический анализ разделов","Проверка GPT, Android SHA1, доступности файлов EXT/SquashFS и известных повреждений. Предлагает проверенный ремонт только при подтверждённом источнике.")).Controls.Add(ForModel(Make("Найти повреждённые разделы в дампе",AnalyzePartitionHealth)));
         var inventory=Card(backup,"Библиотека копий","Выберите копию для проверки, сравнения или извлечения. Метаданные не означают, что содержимое уже проверено.");
         backupInventoryStatus.Text="Обновите список для просмотра копий.";backupInventoryStatus.ForeColor=Muted;inventory.Controls.Add(backupInventoryStatus);
         backupList=new DataGridView{ReadOnly=true,AllowUserToAddRows=false,AllowUserToDeleteRows=false,AllowUserToResizeRows=false,

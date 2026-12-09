@@ -185,11 +185,19 @@ internal sealed partial class MainWindow
                 Log($"TRIAL RIGHT GUARD {label}: {ah}; repeat {bh}; "+(ok?"MATCH":"UNVERIFIED"));
                 return ok;
             }
-            await CheckWindow(boot,boot.OriginalSha256);
-            await CheckStableGuards();Progress(2,"Подтверждение записи boot");
-            if(!Ask("ЭКСПЕРИМЕНТАЛЬНАЯ ЗАПИСЬ. Записать исправленный диапазон boot: LBA 0x6200, 1024 сектора (512 КиБ)? "+
-                "Ранее запись этим OEM Loader не проверялась. Возможны потеря доступа к NAND и дальнейшая невозможность запуска. "+
-                "Полный исходный дамп сохранён. Другие разделы не планируется изменять. Не отключайте питание. Продолжить?"))
+            // Classify BOTH windows before any write. Unknown content is not
+            // permission to replace it. Confirm even already-repaired windows.
+            string bootHash=DeviceDiagnostic.Digest(await Twice(boot.Lba,boot.Sectors));
+            byte[] homeProbe=await Twice(home.Lba,1024);
+            string homeHash=DeviceDiagnostic.Digest(homeProbe.AsSpan(0,checked((int)home.Sectors*512)).ToArray());
+            bool needBoot=PartitionHealth.NeedsWrite(boot,bootHash),needHome=PartitionHealth.NeedsWrite(home,homeHash);
+            await CheckWindow(boot,bootHash);await CheckWindow(home,homeHash);
+            await CheckStableGuards();
+            Log("TRIAL AUTO PLAN: boot="+(needBoot?"KNOWN DAMAGE":"ALREADY REPAIRED")+"; home="+(needHome?"KNOWN DAMAGE":"ALREADY REPAIRED"));
+            if(!needBoot&&!needHome){complete=true;Log("TRIAL NO WRITE NEEDED; both known windows match repaired hashes");SetOutcome("Оба диапазона уже исправлены. Запись не требуется.");return;}
+            writeTrial5004!.SelectPlan(Pvcr5004AlignedReview.Windows.Where(x=>x==boot?needBoot:needHome).ToArray());
+            Progress(2,"Подтверждение выбранных разделов");
+            if(needBoot&&!Ask("Обнаружено подтверждённое повреждение boot. Записать только исправленный диапазон 512 КиБ? Риск повреждения NAND остаётся. Исходный дамп сохранён. Продолжить?"))
             {Log("TRIAL CANCELLED before write");SetOutcome("Запись отменена.");return;}
             async Task Write(Pvcr5004AlignedReview.Window w)
             {
@@ -207,25 +215,27 @@ internal sealed partial class MainWindow
                 await CheckWindow(w,w.ReplacementSha256);
                 verified++;Log("TRIAL READBACK MATCH "+w.Partition+"; logical read only");
             }
-            await Write(boot);await Gpt();await CheckStableGuards();
+            if(needBoot){await Write(boot);await Gpt();await CheckStableGuards();}
+            else Log("TRIAL SKIP boot; already repaired");
             Progress(3,"Подготовка записи home");
-            await CheckWindow(home,home.OriginalSha256);
+            if(needHome)await CheckWindow(home,home.OriginalSha256);
             bool beforeRight=await RightGuard("before-home");
             await Check();
-            if(!Ask("boot: запись и обратное чтение совпали. Записать исправленный home: LBA 0x3A800, 512 секторов (256 КиБ)? "+
+            if(needHome&&!Ask("Обнаружено подтверждённое повреждение home. Записать исправленный диапазон home: LBA 0x3A800, 512 секторов (256 КиБ)? "+
                 (beforeRight&&!homeCombinedGuardUnverified?"Соседний блок сейчас совпадает, но ранее наблюдалась нестабильность. ":"Соседний блок 0x3AA00 НЕ подтверждён. Это известное расхождение; невозможно доказать, что запись не затронет соседние данные. ")+
                 (homePaddingDisagreed?"Дробное чтение области за концом OEM образа не совпало; при этом два объединённых чтения целевого диапазона и используемая область совпали. ":"")+
                 "Риск необратимого повреждения остаётся. Соседний блок не входит в команду WL. Продолжить?"))
             {Log("TRIAL HOME DECLINED; boot verified; no reboot");SetOutcome("boot записан; home не записывался. Пришлите журнал.");return;}
-            await Write(home);Progress(4,"Итоговые проверки");
+            if(needHome)await Write(home);else Log("TRIAL SKIP home; already repaired");
+            Progress(4,"Итоговые проверки");
             await CheckWindow(boot,boot.ReplacementSha256);
             await Gpt();await CheckStableGuards();
             bool afterRight=await RightGuard("after-home");
             await Check();
             complete=true;
-            Log($"TRIAL COMPLETE; target windows matched {verified}/2; right guard before={(beforeRight?"MATCH":"UNVERIFIED")}; after={(afterRight?"MATCH":"UNVERIFIED")}; combined guard unverified={homeCombinedGuardUnverified}; padding disagreement={homePaddingDisagreed}; no reboot; physical integrity and boot not proven");
+            Log($"TRIAL COMPLETE; target windows matched {verified}/{(needBoot?1:0)+(needHome?1:0)}; right guard before={(beforeRight?"MATCH":"UNVERIFIED")}; after={(afterRight?"MATCH":"UNVERIFIED")}; combined guard unverified={homeCombinedGuardUnverified}; padding disagreement={homePaddingDisagreed}; no reboot; physical integrity and boot not proven");
             Progress(5,"Запись завершена");
-            SetOutcome(beforeRight&&afterRight&&!homeCombinedGuardUnverified&&!homePaddingDisagreed?"Два диапазона совпали при чтении. Запуск не проверен.":"Два диапазона совпали в основном чтении; остаются расхождения контрольных чтений. Не перезагружайте до анализа.");
+            SetOutcome(beforeRight&&afterRight&&!homeCombinedGuardUnverified&&!homePaddingDisagreed?"Выбранные диапазоны записаны и проверены. Запуск не проверен.":"Два диапазона совпали в основном чтении; остаются расхождения контрольных чтений. Не перезагружайте до анализа.");
         }
         catch(Exception e)
         {
@@ -236,7 +246,7 @@ internal sealed partial class MainWindow
         finally
         {
             writeTrial5004?.Finish();stopRead.Enabled=false;InvalidateUsb();confirmed.Checked=false;
-            Append($"Отчёт записи: {journal}\r\nДиапазоны с совпавшим обратным чтением: {verified}/2. "+(started&&!complete?"Не повторяйте запись и не перезагружайте до анализа.":"Автоматической перезагрузки нет.")+"\r\n");
+            Append($"Отчёт записи: {journal}\r\nЗаписано и проверено диапазонов: {verified}. "+(started&&!complete?"Не повторяйте запись и не перезагружайте до анализа.":"Автоматической перезагрузки нет.")+"\r\n");
             ShowJournal(true);
         }
     }
