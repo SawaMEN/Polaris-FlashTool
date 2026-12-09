@@ -1,0 +1,75 @@
+{
+  "schema": 1,
+  "date": "2026-12-09",
+  "model": "PVCRDC 5004",
+  "board_profile": "PD4E1",
+  "status": "operator-confirmed-operational",
+  "operator_confirmation": "Подключение успешно выполнено, робот работает полноценно.",
+  "source": "operator-provided successful write log and subsequent functional confirmation",
+  "application_version": null,
+  "hardware": {
+    "soc": "RK3308",
+    "usb": "2207:330E",
+    "location_id": "212",
+    "flash_id": "98DC902676",
+    "chip_info": "38303333FFFFFFFFFFFFFFFFFFFFFFFF",
+    "capability": "2302000000000000",
+    "logical_sectors": 950272,
+    "sector_bytes": 512
+  },
+  "original_dump_sha256": "7eba9a49e520b9ca20647b1e4388ca3916d6098ee8d028bbb60e8a0b0001f587",
+  "service_package": {
+    "file": "PD3E4E1-YXBOT-03.19.0020.0807.img",
+    "sha256": "6431ed00165368b01e33ee2f859bea69bf24d970279cca5a77ca8b05825c538e"
+  },
+  "ram_loader_sha256": "ed4c92b11c2bbd8912542554a60a871116b27116ac194486e41da7c7b8bb54f9",
+  "transport": "Rockusb CLI",
+  "writes": [
+    {
+      "partition": "boot",
+      "lba": 25088,
+      "sectors": 1024,
+      "changed_sectors": 865,
+      "exit_code": 0,
+      "readback_match": true,
+      "sha256": "b4b79e21f0dcfd282b66671ad9f976f8957e46634bc6951a2956c476df8c2945"
+    },
+    {
+      "partition": "home",
+      "lba": 239616,
+      "sectors": 512,
+      "changed_sectors": 8,
+      "exit_code": 0,
+      "readback_match": true,
+      "sha256": "377062c5f6d294073365b423a56da323f82639feb67423ff11ff547aafe973ae"
+    }
+  ],
+  "total_written_sectors": 1536,
+  "changed_sectors": 873,
+  "preserved_sectors": 663,
+  "gpt_agreed": true,
+  "stable_guards_matched": 3,
+  "stable_guards_total": 3,
+  "combined_guard_match": true,
+  "padding_disagreement": false,
+  "separate_right_guard": {
+    "lba": 240128,
+    "before": "unverified",
+    "after": "unverified",
+    "after_sha256": [
+      "0e482b64f893e884551786dd1e2fb5be1240aff79a8139617b84808a4dff690f",
+      "f62a25e3b1ce7a6b139e0d36cb28d9bc4e2415d061b637cf03c3c7a340a73a51"
+    ]
+  },
+  "operator_boot_confirmed": true,
+  "operator_connection_confirmed": true,
+  "operator_full_operation_confirmed": true,
+  "automatic_reboot": false,
+  "limitations": [
+    "single device",
+    "operator confirmation, no per-function instrumented report",
+    "physical NAND and long-term reliability unverified",
+    "native WinUSB reading and later automatic selector not qualified"
+  ],
+  "raw_private_data_included": false
+}

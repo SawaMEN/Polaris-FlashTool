@@ -73,3 +73,24 @@ Operator 0.45.23 log: native OEM upload both stages returned, PnP disappeared th
 
 ## 0.45.26 — successful boot and selective repair
 Operator reported 2/2 aligned writes and exact logical readback (boot/home), both GPT agreed, three stable guards matched, combined home and guard matched, separate right guard remained unverified before/after. Operator initially reported no boot, then confirmed robot powered on. Full Wi-Fi, navigation, sensors and cold-start validation pending; no raw dump or private bytes published. New generic offline partition health report for double-captured or user-selected GPT RAW, bounded filesystem parser reads, SHA256, legacy boot SHA1; known 5004 partition hashes distinguished from unknown states. Exact original 5004 offers existing guarded repair; live preflight classifies both windows before any write and selects only confirmed damaged windows, rejects unknown hashes, skips already repaired. No weakening of historical write attempt lock, original dump/OEM qualification, per-write consent or no-retry policy. No generic arbitrary partition flash. Stable release unchanged.
+
+## 2026-12-09 — confirmed operational recovery
+
+**Outcome: recovered on one PVCRDC 5004 (PD4E1).** The operator explicitly reported on 2026-12-09: «Подключение успешно выполнено, робот работает полноценно.» Earlier initial no-start observation was superseded by confirmation that the robot powered on. This is operator-confirmed normal functionality, not a separately instrumented test of each sensor, long-term reliability or NAND health.
+
+### Reproducible evidence
+
+- Hardware reported by the successful write session: RK3308, USB 2207:330E, CLI LocationID 212, FlashID `98DC902676`, ChipInfo `38303333FFFFFFFFFFFFFFFFFFFFFFFF`, 950272 logical sectors (464 MiB), Capability `2302000000000000`.
+- Exact original double-read logical dump SHA-256: `7EBA9A49E520B9CA20647B1E4388CA3916D6098EE8D028BBB60E8A0B0001F587`.
+- Original service package: PD3E4E1-YXBOT-03.19.0020.0807.img, SHA-256 `6431ED00165368B01E33EE2F859BEA69BF24D970279CCA5A77CA8B05825C538E`. Not a complete factory NAND image.
+- Modified OEM 2024 RAM Loader SHA-256: `ED4C92B11C2BBD8912542554A60A871116B27116AC194486E41DA7C7B8BB54F9`. Rockusb CLI `db` acknowledged. Driver rebind WinUSB → Rockusb occurred before and after transfer; subsequent CLI USBplug identity confirmed.
+- The successful session used the explicit two-window repair wizard, not the later automatic selector or a donor image. Exact application version was not printed in the supplied write log.
+
+| Partition | LBA | Sectors | Changed sectors | Verified replacement SHA-256 |
+|---|---:|---:|---:|---|
+| boot | 0x6200 | 1024 | 865 | B4B79E21F0DCFD282B66671AD9F976F8957E46634BC6951A2956C476DF8C2945 |
+| home | 0x3A800 | 512 | 8 | 377062C5F6D294073365B423A56DA323F82639FEB67423FF11FF547AAFE973AE |
+
+Both WL commands returned exit code 0; readback 2/2 matched. Total written 1536 sectors / 768 KiB, 873 sectors changed, 663 preserved. Boot repeated after home, both GPT copies agreed, stable guards 3/3 matched. Combined home/adjacent 1024-sector reads matched the expected home and original guard, and independent used-prefix/patch reads matched. Separate right-guard reads at 0x3AA00 remained inconsistent both before and after writing; the two post-write hashes reproduce earlier observed values. No additional erase, loader persistence or automatic reboot was performed. The operator subsequently confirmed boot and full operation. Physical NAND/ECC/OOB, exact source of the read instability, long-term reliability and the native WinUSB route remain unverified.
+
+Machine-readable evidence: [recovery-success-2026-12-09.json](../research/pvcr5004-2026-12-08/recovery-success-2026-12-09.json). No private dump, credentials or raw guard samples are included. Keep the existing stable v0.45.8 release unchanged; a future 5004 stable release requires explicit release preparation and verification. Do not repeat the successful write on a working robot. Dev 0.45.27 automatic partition selection is a separate software change, not qualified by this result.
