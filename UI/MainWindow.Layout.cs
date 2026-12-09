@@ -71,7 +71,8 @@ internal sealed partial class MainWindow
     readonly Dictionary<Button,ReadBackend?> deviceButtons=new();
     // The donor workflow owns RAM loading while the firmware page is open.
     // Generic automatic connection must not race a Rockusb driver change.
-    static bool PauseAutomaticForDonor(int page,string? model)=>page==3&&model=="PVCR 5001";
+    static bool PauseAutomaticForDonor(int page,string? model)=>page==3&&model=="PVCR 5001"||
+        model=="PVCR 5004"&&page is 4 or 5;
     static bool NeedsDonorColdStart(bool rawMaskrom,bool ramAttempted,bool sameResident,bool driverChanged)=>
         rawMaskrom?ramAttempted:driverChanged||!sameResident;
     static string? DonorPreparationBlocker(bool busy,string? model,RecoveryHints.UsbState usb,bool ramLock,bool writeAttempt,bool quarantined)=>
@@ -1013,6 +1014,7 @@ internal sealed partial class MainWindow
             if(!window.buttons.Any(b=>b.Text==caption))throw new Exception("Experimental action label missing: "+caption);
         if(!window.automaticDiagnostic.Text.Contains("экспериментальные"))throw new Exception("Experimental automatic diagnostics label");
         if(!PauseAutomaticForDonor(3,"PVCR 5001")||PauseAutomaticForDonor(0,"PVCR 5001")||PauseAutomaticForDonor(3,"PVCR 5003")||
+            !PauseAutomaticForDonor(4,"PVCR 5004")||!PauseAutomaticForDonor(5,"PVCR 5004")||PauseAutomaticForDonor(0,"PVCR 5004")||
             !NeedsDonorColdStart(false,true,false,true)||!NeedsDonorColdStart(true,true,false,false)||
             !NeedsDonorColdStart(false,true,true,true)||NeedsDonorColdStart(true,false,false,true)||
             NeedsDonorColdStart(false,true,true,false)||!NeedsDonorColdStart(false,false,false,false))

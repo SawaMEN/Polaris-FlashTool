@@ -132,7 +132,7 @@ internal sealed partial class MainWindow
         var main=Card(device,"Основные проверки","Проверка соединения, памяти, разметки и загрузочной области.");
         var basic=CardActions(main);
         basic.Controls.Add(DeviceButton("Полный отчёт",DiagnoseDevice,primary:true));
-        CardActions(Card(device,"PVCR 5004 — нативный RockUSB","WinUSB, наш OEM Loader, 12 диапазонов × 4 чтения IMAGE/LBA, сравнение с исходным дампом. Один холодный запуск, без записи.")).Controls.Add(ForModel(Make("Сравнить чтение 5004 через WinUSB",RunNative5004Comparison)));
+        CardActions(Card(device,"PVCR 5004 — нативный RockUSB","WinUSB, наш OEM Loader, 12 диапазонов × 4 чтения IMAGE/LBA. Мастер ожидает USB, проверяет драйвер после запуска Loader; можно продолжить с работающим USB plug. Только чтение.")).Controls.Add(ForModel(Make("Сравнить чтение 5004 через WinUSB",RunNative5004Comparison)));
         nativeResearchAction=Make("Тест: собрать архив RockUSB",CollectNativeResearch);
         var nativeResearch=Card(device,"Нативный RockUSB — экспериментально","Тесты DDR, RAM, IMAGE/LBA и Loader. Отчёт не доказывает физическую геометрию памяти. Без записи NAND.");
         CardActions(nativeResearch).Controls.Add(nativeResearchAction);

@@ -4,6 +4,35 @@ using System.Text.Json;
 namespace PolarisFlashTool;
 internal sealed partial class MainWindow
 {
+    // A Loader can re-enumerate with the same VID/PID but a different
+    // PnP instance and driver. Wait for a single stable present node, even
+    // if Windows has not bound the requested driver yet.
+    async Task<IReadOnlyList<WindowsUsbDevice>> WaitNative5004Node(Action<string> log)
+    {
+        string? previous=null;int stable=0;
+        for(int i=0;i<60;i++)
+        {
+            if(readStopRequested)throw new OperationCanceledException();
+            var nodes=await Task.Run(WindowsUsbInventory.ScanFast);
+            if(nodes.Count>1)throw new IOException("Несколько RK3308; выбор цели запрещён.");
+            string key=NodeKey(nodes);
+            if(key!=previous)
+            {
+                log("NATIVE PNP: "+nodes.Count+" node(s); "+(nodes.Count==1?
+                    "service="+nodes[0].Service+"; ready="+nodes[0].Ready+"; problem="+(nodes[0].Problem?.ToString()??"none"):"waiting"));
+                stable=0;previous=key;
+            }
+            if(nodes.Count==1&&++stable>=3)
+            {
+                var detailed=await Task.Run(WindowsUsbInventory.Scan);
+                if(detailed.Count==1&&NodeKey(detailed)==key){log(WindowsUsbInventory.Report(detailed));return detailed;}
+                stable=0;
+            }
+            status.Text="Ожидание RK3308 / Windows PnP…";
+            await Task.Delay(500);
+        }
+        throw new IOException("Windows не обнаружила один стабильный RK3308. Проверьте кабель, питание и диспетчер устройств.");
+    }
     async Task RunNative5004Comparison()
     {
         if(SelectedModel()!="PVCR 5004")throw new IOException("Выберите PVCR 5004.");
@@ -41,41 +70,79 @@ internal sealed partial class MainWindow
         {
             Log("NATIVE 5004 COMPARISON; exact original reference and OEM candidate; WinUSB; no NAND mutation; one volatile boot upload; no reboot.");
             var initial=await Task.Run(WindowsUsbInventory.ScanFast);
-            if(initial.Count>0)
+            if(initial.Count>1)throw new IOException("Отключите остальные RK3308.");
+            bool resident=initial.Count==1&&Ask("Если это тот же PVCR 5004, оставшийся подключённым и под питанием после предыдущей загрузки OEM, продолжить с работающим Loader без повторной загрузки? Да — только проверка работающего USB plug; Нет — холодное подключение. Происхождение уже работающего Loader не подтверждается этим режимом. Записи NAND нет.");
+            IReadOnlyList<WindowsUsbDevice> nodes;
+            if(resident)
             {
-                if(initial.Count!=1)throw new IOException("Отключите остальные RK3308.");
-                if(!Ask("Полностью отключите USB, аккумулятор и внешнее питание исследованного PVCR 5004. Оставьте плату отключённой и нажмите «Да»."))return;
-                if((await Task.Run(WindowsUsbInventory.ScanFast)).Count!=0)throw new IOException("Отключение не подтверждено.");
+                Log("NATIVE RESIDENT REQUEST; operator confirms continuous attachment; loader provenance unverified; zero boot uploads.");
+                nodes=await WaitNative5004Node(Log);
+                if(!nodes[0].Instance.Equals(initial[0].Instance,StringComparison.OrdinalIgnoreCase))
+                    throw new IOException("USB-экземпляр изменился до начала продолжения.");
             }
-            if(!Ask("Подключите ту же плату в холодном MaskROM. Мастер применит WinUSB (при необходимости UAC), передаст наш OEM Loader в RAM и сравнит IMAGE/LBA с исходным дампом. Только чтение, без записи NAND. Продолжить?"))return;
+            else
+            {
+                if(initial.Count==1)
+                {
+                    if(!Ask("Полностью отключите USB, аккумулятор и внешнее питание исследованного PVCR 5004. Оставьте плату отключённой и нажмите «Да»."))return;
+                    if((await Task.Run(WindowsUsbInventory.ScanFast)).Count!=0)throw new IOException("Отключение не подтверждено.");
+                }
+                if(!Ask("Подключите ту же плату в холодном MaskROM. Мастер дождётся определения Windows, применит WinUSB и передаст наш OEM Loader в RAM. Только чтение, без записи NAND. Продолжить?"))return;
+                nodes=await WaitNative5004Node(Log);
+            }
             Stop();
-            var nodes=await Task.Run(WindowsUsbInventory.Scan);
-            if(nodes.Count!=1)throw new IOException("Нужен один RK3308.");
-            if(!StagedUsbDriver.IsActive(nodes[0],"WinUSB"))
+            async Task<IReadOnlyList<WindowsUsbDevice>> EnsureWinUsb(IReadOnlyList<WindowsUsbDevice> current,string stage)
             {
-                if(!Ask("Переключить драйвер текущего RK3308 на WinUSB? Для CLI-прошивки впоследствии понадобится Rockusb."))return;
-                nodes=await ChangeUsbDriver(nodes,"WinUSB");
+                if(current.Count!=1)throw new IOException("Нужен один RK3308.");
+                if(StagedUsbDriver.IsActive(current[0],"WinUSB"))return current;
+                Log("NATIVE DRIVER HANDOFF "+stage+": "+current[0].Service+" -> WinUSB; no Loader transfer");
+                if(!Ask("Windows сейчас использует "+(string.IsNullOrEmpty(current[0].Service)?"неопределённый драйвер":current[0].Service)+". Подтвердите, что это та же плата на том же USB-порту. Привязать WinUSB к этому единственному RK3308? Возможен UAC. Повторной загрузки Loader не будет."))throw new OperationCanceledException();
+                Stop();
+                var fresh=await Task.Run(WindowsUsbInventory.Scan);
+                if(fresh.Count!=1||!fresh[0].Instance.Equals(current[0].Instance,StringComparison.OrdinalIgnoreCase))
+                    throw new IOException("USB-экземпляр изменился до смены драйвера.");
+                var result=await ChangeUsbDriver(fresh,"WinUSB");
+                Log(WindowsUsbInventory.Report(result));
+                return result;
             }
-            nodes=await StableUsbNodes();
+            nodes=await EnsureWinUsb(nodes,resident?"resident":"before boot");
             if(ReadTransportSelector.Select(nodes)!=ReadBackend.WinUsb)throw new IOException("WinUSB не подтверждён.");
             var node=nodes[0];
             await Task.Run(()=>{
                 ReadTransportSelector.CheckNode(node,WindowsUsbInventory.ScanFast());
                 using var usb=WinUsbTransport.OpenSingle(descriptorOnly:true);
-                if(!usb.IsMaskrom||usb.IsUsbPlugCandidate)throw new IOException("Нужен исходный MaskROM.");
+                Log($"NATIVE DESCRIPTOR before: maskrom={usb.IsMaskrom}; usbplug={usb.IsUsbPlugCandidate}");
+                if(resident)
+                {
+                    if(usb.IsMaskrom&&!usb.IsUsbPlugCandidate)throw new IOException("Работающий Loader не подтверждён. Не загружаем его повторно; для новой попытки выберите холодное подключение.");
+                }
+                else if(!usb.IsMaskrom||usb.IsUsbPlugCandidate)throw new IOException("Нужен исходный MaskROM.");
             });
             Stop();ramRepairWriteLock=true;suspectMemory=true;autoRamAttempted=true;
-            transferStarted=true;Log("NATIVE RAM TRANSFER START; "+plan.Sha256);
+            IReadOnlyList<WindowsUsbDevice> after=nodes;
+            if(!resident)
+            {
+                transferStarted=true;Log("NATIVE RAM TRANSFER START; "+plan.Sha256);
+                await Task.Run(()=>{
+                    ReadTransportSelector.CheckNode(node,WindowsUsbInventory.ScanFast());
+                    using var usb=WinUsbTransport.OpenSingle(controlOnly:true);
+                    MaskromBoot.Download(usb,plan,Log);
+                });
+                Log("NATIVE RAM TRANSFER RETURNED; no retry");
+                InvalidateUsb();
+                after=await WaitNative5004Node(Log);
+                Log("NATIVE PNP AFTER BOOT: instance "+(after[0].Instance.Equals(node.Instance,StringComparison.OrdinalIgnoreCase)?"unchanged":"changed")+"; driver="+after[0].Service);
+                after=await EnsureWinUsb(after,"after boot");
+            }
+            else Log("NATIVE RESIDENT READ START; no Loader transfer; no write authority");
+            if(ReadTransportSelector.Select(after)!=ReadBackend.WinUsb)throw new IOException("WinUSB не подтверждён после привязки.");
             await Task.Run(()=>{
-                ReadTransportSelector.CheckNode(node,WindowsUsbInventory.ScanFast());
-                using var usb=WinUsbTransport.OpenSingle(controlOnly:true);
-                MaskromBoot.Download(usb,plan,Log);
+                ReadTransportSelector.CheckNode(after[0],WindowsUsbInventory.ScanFast());
+                using var usb=WinUsbTransport.OpenSingle(descriptorOnly:true);
+                Log($"NATIVE DESCRIPTOR after: maskrom={usb.IsMaskrom}; usbplug={usb.IsUsbPlugCandidate}");
+                if(usb.IsMaskrom&&!usb.IsUsbPlugCandidate)
+                    throw new IOException("USB plug после загрузки/смены драйвера не подтверждён. Повторной передачи нет.");
             });
-            Log("NATIVE RAM TRANSFER RETURNED; no retry");
-            InvalidateUsb();
-            var after=await StableUsbNodes();
-            if(ReadTransportSelector.Select(after)!=ReadBackend.WinUsb)
-                throw new IOException("После загрузки WinUSB не подтверждён. Автоматического переключения нет.");
             using var session=await Task.Run(()=>new WinUsbReadTransport(after[0],()=>readStopRequested));
             if(session.Mode!="Loader")throw new IOException("Нативный USB plug не подтверждён.");
             var identity=await session.Identity();Log(identity.Summary());
@@ -124,7 +191,7 @@ internal sealed partial class MainWindow
         {
             stopRead.Enabled=false;InvalidateUsb();confirmed.Checked=false;
             File.WriteAllText(Path.Combine(dir,"results.json"),JsonSerializer.Serialize(rows,new JsonSerializerOptions{WriteIndented=true}));
-            Append("Отчёт: "+journal+"\r\n"+(transferStarted?"Для новой загрузки нужен холодный MaskROM. ":"")+"Для CLI-мастера записи выберите Rockusb. Автоматической перезагрузки нет.\r\n");
+            Append("Отчёт: "+journal+"\r\n"+(transferStarted?"Для новой загрузки нужен холодный MaskROM; для чтения можно продолжить с работающим USB plug после нового запуска программы. ":"")+"Для CLI-мастера записи выберите Rockusb. Автоматической перезагрузки нет.\r\n");
             ShowJournal(true);
         }
     }
