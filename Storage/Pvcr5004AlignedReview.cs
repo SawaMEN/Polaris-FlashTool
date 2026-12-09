@@ -285,7 +285,7 @@ internal static class Pvcr5004AlignedReview
                 if(!File.Exists(path)||(File.GetAttributes(path)&FileAttributes.ReparsePoint)!=0||new FileInfo(path).Length>1024*1024)continue;
                 string log=File.ReadAllText(path);
                 if(log.Contains("source="+source+";",StringComparison.Ordinal)&&
-                    (log.Contains("RAM TRANSFER START;",StringComparison.Ordinal)||source=="OEM home matrix"&&log.Contains("RESIDENT READ START;",StringComparison.Ordinal)))return path;
+                    (log.Contains("RAM TRANSFER START;",StringComparison.Ordinal)||(source=="OEM home matrix"||source==Pvcr5004GuardEvidence.Source)&&log.Contains("RESIDENT READ START;",StringComparison.Ordinal)))return path;
             }
             catch(IOException){}catch(UnauthorizedAccessException){}
         }

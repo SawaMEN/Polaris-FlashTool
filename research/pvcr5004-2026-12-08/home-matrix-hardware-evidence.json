@@ -1,0 +1,41 @@
+{
+  "date": "2026-12-09",
+  "app": "0.45.16",
+  "source": "operator log",
+  "candidate_sha256": "ed4c92b11c2bbd8912542554a60a871116b27116ac194486e41da7c7b8bb54f9",
+  "chip_info": "38303333BFFFFFFFFFBFFFFFFFFFFFFF",
+  "gpt": "Agreed",
+  "home_matrix": {
+    "requests": 24,
+    "mismatches": 11,
+    "chunk127": {
+      "match": 2,
+      "total": 5
+    },
+    "chunk128": {
+      "match": 4,
+      "total": 4
+    },
+    "chunk64": {
+      "match": 3,
+      "total": 8
+    },
+    "first_difference": "0x3A8D8",
+    "whole_before_after_match": true
+  },
+  "oem_squashfs": {
+    "bytes_used": 22125750,
+    "end_lba_exclusive": "0x3A8CF",
+    "padded_end_lba_exclusive": "0x3A8D0",
+    "all_new_reported_differences_outside_fs": true
+  },
+  "guard": {
+    "lba": "0x3AA00",
+    "sectors": 512,
+    "expected": "215bb9b491332eef0866592351c4c2aa97f03cfbd3d61450c1372919ac379cb9",
+    "actual": "0e482b64f893e884551786dd1e2fb5be1240aff79a8139617b84808a4dff690f",
+    "repeat": "f62a25e3b1ce7a6b139e0d36cb28d9bc4e2415d061b637cf03c3c7a340a73a51"
+  },
+  "nand_write": false,
+  "write_authority": false
+}

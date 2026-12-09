@@ -19,8 +19,14 @@ internal sealed partial class MainWindow
         string previous=previousMatrix==null?"":await File.ReadAllTextAsync(previousMatrix);
         bool retryLegacy=Pvcr5004FastProfile.IsLegacyProfileStop(previous);
         bool retryV2=Pvcr5004FastProfile.IsV2ChipInfoStop(previous);
-        if(previousMatrix!=null&&!retryLegacy&&!retryV2)return false;
-        if(resident&&(!retryV2||location!="212"))return false;
+        bool guardEvidence=Pvcr5004GuardEvidence.IsCompletedMatrix(previous);
+        if(previousMatrix!=null&&!retryLegacy&&!retryV2&&!guardEvidence)return false;
+        if(resident&&(!(retryV2||guardEvidence)||location!="212"))return false;
+        if(guardEvidence&&await Task.Run(()=>Pvcr5004AlignedReview.PreviousAttempt(root,Pvcr5004GuardEvidence.Source))!=null)
+        {
+            SetOutcome("Исследование нестабильного блока уже запускалось. Изучите сохранённый capture.txt; автоповтора нет.");
+            return true;
+        }
         var prior=await Task.Run(()=>Pvcr5004RepairReview.PriorProbeState(root));
         if(!prior.PatchedComplete||!prior.OemAttempted||
             await Task.Run(()=>Pvcr5004OemReport.Latest(root).Result)!=Pvcr5004OemReport.State.Padding||
@@ -32,7 +38,7 @@ internal sealed partial class MainWindow
         string question=resident?
             "Продолжить чтение без переподключения и без загрузки Loader? Подтвердите, что это тот же PVCR 5004, который оставался подключённым и под питанием после предыдущей ошибки. Происхождение работающего Loader не может быть повторно подтверждено; разрешается только чтение после новых проверок.":
             "Продолжить ускоренную диагностику именно ранее исследованного PVCR 5004? Подтвердите ту же плату и холодный вход в MaskROM. Программа сразу передаст OEM Loader в RAM.";
-        if(!Ask((retryLegacy||retryV2?"Предыдущий тест остановился до чтения. Разрешить одну новую диагностическую попытку? ":"")+question+
+        if(!Ask((guardEvidence?"Матрица завершена. Проверить только нестабильный соседний блок и границу home, сохранив образцы локально? ":retryLegacy||retryV2?"Предыдущий тест остановился до чтения. Разрешить одну новую диагностическую попытку? ":"")+question+
             " Запись NAND, стирание и автоматический перезапуск запрещены.")){SetOutcome("Ускоренная диагностика отменена.");return true;}
         automaticConnection.Checked=false;
         string dir=Path.Combine(root,"PVCR-5004-read-limit-experiment-"+Guid.NewGuid().ToString("N"));
@@ -50,10 +56,11 @@ internal sealed partial class MainWindow
         try
         {
             var candidate=await Task.Run(()=>OemReadLimitCandidate.Build(service));
-            Log("EXPERIMENTAL READ ONLY; operator-selected model PVCR 5004; candidate SHA256 "+candidate.Sha256+"; source=OEM home matrix; fast continuation v3; current NAND contents, not original pre-flash firmware.");
+            Log("EXPERIMENTAL READ ONLY; operator-selected model PVCR 5004; candidate SHA256 "+candidate.Sha256+"; source="+(guardEvidence?Pvcr5004GuardEvidence.Source:"OEM home matrix")+"; fast continuation v4; current NAND contents, not original pre-flash firmware.");
             Log("FAST CONTINUATION: previous reports select next task only; "+(resident?"resident USB plug, loader provenance unverified, zero RAM transfers":"one RAM transfer")+"; no write authority.");
             Progress(0,"Проверка локального дампа");
-            Log(await Task.Run(()=>Pvcr5004RepairReview.Build(dump,service,Path.Combine(dir,"offline-review"),()=>readStopRequested)));
+            if(guardEvidence)Log("FAST GUARD: exact original dump found; prior offline simulation retained; no redundant reconstruction.");
+            else Log(await Task.Run(()=>Pvcr5004RepairReview.Build(dump,service,Path.Combine(dir,"offline-review"),()=>readStopRequested)));
             using(var f=new FileStream(file,FileMode.CreateNew,FileAccess.Write,FileShare.None))
             {await f.WriteAsync(candidate.Bytes);f.Flush(true);}
             if(readStopRequested)throw new OperationCanceledException();
@@ -126,6 +133,14 @@ internal sealed partial class MainWindow
             if(gpt.State!=GptState.Agreed||gpt.DiagnosticPartitions==null||!Pvcr5004CaptureReview.Matches(gpt.DiagnosticPartitions))
                 throw new IOException("FAST GPT: exact original layout not confirmed.");
             await Check();Log("FAST INITIAL GPT AGREED; exact layout; no write authority.");
+            if(guardEvidence)
+            {
+                Progress(2,"Граница home и нестабильный блок");
+                int differences=await Pvcr5004GuardEvidence.Run(dump,dir,session.Read,Check,()=>readStopRequested,Log);
+                Progress(4,"Диагностика завершена");
+                SetOutcome(differences==0?"Контрольные чтения совпали; прежние расхождения остаются неразрешёнными.":"Нестабильное чтение исследовано; запись запрещена.");
+                ShowJournal(true);return true;
+            }
             Progress(2,"Матрица чтения home");
             int mismatches=await Pvcr5004AlignedReview.DiagnoseHome(Path.Combine(dir,"offline-review"),session.Read,Check,()=>readStopRequested,Log,collectAll:true);
             Progress(3,"GPT, boot и соседние блоки");
