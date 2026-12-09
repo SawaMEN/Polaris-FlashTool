@@ -1,0 +1,46 @@
+{
+  "schema": 1,
+  "date": "2026-12-09",
+  "status": "static-and-runtime-evidence-only",
+  "kernel": {
+    "version": "4.4.143",
+    "build_date": "2024-08-07",
+    "decoded_bytes": 8503304,
+    "sha256": "4ba8e1b8723ca3ca15344fe2944750266346331fae3819faa51d37508b1a4119",
+    "sftl": "5.0.56 20210329",
+    "sftl_string_offset": 7240848
+  },
+  "usbplug": {
+    "decoded_bytes": 120832,
+    "sha256": "f59a597c85e4f1ca47d8fe74bd05ec25704f7f997f1764d0b1874ce5d301ba90",
+    "sftl": "5.0.56 20210329",
+    "sftl_string_offset": 112111
+  },
+  "runtime_flash_id": "98DC90267616",
+  "reference_chip_candidate": "TC58NVG2S0H",
+  "reference_full_id": "98DC902676160800",
+  "candidate_geometry": {
+    "data_bytes": 536870912,
+    "page_bytes": 4096,
+    "oob_bytes": 256,
+    "pages_per_block": 64,
+    "blocks": 2048,
+    "raw_interleaved_bytes": 570425344,
+    "min_ecc_per_512": 8
+  },
+  "dtb": {
+    "sha256": "ece64cc46635e8ffe8e07081f69739ce8322dd65f001b8f28a9a7f02c2f8f36c",
+    "bytes": 86876,
+    "model": "RK3308B for yx-robot PD31 project, base on v13 board",
+    "nand_controller": "ff4b0000",
+    "nand_compatible": "rockchip,rk-nandc",
+    "observed_clock_hz": 147456000,
+    "earlycon": "uart8250,mmio32,0xff0c0000",
+    "console": "ttyFIQ0"
+  },
+  "physical_read_verified": false,
+  "physical_bad_blocks_verified": false,
+  "ftl_compatibility_proven": false,
+  "write_authority": false,
+  "private_raw_data_included": false
+}

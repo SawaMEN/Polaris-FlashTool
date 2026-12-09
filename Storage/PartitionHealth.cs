@@ -9,8 +9,10 @@ internal static class PartitionHealth
     internal sealed record Row(string Name,uint Lba,uint Sectors,string Sha256,State Status,string Detail,string Recommendation);
     internal sealed record Report(string Model,string DumpSha256,string Gpt,IReadOnlyList<Row> Rows,bool Exact5004Source)
     {
+        public IReadOnlyList<SftlRuntimeEvidence.Observation> Sftl {get;init;}=Array.Empty<SftlRuntimeEvidence.Observation>();
         internal string Summary()=> "Анализ разделов: "+Model+"; SHA256 "+DumpSha256+"\r\n"+Gpt+"\r\n"+
             string.Join("\r\n",Rows.Select(x=>$"{x.Name}: {x.Status}; {x.Detail}; {x.Recommendation}"))+
+            (Sftl.Count==0?"":"\r\nSFTL (сведения сохранённых журналов, не физический тест):\r\n"+string.Join("\r\n",Sftl.Select(x=>x.Summary())))+
             $"\r\nВсего: {Rows.Count}; выявлено повреждений: {Rows.Count(x=>x.Status is State.KnownDamage or State.IntegrityFailed)}; неподтверждено: {Rows.Count(x=>x.Status==State.Unverified)}. Читаемость не доказывает исправность; запись только через отдельный проверенный мастер.";
     }
     // A non-owning bounded view. Parsers can never seek into another partition.
@@ -51,6 +53,7 @@ internal static class PartitionHealth
         bool profile=model=="PVCR 5004"&&capacity==Pvcr5004CaptureReview.Capacity&&gpt.State==GptState.Agreed&&parts!=null&&Pvcr5004CaptureReview.Matches(parts);
         bool exact=profile&&digest==Pvcr5004CaptureReview.ObservedHash;
         var rows=new List<Row>();
+        var sftl=new List<SftlRuntimeEvidence.Observation>();
         if(gpt.State!=GptState.Agreed||parts==null||parts.Count>128)return new(model,digest,gpt.Detail,rows,false);
         foreach(var p in parts)
         {
@@ -88,15 +91,29 @@ internal static class PartitionHealth
                         using FirmwareFileSystem fs=header.AsSpan().StartsWith("hsqs"u8)?new SquashReader(slice):new ExtReader(slice);
                         var files=fs.List().Where(x=>x.Kind=="Файл").ToArray();
                         int ok=0,skip=0,failed=0;long budget=512L*1024*1024;
+                        var systemErrors=new List<string>();
                         foreach(var file in files)
                         {
                             Stop();if(file.Size>FirmwareFileSystem.MaxFile||file.Size>budget||file.Size<0){skip++;continue;}
                             budget-=file.Size;
-                            try{fs.Read(file);ok++;}
-                            catch(Exception e) when(e is IOException or InvalidDataException or OverflowException or ArgumentException){failed++;}
+                            try
+                            {
+                                byte[] data=fs.Read(file);ok++;
+                                if(profile&&p.Name=="userdata"&&SftlRuntimeEvidence.IsLog(file.Path))
+                                    sftl.Add(SftlRuntimeEvidence.Parse(file.Path,data,cancelled));
+                            }
+                            catch(Exception e) when(e is IOException or InvalidDataException or OverflowException or ArgumentException)
+                            {
+                                failed++;
+                                // Names of failed immutable system files are useful;
+                                // do not include arbitrary userdata filenames or raw log text.
+                                if(p.Name is "rootfs" or "home"&&systemErrors.Count<32)
+                                    systemErrors.Add(file.Path+" ("+e.GetType().Name+")");
+                            }
                         }
                         row=Result(failed==0&&skip==0?State.Readable:State.Unverified,$"{fs.Format}; файлов прочитано {ok}/{files.Length}, ошибок {failed}, пропущено {skip}",
                             failed>0?"Сверить версию и эталон; ошибка парсера не равна доказанному повреждению.":"Чтение файлов не является fsck или проверкой всех байтов.");
+                        if(systemErrors.Count>0)row=row with{Detail=row.Detail+"; ошибки: "+string.Join("; ",systemErrors)};
                     }
                 }
                 catch(Exception e) when(e is IOException or InvalidDataException or OverflowException or ArgumentException)
@@ -111,7 +128,7 @@ internal static class PartitionHealth
             if(profile)row=row with{Detail=row.Detail+" "+Pvcr5004PostRepair.ComparePartition(p.Name,sha)};
             rows.Add(row);
         }
-        return new(model,digest,gpt.Detail,rows,exact);
+        return new(model,digest,gpt.Detail,rows,exact){Sftl=sftl.AsReadOnly()};
     }
     internal static State? Known5004(string partition,string sha)=> (partition,sha) switch
     {
