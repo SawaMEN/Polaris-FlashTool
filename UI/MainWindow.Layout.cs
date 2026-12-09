@@ -403,7 +403,7 @@ internal sealed partial class MainWindow
     Button ForRecovery(Button b){recoveryButtons.Add(b);return b;}
     async Task PollUsb()
     {
-        if(busy||pollRunning||IsDisposed||Disposing||readLimitExperiment!=null)return;
+        if(busy||pollRunning||IsDisposed||Disposing||readLimitExperiment!=null||writeTrial5004!=null)return;
         pollRunning=true;
         try
         {
@@ -667,7 +667,7 @@ internal sealed partial class MainWindow
     Task PrepareConnection()=>PrepareConnectionCore(true,null);
     async Task PrepareConnectionCore(bool allowLoader,RecoveryIdentity? expected,bool modeAlreadyDetected=false,bool preferLibUsb=false)
     {
-        if(readLimitExperiment!=null)throw new IOException("Завершите экспериментальный сеанс холодным MaskROM и перезапуском программы.");
+        if(readLimitExperiment!=null||writeTrial5004!=null)throw new IOException("Завершите экспериментальный сеанс; после записи сначала изучите журнал.");
         string model=SelectedModel();
         preparedIdentity=null;connectionReady=false;
         if(expected==null){suspectMemory|=ramRepairWriteLock;boundaryReadLimitDetected=false;}

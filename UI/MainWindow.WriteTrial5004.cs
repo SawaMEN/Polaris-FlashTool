@@ -1,0 +1,209 @@
+using System.Security.Cryptography;
+using System.Text;
+namespace PolarisFlashTool;
+
+internal sealed partial class MainWindow
+{
+    Pvcr5004WriteTrialPolicy? writeTrial5004;
+    // Explicit UI action only. Cold MaskROM is mandatory for write trials;
+    // a resident read-only session never grants write authority.
+    async Task Run5004RepairTrial()
+    {
+        if(SelectedModel()!="PVCR 5004")throw new IOException("Выберите PVCR 5004.");
+        if(cliQuarantined||ramRepairWriteLock||donorWriteAttempted||readLimitExperiment!=null||writeTrial5004!=null)
+            throw new IOException("Для записи необходим новый запуск программы и холодный MaskROM.");
+        string root=AutomaticBackupRoot();Directory.CreateDirectory(root);
+        foreach(string old in Directory.EnumerateDirectories(root,"PVCR-5004-write-trial-*"))
+        {
+            string previous=Path.Combine(old,"operation.txt");
+            if(File.Exists(previous)&&File.ReadLines(previous).Any(l=>l.Contains("TRIAL WRITE START ",StringComparison.Ordinal)))
+                throw new IOException("Уже зарегистрирована попытка записи. Не повторяйте её без анализа: "+previous);
+        }
+        automaticConnection.Checked=false;
+        string? dump=await Task.Run(()=>Pvcr5004RepairReview.FindObservedDump(root));
+        if(dump==null)throw new IOException("Не найден точный исходный полный дамп 5004. Донорский архив здесь не используется.");
+        var service=await FindLocalServiceFirmware("PVCR 5004")??await ChooseServiceFirmware();
+        if(service==null)return;
+        var candidate=await Task.Run(()=>OemReadLimitCandidate.Build(service));
+        string dir=Path.Combine(root,"PVCR-5004-write-trial-"+Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(dir);
+        string offline=Path.Combine(dir,"offline-review"),temp=Path.Combine(dir,"transport-temp"),journal=Path.Combine(dir,"operation.txt");
+        Directory.CreateDirectory(temp);
+        void Log(string message)
+        {
+            using var f=new FileStream(journal,FileMode.Append,FileAccess.Write,FileShare.Read);
+            byte[] line=Encoding.UTF8.GetBytes(message+"\r\n");f.Write(line);f.Flush(true);
+            Append(message+"\r\n");
+        }
+        void Stop(){if(readStopRequested)throw new OperationCanceledException();}
+        void Need(bool condition,string message){if(!condition)throw new IOException(message);}
+        void Progress(int done,string message)
+        {
+            operationProgress.Style=ProgressBarStyle.Continuous;operationProgress.Value=done*20;
+            status.Text=$"{message} • {done}/5, осталось {5-done}";
+        }
+        bool started=false,complete=false;
+        int verified=0;
+        stopRead.Enabled=true;
+        try
+        {
+            Progress(0,"Проверка локальных данных");
+            Log("EXPERIMENTAL PVCR 5004 TWO-WINDOW REPAIR; no donor image; risk accepted only through final confirmation.");
+            Log(await Task.Run(()=>Pvcr5004RepairReview.Build(dump,service,offline,()=>readStopRequested)));
+            var syntax=DonorCliWrite.Select(await Run(["-h"],quietSuccess:true));
+            Need(!syntax.Named,"Нужен прямой WL, не WLX.");
+            string loader=Path.Combine(dir,"OEM-2024-read-limit480M-RAM-EXPERIMENT.bin");
+            using(var f=new FileStream(loader,FileMode.CreateNew,FileAccess.Write,FileShare.None))
+            {await f.WriteAsync(candidate.Bytes);f.Flush(true);}
+            Stop();
+            // The operator may start this wizard with no cable attached.
+            // No stock Loader or auto diagnostic is run while Make holds busy.
+            var nodes=await Task.Run(WindowsUsbInventory.ScanFast);
+            if(nodes.Count>0)
+            {
+                Need(nodes.Count==1,"Отключите лишние устройства.");
+                if(!Ask("Для пробной записи нужна холодная загрузка. Полностью отключите USB, аккумулятор и внешнее питание этой платы. Оставьте её отключённой и нажмите «Да».")){SetOutcome("Отменено; записи нет.");return;}
+                Need((await Task.Run(WindowsUsbInventory.ScanFast)).Count==0,"Отключение RK3308 не подтверждено.");
+            }
+            if(!Ask("Подключите именно ранее исследованный PVCR 5004 в исходном холодном MaskROM через Rockusb, к прежнему USB-порту. Убедитесь в стабильном питании. Нажмите «Да» для проверки и загрузки временного Loader.")){SetOutcome("Отменено; записи нет.");return;}
+            Stop();var fresh=await StableUsbNodes();
+            Need(ReadTransportSelector.Select(fresh)==ReadBackend.RockchipCli,"Для записи нужен Rockusb.");
+            await Identify();
+            Need(usbMode=="MaskROM"&&!cliUsbPlugCandidate&&location=="212","Нужен исходный MaskROM на прежнем LocationID 212.");
+            string loc=location!;
+            ReadTransportSelector.CheckNode(fresh[0],await Task.Run(WindowsUsbInventory.ScanFast));
+            using(var f=new FileStream(loader,FileMode.Open,FileAccess.Read,FileShare.Read))
+            {
+                Need(RamBootPlan.Read(f).Sha256.Equals(OemReadLimitCandidate.CandidateSha,StringComparison.OrdinalIgnoreCase),"Loader SHA256 изменился.");
+                Stop();ramRepairWriteLock=true;suspectMemory=true;autoRamAttempted=true;
+                writeTrial5004=new Pvcr5004WriteTrialPolicy(loc,loader);
+                Log("TRIAL RAM TRANSFER START; exact OEM candidate "+candidate.Sha256);
+                Need(CliBootState.DownloadResult(await Run(Target("db",loader)))=="ok","Передача RAM Loader не подтверждена.");
+                Log("TRIAL RAM TRANSFER ACK; no automatic retry");
+            }
+            InvalidateUsb();
+            var after=await StableUsbNodes();
+            Need(ReadTransportSelector.Select(after)==ReadBackend.RockchipCli,"Транспорт изменился.");
+            await Identify();
+            Need(location==loc&&CliBootState.CanRead(usbMode,cliUsbPlugCandidate),"USB plug не подтверждён.");
+            using var session=await OpenReadTransport(temp,ReadBackend.RockchipCli);
+            var identity=await session.Identity();Log(identity.Summary());
+            Need(Pvcr5004FastProfile.Rejection(identity,loc)==null,"Профиль цели не совпадает.");
+            async Task Check()
+            {
+                Stop();if(!DeviceDiagnostic.Same(identity,await session.Identity()))throw new IOException("Идентичность Flash изменилась.");
+            }
+            async Task<byte[]> Read(uint lba,uint n)
+            {
+                Stop();byte[] b=await session.Read(lba,n);
+                Need(b.Length==n*512L&&ReadComparison.CcSectors(b)==0,$"Неполное чтение или CC: 0x{lba:X}.");
+                return b;
+            }
+            async Task<byte[]> Twice(uint lba,uint n)
+            {
+                byte[] a=await Read(lba,n),b=await Read(lba,n);
+                Need(a.AsSpan().SequenceEqual(b),$"Повторное чтение отличается: 0x{lba:X}.");
+                return a;
+            }
+            async Task Gpt()
+            {
+                await Check();var gpt=await PartitionLayout.AssessGpt(identity.Capacity,Twice);
+                Need(gpt.State==GptState.Agreed&&gpt.DiagnosticPartitions!=null&&Pvcr5004CaptureReview.Matches(gpt.DiagnosticPartitions),"Обе исходные GPT должны совпадать.");
+                Need(ServiceFirmware.CompareLayout(service.Parameter!.Text,identity.Capacity,gpt).Matches,"OEM Parameter отличается.");
+                await Check();Log("TRIAL GPT AGREED");
+            }
+            foreach(var sample in new[]{(Lba:0u,Hash:"C384BC3A79EF1CBF1BD48F4CFAC70F3F1AC36E86BC8AAAE3EA3DF8145C281E5C"),
+                (Lba:8192u,Hash:"075A4755C6B194F9106EE01AD0AA24DE29C64E8766CAEA56727AB24DEF8D4F97")})
+                Need(DeviceDiagnostic.Digest(await Twice(sample.Lba,64))==sample.Hash,"Исходные контрольные выборки отличаются.");
+            await Gpt();Progress(1,"Проверка двух диапазонов");
+            async Task CheckWindow(Pvcr5004AlignedReview.Window w,string expected)
+            {
+                byte[] whole=await Twice(w.Lba,w.Sectors);
+                Need(DeviceDiagnostic.Digest(whole)==expected,"SHA256 диапазона "+w.Partition+" отличается.");
+                // 128-sector aligned requests worked in the prior home matrix.
+                // Do not conceal disagreement within the actual write window.
+                for(uint done=0;done<w.Sectors;done+=128)
+                {
+                    uint n=Math.Min(128u,w.Sectors-done);
+                    byte[] b=await Read(w.Lba+done,n);
+                    Need(b.AsSpan().SequenceEqual(whole.AsSpan(checked((int)done*512),checked((int)n*512))),
+                        $"Дробное чтение {w.Partition} 0x{w.Lba+done:X} отличается.");
+                }
+                await Check();Log($"TRIAL WINDOW {w.Partition} SHA256 {expected}; whole/repeat/aligned128 match");
+            }
+            var boot=Pvcr5004AlignedReview.Windows[0];var home=Pvcr5004AlignedReview.Windows[1];
+            var guards=new[]{(Lba:0x6000u,Hash:"12A4812C02DCDE68CCF19FC5190A022B7DD1284EF79AA53D889FDDB6B9C18F90"),
+                (Lba:0x6600u,Hash:"8A39D2ABD3999AB73C34DB2476849CDDF303CE389B35826850F9A700589B4A90"),
+                (Lba:0x3a600u,Hash:"67C67031AF4723E406F1CF6A589F3DF86FB7A58177FADA5D29711ACA8467210A")};
+            async Task CheckStableGuards()
+            {
+                foreach(var g in guards)
+                    Need(DeviceDiagnostic.Digest(await Twice(g.Lba,512))==g.Hash,$"Контрольный блок 0x{g.Lba:X} отличается.");
+                await Check();Log("TRIAL STABLE GUARDS MATCH 3/3");
+            }
+            async Task<bool> RightGuard(string label)
+            {
+                byte[] a=await Read(0x3aa00,512),b=await Read(0x3aa00,512);
+                string ah=DeviceDiagnostic.Digest(a),bh=DeviceDiagnostic.Digest(b);
+                // Store live samples privately; never replace the original full dump.
+                File.WriteAllBytes(Path.Combine(dir,"private-guard-"+label+"-a.bin"),a);
+                File.WriteAllBytes(Path.Combine(dir,"private-guard-"+label+"-b.bin"),b);
+                bool ok=ah==bh&&ah=="215BB9B491332EEF0866592351C4C2AA97F03CFBD3D61450C1372919AC379CB9";
+                Log($"TRIAL RIGHT GUARD {label}: {ah}; repeat {bh}; "+(ok?"MATCH":"UNVERIFIED"));
+                return ok;
+            }
+            await CheckWindow(boot,boot.OriginalSha256);
+            await CheckStableGuards();Progress(2,"Подтверждение записи boot");
+            if(!Ask("ЭКСПЕРИМЕНТАЛЬНАЯ ЗАПИСЬ. Записать исправленный диапазон boot: LBA 0x6200, 1024 сектора (512 КиБ)? "+
+                "Ранее запись этим OEM Loader не проверялась. Возможны потеря доступа к NAND и дальнейшая невозможность запуска. "+
+                "Полный исходный дамп сохранён. Другие разделы не планируется изменять. Не отключайте питание. Продолжить?"))
+            {Log("TRIAL CANCELLED before write");SetOutcome("Запись отменена.");return;}
+            async Task Write(Pvcr5004AlignedReview.Window w)
+            {
+                string path=Path.Combine(offline,$"aligned-{w.Partition}-{w.Lba:X8}-after.bin");
+                using var f=new FileStream(path,FileMode.Open,FileAccess.Read,FileShare.Read);
+                Need(f.Length==w.Sectors*512L&&Convert.ToHexString(await SHA256.HashDataAsync(f))==w.ReplacementSha256,"Исправленный файл изменён.");
+                await Check();Stop();
+                string[] args=Pvcr5004WriteTrialPolicy.WriteArgs(syntax,w,path);
+                // Persist the attempt marker before any possible NAND mutation.
+                Log($"TRIAL WRITE START {w.Partition} LBA 0x{w.Lba:X} sectors {w.Sectors}; SHA256 {w.ReplacementSha256}");
+                donorWriteAttempted=true;started=true;
+                writeTrial5004!.Arm(syntax,w,path);
+                string reply=await Run(Target(args));Log("TRIAL CLI OUTPUT "+reply.Replace("\r"," ").Replace("\n"," | "));
+                Log("TRIAL WRITE COMMAND RETURNED "+w.Partition+"; readback required");
+                await CheckWindow(w,w.ReplacementSha256);
+                verified++;Log("TRIAL READBACK MATCH "+w.Partition+"; logical read only");
+            }
+            await Write(boot);await Gpt();await CheckStableGuards();
+            Progress(3,"Подготовка записи home");
+            await CheckWindow(home,home.OriginalSha256);
+            bool beforeRight=await RightGuard("before-home");
+            await Check();
+            if(!Ask("boot: запись и обратное чтение совпали. Записать исправленный home: LBA 0x3A800, 512 секторов (256 КиБ)? "+
+                (beforeRight?"Соседний блок сейчас совпадает, но ранее наблюдалась нестабильность. ":"Соседний блок 0x3AA00 НЕ подтверждён. Это известное расхождение; невозможно доказать, что запись не затронет соседние данные. ")+
+                "Риск необратимого повреждения остаётся. Соседний блок не входит в команду WL. Продолжить?"))
+            {Log("TRIAL HOME DECLINED; boot verified; no reboot");SetOutcome("boot записан; home не записывался. Пришлите журнал.");return;}
+            await Write(home);Progress(4,"Итоговые проверки");
+            await CheckWindow(boot,boot.ReplacementSha256);
+            await Gpt();await CheckStableGuards();
+            bool afterRight=await RightGuard("after-home");
+            await Check();
+            complete=true;
+            Log($"TRIAL COMPLETE; target windows matched {verified}/2; right guard before={(beforeRight?"MATCH":"UNVERIFIED")}; after={(afterRight?"MATCH":"UNVERIFIED")}; no reboot; physical integrity and boot not proven");
+            Progress(5,"Запись завершена");
+            SetOutcome(beforeRight&&afterRight?"Два диапазона совпали при чтении. Запуск не проверен.":"Два диапазона совпали; соседний блок не подтверждён. Не перезагружайте до анализа.");
+        }
+        catch(Exception e)
+        {
+            Log("TRIAL ERROR "+e.Message);
+            Log(started?"TRIAL WRITE INTERRUPTED OR UNCERTAIN; DO NOT RETRY OR REBOOT":"TRIAL PREFLIGHT STOPPED; NO NAND WRITE");
+            throw;
+        }
+        finally
+        {
+            writeTrial5004?.Finish();stopRead.Enabled=false;InvalidateUsb();confirmed.Checked=false;
+            Append($"Отчёт записи: {journal}\r\nДиапазоны с совпавшим обратным чтением: {verified}/2. "+(started&&!complete?"Не повторяйте запись и не перезагружайте до анализа.":"Автоматической перезагрузки нет.")+"\r\n");
+            ShowJournal(true);
+        }
+    }
+}

@@ -12,6 +12,7 @@ internal sealed partial class MainWindow
     {
         if(cliQuarantined)throw new IOException("Предыдущий процесс CLI не подтвердил завершение. Закройте программу, проверьте USB и процессы Rockchip.");
         readLimitExperiment?.Check(args);
+        writeTrial5004?.Check(args);
         var timeout=OperationLimits.ForCommand(args);
         var psi=new ProcessStartInfo(assets.Cli){WorkingDirectory=Path.GetDirectoryName(assets.Cli)!,UseShellExecute=false,RedirectStandardOutput=true,RedirectStandardError=true,CreateNoWindow=true};
         foreach(var a in args)psi.ArgumentList.Add(a);

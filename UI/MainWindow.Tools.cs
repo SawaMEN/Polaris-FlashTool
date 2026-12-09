@@ -91,6 +91,7 @@ internal sealed partial class MainWindow
         service.Controls.Add(DeviceButton("Предварительная проверка выровненных блоков 5004",ProbeObserved5004Aligned));
         service.Controls.Add(DeviceButton("Диагностика расхождения home (5004)",ProbeObserved5004HomeMatrix));
         service.Controls.Add(Make("Проверить журнал OEM 5004",ReviewObserved5004OemReport));
+        CardActions(Card(firmware,"PVCR 5004 — экспериментальная запись","Только свой точный дамп, заводской IMG и два исправленных выровненных диапазона boot/home. Начните с отключённым роботом; отдельные подтверждения, обратное чтение, без автоматического повтора или перезапуска. Риск необратимого повреждения NAND.")).Controls.Add(ForModel(Make("Экспериментально записать boot и home (5004)",Run5004RepairTrial)));
         service.Controls.Add(DeviceButton("Тест OEM Loader 2024 (5004, только RAM)",TestOemServiceLoader));
         service.Controls.Add(Make("Автоподготовка USB по модели",PrepareServiceFirmwareAutomatically));
         service.Controls.Add(Make("Подготовить USB из выбранного IMG",PrepareServiceFirmwareUsb));
