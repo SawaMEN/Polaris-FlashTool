@@ -230,6 +230,9 @@ internal sealed partial class MainWindow
             // Optional offline derivative. A failure here never invalidates
             // the already verified full capture or authorizes another USB read.
             SetOutcome("Полное двойное чтение подтверждено. Экспериментальный дамп сохранён.");
+            try{await SavePartitionHealth(Path.Combine(dir,"experimental-read-limit-verified.img"),model);}
+            catch(Exception e) when(e is IOException or InvalidDataException or UnauthorizedAccessException or OperationCanceledException)
+            {Log("PARTITION HEALTH STOPPED: "+e.Message+"; verified dump retained");}
             if(model=="PVCR 5004")
             {
                 try

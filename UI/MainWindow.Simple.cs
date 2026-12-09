@@ -10,6 +10,7 @@ internal sealed partial class MainWindow
     readonly Label simpleReport=TextLabel("Проверка ещё не выполнена.",10,false,Muted);
     DataGridView? simpleResults;
     Button? simpleScan, simpleBackup, simpleRestore;
+    readonly List<Button> simpleDeviceActions=new();
     bool IsSpecialist=>specialistMode.Checked;
     static bool SimplePage(int index)=>index is 0 or 2 or 3 or 4;
     void BuildSimplePages()
@@ -40,14 +41,16 @@ internal sealed partial class MainWindow
         result.Controls.Add(simpleResults);result.SizeChanged+=(_,_)=>simpleResults.Width=Math.Max(230,result.Width-result.Padding.Horizontal);
         CardActions(result).Controls.Add(Make("Открыть отчёты",OpenReportsFolder));
         var backup=Add(2,"Резервная копия","Два чтения всей доступной памяти, проверка SHA-256 и автоматический анализ разделов. Для 5004 используется OEM с расширенным чтением.");
-        CardActions(backup).Controls.Add(ForModel(Primary("Создать копию",()=>RunSimpleRead(true))));
+        var copyAction=ForModel(Primary("Создать копию",()=>RunSimpleRead(true)));
+        simpleDeviceActions.Add(copyAction);CardActions(backup).Controls.Add(copyAction);
         var local=Add(2,"Сохранённые файлы","Открыть папку, проверить сохранённый RAW или извлечь содержимое.");
         var localActions=CardActions(local);
         localActions.Controls.Add(Make("Папка копий",OpenAutomaticBackups));
         localActions.Controls.Add(ForModel(Make("Проверить дамп",AnalyzePartitionHealth)));
         localActions.Controls.Add(Make("Открыть образ",AnalyzeFileAuto));
         var recovery=Add(3,"Мастер восстановления","Программа предложит только доступный проверенный сценарий. Запись всегда требует отдельного подтверждения.");
-        CardActions(recovery).Controls.Add(ForModel(Primary("Найти и исправить повреждения",RunSimpleRestore)));
+        var repairAction=ForModel(Primary("Найти и исправить повреждения",RunSimpleRestore));
+        simpleDeviceActions.Add(repairAction);CardActions(recovery).Controls.Add(repairAction);
         Hint(recovery,"5004: точечный ремонт известных boot/home. 5001: проверенный на одном роботе донорский сценарий 6001, с предупреждением о совместимости. Другие модели: только квалифицированный пакет.");
         var fw=Add(4,"Заводские прошивки","Если робот запускается, штатное обновление через USB предпочтительнее сырой записи NAND.");
         CardActions(fw).Controls.Add(ForModel(Primary("Подготовить USB с прошивкой",PrepareServiceFirmwareAutomatically)));
@@ -85,10 +88,12 @@ internal sealed partial class MainWindow
         simpleHint.Text=model==null?"Выберите модель по наклейке корпуса.":
             locked?"Сеанс завершён или заблокирован. Для новой операции проверьте журнал, перезапустите программу и выполните холодное подключение.":
             usbState==RecoveryHints.UsbState.Multiple?"Отключите лишние устройства.":"Модель: "+model+". Выберите задачу; подготовка выполняется внутри мастера.";
-        foreach(var b in new[]{simpleScan,simpleBackup,simpleRestore})
+        foreach(var b in new[]{simpleScan,simpleBackup,simpleRestore}.Concat(simpleDeviceActions))
             if(b!=null)b.Enabled=!busy&&model!=null&&!locked&&usbState!=RecoveryHints.UsbState.Multiple;
-        // Generic guarded buttons on other simple pages use the same entry
-        // checks inside their handlers. No hidden control authorizes a write.
+    }
+    void ClearSimpleHealth()
+    {
+        simpleResults?.Rows.Clear();simpleReport.Text="Проверка ещё не выполнена для выбранной модели.";
     }
     void DisplayPartitionHealth(PartitionHealth.Report report)
     {
@@ -134,11 +139,12 @@ internal sealed partial class MainWindow
         await WaitSimpleConnection();
         await PrepareDeviceAutomatically();
         if(!connectionReady||preparedIdentity==null)throw new IOException("Рабочее подключение не подтверждено.");
-        if(backup&&boundaryReadLimitDetected&&SelectedModel()=="PVCR 5001"&&loadedRamChoice==LoaderCatalog.ForumCandidate)
+        if(boundaryReadLimitDetected&&SelectedModel()=="PVCR 5001"&&loadedRamChoice==LoaderCatalog.ForumCandidate&&activeBackend==ReadBackend.RockchipCli)
         {
             await RunReadLimitCandidate(null);return;
         }
-        if(backup)await RunWizard();else await DiagnoseDevice();
+        if(backup||!suspectMemory)await RunWizard();else await DiagnoseDevice();
+        if(!IsSpecialist&&!readStopRequested)ShowPage(0);
     }
     async Task RunSimpleRestore()
     {
@@ -146,7 +152,11 @@ internal sealed partial class MainWindow
         string model=SelectedModel();
         if(model=="PVCR 5004")
         {
-            await Run5004RepairTrial();return;
+            string? original=await Task.Run(()=>Pvcr5004RepairReview.FindObservedDump(AutomaticBackupRoot()));
+            if(original!=null){await Run5004RepairTrialCore(original);return;}
+            if(!Ask("Нет квалифицированного исходного дампа для точечного ремонта. Сначала создать двойной дамп и определить повреждённые разделы? Записи не будет."))return;
+            await CaptureSimple5004();
+            return;
         }
         if(model=="PVCR 5001")
         {
@@ -254,7 +264,12 @@ internal sealed partial class MainWindow
                 Log("EXPERIMENTAL CAPTURE VERIFIED; bytes="+result.Bytes+"; SHA256="+result.Sha256+"; no recovery authority");
             }
             var report=await SavePartitionHealth(Path.Combine(dir,"experimental-read-limit-verified.img"),"PVCR 5004");
-            SetOutcome(report.Exact5004Source?"Дамп подтверждён; известные повреждения найдены. Для ремонта — новый холодный сеанс.":"Дамп и анализ сохранены. Запись не выполнялась.");
+            if(report.Exact5004Source)
+                SetOutcome("Известные повреждения найдены. Для ремонта перезапустите программу, выполните холодное подключение и выберите восстановление.");
+            else if(report.Rows.Any(x=>x.Status is PartitionHealth.State.KnownDamage or PartitionHealth.State.IntegrityFailed))
+                SetOutcome("Обнаружены признаки повреждения. Автоматическая запись недоступна: нужен квалифицированный источник.");
+            else SetOutcome("Дамп и анализ сохранены. Подтверждённых повреждений в проверенных областях не обнаружено; непроверенные разделы отмечены.");
+            if(!IsSpecialist)ShowPage(0);
         }
         catch(Exception e)
         {
@@ -262,6 +277,6 @@ internal sealed partial class MainWindow
             if(File.Exists(final)&&!File.Exists(final+".partial"))File.Move(final,final+".partial");
             Log("SIMPLE CAPTURE STOPPED; "+e.Message+"; no automatic retry or write");throw;
         }
-        finally{stopRead.Enabled=false;InvalidateUsb();confirmed.Checked=false;Append("Папка: "+dir+"\r\n");ShowJournal(true);}
+        finally{stopRead.Enabled=false;InvalidateUsb();confirmed.Checked=false;Append("Папка: "+dir+"\r\n");if(IsSpecialist)ShowJournal(true);}
     }
 }

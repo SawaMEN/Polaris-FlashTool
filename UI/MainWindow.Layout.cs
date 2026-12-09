@@ -995,7 +995,7 @@ internal sealed partial class MainWindow
             autoProbedNode=null;InvalidateUsb();UpdateLoaderStatus();RefreshActionState();
         };
         modelSelect.SelectedIndexChanged+=(_,_)=>{
-            autoDetectedModel=null;
+            ClearSimpleHealth();autoDetectedModel=null;
             loadedRamChoice=null;loadedRamNode=null;loadedRamUsbPlug=false;displayedRamChoice=null;displayedRamNode=null;ramLoaderTransferConfirmed=false;autoProbedNode=null;lastAdvice=null;
             rejectedAutomaticLoaders.Clear();rejectedAutomaticInstance=null;boundaryReadLimitDetected=false;
             confirmed.Checked=false;capacity.Clear();start.Text="0x0";count.Clear();InvalidateUsb();

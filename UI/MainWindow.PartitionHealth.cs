@@ -8,7 +8,7 @@ internal sealed partial class MainWindow
         string destination=Path.Combine(ReportsRoot(),"partition-health-"+Guid.NewGuid().ToString("N")+".json");
         File.WriteAllText(destination,JsonSerializer.Serialize(report,new JsonSerializerOptions{WriteIndented=true,Converters={new System.Text.Json.Serialization.JsonStringEnumConverter()}}));
         DisplayPartitionHealth(report);
-        Append(report.Summary()+"\r\nОтчёт: "+destination+"\r\n");ShowJournal(true);
+        Append(report.Summary()+"\r\nОтчёт: "+destination+"\r\n");if(IsSpecialist)ShowJournal(true);else ShowPage(0);
         return report;
     }
     async Task AnalyzePartitionHealth()
