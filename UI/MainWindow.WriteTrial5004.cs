@@ -65,8 +65,9 @@ internal sealed partial class MainWindow
                 if(!Ask("Для пробной записи нужна холодная загрузка. Полностью отключите USB, аккумулятор и внешнее питание этой платы. Оставьте её отключённой и нажмите «Да».")){SetOutcome("Отменено; записи нет.");return;}
                 Need((await Task.Run(WindowsUsbInventory.ScanFast)).Count==0,"Отключение RK3308 не подтверждено.");
             }
-            if(!Ask("Подключите именно ранее исследованный PVCR 5004 в исходном холодном MaskROM через Rockusb, к прежнему USB-порту. Убедитесь в стабильном питании. Нажмите «Да» для проверки и загрузки временного Loader.")){SetOutcome("Отменено; записи нет.");return;}
-            Stop();var fresh=await StableUsbNodes();
+            if(!Ask("Подключите именно ранее исследованный PVCR 5004 в исходном холодном MaskROM к прежнему USB-порту. Мастер сам предложит Rockusb при необходимости. Убедитесь в стабильном питании. Нажмите «Да» для проверки и загрузки временного Loader.")){SetOutcome("Отменено; записи нет.");return;}
+            Stop();var fresh=await WaitNative5004Node(Log);
+            fresh=await Ensure5004WizardDriver(fresh,"Rockusb","trial before boot",Log);
             Need(ReadTransportSelector.Select(fresh)==ReadBackend.RockchipCli,"Для записи нужен Rockusb.");
             await Identify();
             Need(usbMode=="MaskROM"&&!cliUsbPlugCandidate&&location=="212","Нужен исходный MaskROM на прежнем LocationID 212.");
@@ -82,7 +83,8 @@ internal sealed partial class MainWindow
                 Log("TRIAL RAM TRANSFER ACK; no automatic retry");
             }
             InvalidateUsb();
-            var after=await StableUsbNodes();
+            var after=await WaitNative5004Node(Log);
+            after=await Ensure5004WizardDriver(after,"Rockusb","trial after boot",Log);
             Need(ReadTransportSelector.Select(after)==ReadBackend.RockchipCli,"Транспорт изменился.");
             await Identify();
             Need(location==loc&&CliBootState.CanRead(usbMode,cliUsbPlugCandidate),"USB plug не подтверждён.");
