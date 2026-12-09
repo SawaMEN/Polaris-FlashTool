@@ -3,61 +3,87 @@ namespace PolarisFlashTool;
 
 internal sealed partial class MainWindow
 {
-    readonly CheckBox specialistMode=new(){Text="Инструменты специалиста",AutoSize=true,ForeColor=Color.FromArgb(218,228,240),Margin=new Padding(5,12,0,0)};
-    readonly List<Control> specialistCards=new(),simpleCards=new();
-    readonly Label simpleStatus=TextLabel("Подключите робот",15,true);
+    readonly CheckBox specialistMode=new(){Text="Вернуться в простой режим",AutoSize=false,Height=38,Width=170,ForeColor=Color.FromArgb(218,228,240),Margin=new Padding(5,12,0,0)};
+    readonly Label simpleStatus=TextLabel("Подключите робот",20,true);
     readonly Label simpleHint=TextLabel("Выберите модель по наклейке.",10,false,Muted);
-    readonly Label simpleReport=TextLabel("Проверка ещё не выполнена.",10,false,Muted);
+    readonly Label simpleReport=TextLabel("",10,false,Muted);
+    TableLayoutPanel? dashboard,healthPanel;
     DataGridView? simpleResults;
-    Button? simpleScan, simpleBackup, simpleRestore;
-    readonly List<Button> simpleDeviceActions=new();
+    Button? simpleScan,moreActions;
+    ContextMenuStrip? simpleMenu;
+    TableLayoutPanel? mainShell,expertSidebar;
     bool IsSpecialist=>specialistMode.Checked;
-    static bool SimplePage(int index)=>index is 0 or 2 or 3 or 4;
+    bool resume5004, restartForRepair;
+    PartitionHealth.Report? lastHealth;
+    string? lastHealthPath;
+    bool capturedForRepair;
+    static bool SimplePage(int index)=>index==0;
+    bool SimpleSessionLocked=>cliQuarantined||ramRepairWriteLock||donorWriteAttempted||readLimitExperiment!=null||writeTrial5004!=null;
+    bool CanOfferKnownRepair=>lastHealth?.Exact5004Source==true&&lastHealth.Rows.Any(x=>x.Status==PartitionHealth.State.KnownDamage)&&
+        !string.IsNullOrWhiteSpace(lastHealthPath)&&modelSelect.SelectedItem as string=="PVCR 5004";
+    bool CanRestartForKnownRepair=>CanOfferKnownRepair&&capturedForRepair&&readLimitExperiment!=null&&ramRepairWriteLock&&!cliQuarantined&&!donorWriteAttempted&&writeTrial5004==null;
     void BuildSimplePages()
     {
-        foreach(var page in pages)
-            specialistCards.AddRange(page.Controls.Cast<Control>());
-        FlowLayoutPanel Add(int index,string heading,string detail)
-        {
-            var card=Card(pages[index],heading,detail);simpleCards.Add(card);return card;
-        }
-        var state=Add(0,"Состояние робота","Подключение USB определяется автоматически. Модель подтверждается по наклейке.");
-        state.Controls.Add(simpleStatus);state.Controls.Add(simpleHint);
-        var tasks=Add(0,"Что нужно сделать?","Драйвер, временный Loader и проверка памяти подбираются внутри выбранного мастера.");
-        var actions=CardActions(tasks);
-        simpleScan=ForModel(Primary("Диагностика",()=>RunSimpleRead(false)));actions.Controls.Add(simpleScan);
-        simpleBackup=ForModel(Make("Создать резервную копию",()=>RunSimpleRead(true)));actions.Controls.Add(simpleBackup);
-        simpleRestore=ForModel(Make("Восстановить робот",RunSimpleRestore));actions.Controls.Add(simpleRestore);
-        CardActions(tasks).Controls.Add(Make("Как подключить",ConnectionHelp));
-        var result=Add(0,"Результаты диагностики","Подтверждённое повреждение, читаемость и неопределённое состояние различаются.");
-        result.Controls.Add(simpleReport);
-        simpleResults=new DataGridView{ReadOnly=true,AllowUserToAddRows=false,AllowUserToDeleteRows=false,AllowUserToResizeRows=false,
-            RowHeadersVisible=false,AutoSizeColumnsMode=DataGridViewAutoSizeColumnsMode.Fill,Height=232,Width=550,
-            BackgroundColor=Color.White,BorderStyle=BorderStyle.None,SelectionMode=DataGridViewSelectionMode.FullRowSelect,
-            MultiSelect=false,EnableHeadersVisualStyles=false,ColumnHeadersHeight=30,RowTemplate={Height=25}};
+        dashboard=new TableLayoutPanel{Dock=DockStyle.Fill,ColumnCount=1,RowCount=2,Padding=new Padding(26,22,26,18),BackColor=Canvas,Margin=new Padding(0)};
+        dashboard.ColumnStyles.Add(new ColumnStyle(SizeType.Percent,100));
+        dashboard.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+        dashboard.RowStyles.Add(new RowStyle(SizeType.Percent,100));
+        pageHost.Controls.Add(dashboard);
+        var intro=new TableLayoutPanel{Dock=DockStyle.Top,AutoSize=true,AutoSizeMode=AutoSizeMode.GrowAndShrink,ColumnCount=1,RowCount=3,BackColor=Color.White,Padding=new Padding(24,18,24,18),Margin=new Padding(0,0,0,14)};
+        intro.ColumnStyles.Add(new ColumnStyle(SizeType.Percent,100));
+        for(int i=0;i<3;i++)intro.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+        simpleStatus.Dock=DockStyle.Top;simpleStatus.Margin=new Padding(0,0,0,8);
+        simpleHint.Dock=DockStyle.Top;simpleHint.Margin=new Padding(0,0,0,14);
+        intro.Controls.Add(simpleStatus,0,0);intro.Controls.Add(simpleHint,0,1);
+        simpleScan=ForModel(Primary("Начать проверку",RunUnifiedWizard));
+        simpleScan.Dock=DockStyle.Top;simpleScan.AutoSize=false;simpleScan.Height=48;
+        simpleScan.Margin=new Padding(0);simpleScan.Font=new Font("Segoe UI",11,FontStyle.Bold);
+        intro.Controls.Add(simpleScan,0,2);
+        intro.SizeChanged+=(_,_)=>{
+            int width=Math.Max(120,intro.ClientSize.Width-intro.Padding.Horizontal);
+            simpleStatus.MaximumSize=new Size(width,0);simpleHint.MaximumSize=new Size(width,0);
+        };
+        dashboard.Controls.Add(intro,0,0);
+        healthPanel=new TableLayoutPanel{Dock=DockStyle.Fill,ColumnCount=1,RowCount=2,BackColor=Color.White,Padding=new Padding(16,12,16,12),Margin=new Padding(0),Visible=false};
+        healthPanel.ColumnStyles.Add(new ColumnStyle(SizeType.Percent,100));
+        healthPanel.RowStyles.Add(new RowStyle(SizeType.AutoSize));healthPanel.RowStyles.Add(new RowStyle(SizeType.Percent,100));
+        simpleReport.Dock=DockStyle.Top;simpleReport.Margin=new Padding(0,0,0,8);
+        healthPanel.Controls.Add(simpleReport,0,0);
+        healthPanel.SizeChanged+=(_,_)=>simpleReport.MaximumSize=new Size(Math.Max(120,healthPanel.ClientSize.Width-healthPanel.Padding.Horizontal),0);
+        simpleResults=new DataGridView{Dock=DockStyle.Fill,ReadOnly=true,AllowUserToAddRows=false,AllowUserToDeleteRows=false,AllowUserToResizeRows=false,
+            RowHeadersVisible=false,AutoSizeColumnsMode=DataGridViewAutoSizeColumnsMode.Fill,
+            ScrollBars=ScrollBars.Vertical,BackgroundColor=Color.White,BorderStyle=BorderStyle.None,
+            SelectionMode=DataGridViewSelectionMode.FullRowSelect,MultiSelect=false,EnableHeadersVisualStyles=false,
+            ColumnHeadersHeight=30,RowTemplate={Height=27},Margin=new Padding(0)};
         simpleResults.ColumnHeadersDefaultCellStyle.BackColor=Canvas;
-        simpleResults.Columns.Add("Part","Раздел");simpleResults.Columns.Add("State","Состояние");simpleResults.Columns.Add("Action","Рекомендация");
-        simpleResults.Columns[0].FillWeight=55;simpleResults.Columns[1].FillWeight=95;simpleResults.Columns[2].FillWeight=150;
-        result.Controls.Add(simpleResults);result.SizeChanged+=(_,_)=>simpleResults.Width=Math.Max(230,result.Width-result.Padding.Horizontal);
-        CardActions(result).Controls.Add(Make("Открыть отчёты",OpenReportsFolder));
-        var backup=Add(2,"Резервная копия","Два чтения всей доступной памяти, проверка SHA-256 и автоматический анализ разделов. Для 5004 используется OEM с расширенным чтением.");
-        var copyAction=ForModel(Primary("Создать копию",()=>RunSimpleRead(true)));
-        simpleDeviceActions.Add(copyAction);CardActions(backup).Controls.Add(copyAction);
-        var local=Add(2,"Сохранённые файлы","Открыть папку, проверить сохранённый RAW или извлечь содержимое.");
-        var localActions=CardActions(local);
-        localActions.Controls.Add(Make("Папка копий",OpenAutomaticBackups));
-        localActions.Controls.Add(ForModel(Make("Проверить дамп",AnalyzePartitionHealth)));
-        localActions.Controls.Add(Make("Открыть образ",AnalyzeFileAuto));
-        var recovery=Add(3,"Мастер восстановления","Программа предложит только доступный проверенный сценарий. Запись всегда требует отдельного подтверждения.");
-        var repairAction=ForModel(Primary("Найти и исправить повреждения",RunSimpleRestore));
-        simpleDeviceActions.Add(repairAction);CardActions(recovery).Controls.Add(repairAction);
-        Hint(recovery,"5004: точечный ремонт известных boot/home. 5001: проверенный на одном роботе донорский сценарий 6001, с предупреждением о совместимости. Другие модели: только квалифицированный пакет.");
-        var fw=Add(4,"Заводские прошивки","Если робот запускается, штатное обновление через USB предпочтительнее сырой записи NAND.");
-        CardActions(fw).Controls.Add(ForModel(Primary("Подготовить USB с прошивкой",PrepareServiceFirmwareAutomatically)));
-        CardActions(fw).Controls.Add(Make("Проверить файл прошивки",InspectServiceFirmware));
-        var app=Add(4,"Обслуживание","Обновление EXE и каталог файлов.");
-        CardActions(app).Controls.Add(Make("Проверить обновления",CheckAndInstallUpdate));
-        CardActions(app).Controls.Add(Make("Папка плагинов",OpenPluginsFolder));
+        simpleResults.Columns.Add("Part","Раздел");simpleResults.Columns.Add("State","Состояние");simpleResults.Columns.Add("Action","Действие");
+        simpleResults.Columns[0].FillWeight=45;simpleResults.Columns[1].FillWeight=100;simpleResults.Columns[2].FillWeight=135;
+        healthPanel.Controls.Add(simpleResults,0,1);dashboard.Controls.Add(healthPanel,0,1);
+        simpleMenu=new ContextMenuStrip();
+        void Item(string name,Func<Task> action,bool modelRequired=false)
+        {
+            var item=new ToolStripMenuItem(name){Tag=modelRequired};
+            item.Click+=async(_,_)=>await ExecuteOperation(name,action);
+            simpleMenu.Items.Add(item);
+        }
+        Item("Восстановление из проверенного источника",RunSimpleRestore,true);
+        Item("Проверить сохранённый дамп",AnalyzePartitionHealth,true);
+        Item("Открыть папку резервных копий",OpenAutomaticBackups);
+        Item("Открыть отчёты",OpenReportsFolder);
+        simpleMenu.Items.Add(new ToolStripSeparator());
+        Item("Подготовить USB с заводской прошивкой",PrepareServiceFirmwareAutomatically,true);
+        Item("Как подключить",ConnectionHelp);
+        Item("Проверить обновления",CheckAndInstallUpdate);
+        simpleMenu.Items.Add(new ToolStripSeparator());
+        var expert=new ToolStripMenuItem("Режим специалиста");
+        expert.Click+=(_,_)=>{if(!busy)specialistMode.Checked=!IsSpecialist;};
+        simpleMenu.Items.Add(expert);
+        simpleMenu.Opening+=(_,e)=>{
+            e.Cancel=busy;
+            foreach(var item in simpleMenu.Items.OfType<ToolStripMenuItem>())
+                item.Enabled=!busy&&(!(item.Tag is true)||modelSelect.SelectedItem is string);
+            expert.Text=IsSpecialist?"Вернуться в простой режим":"Режим специалиста";
+        };
         specialistMode.CheckedChanged+=(_,_)=>{
             if(busy)return;
             automaticConnection.Checked=IsSpecialist;
@@ -69,49 +95,101 @@ internal sealed partial class MainWindow
     }
     void ApplyWorkspaceMode()
     {
-        foreach(var c in specialistCards)c.Visible=IsSpecialist;
-        foreach(var c in simpleCards)c.Visible=!IsSpecialist;
-        for(int i=0;i<navigation.Count;i++)navigation[i].Visible=IsSpecialist||SimplePage(i);
+        if(mainShell!=null&&expertSidebar!=null)
+        {
+            mainShell.SuspendLayout();
+            expertSidebar.Visible=IsSpecialist;
+            mainShell.ColumnStyles[0].Width=IsSpecialist?232:0;
+            mainShell.ResumeLayout(true);
+        }
+        if(dashboard!=null)dashboard.Visible=!IsSpecialist;
+        if(!IsSpecialist)foreach(var page in pages)page.Visible=false;
+        headerDevice.Visible=IsSpecialist;headerDescription.Visible=IsSpecialist;
+        if(healthPanel!=null)healthPanel.Visible=!IsSpecialist&&lastHealth!=null;
     }
     void RefreshSimpleState(string? model)
     {
-        simpleStatus.Text=usbState switch
-        {
-            RecoveryHints.UsbState.Ready=>connectionReady?"Робот подключён • память отвечает":"Робот найден",
-            RecoveryHints.UsbState.Multiple=>"Подключите только один робот",
-            RecoveryHints.UsbState.DriverMissing=>"Робот найден • требуется драйвер",
-            RecoveryHints.UsbState.DriverError=>"Робот найден • проблема драйвера",
-            _=>"Ожидание USB"
-        };
-        simpleStatus.ForeColor=usbState==RecoveryHints.UsbState.Ready?Color.FromArgb(20,117,84):Ink;
-        bool locked=cliQuarantined||ramRepairWriteLock||donorWriteAttempted||readLimitExperiment!=null||writeTrial5004!=null;
+        if(simpleScan==null)return;
+        bool locked=SimpleSessionLocked;
+        bool repair=CanOfferKnownRepair;
+        simpleStatus.Text=resume5004?"Продолжение восстановления":
+            lastHealth!=null?"Проверка завершена":
+            usbState switch
+            {
+                RecoveryHints.UsbState.Ready=>"Робот найден",
+                RecoveryHints.UsbState.Multiple=>"Подключите один робот",
+                RecoveryHints.UsbState.DriverMissing or RecoveryHints.UsbState.DriverError or RecoveryHints.UsbState.Unsupported=>"Робот найден",
+                _=>"Подключите робот"
+            };
+        simpleStatus.ForeColor=lastHealth!=null||usbState==RecoveryHints.UsbState.Ready?Color.FromArgb(20,117,84):Ink;
         simpleHint.Text=model==null?"Выберите модель по наклейке корпуса.":
-            locked?"Сеанс завершён или заблокирован. Для новой операции проверьте журнал, перезапустите программу и выполните холодное подключение.":
-            usbState==RecoveryHints.UsbState.Multiple?"Отключите лишние устройства.":"Модель: "+model+". Выберите задачу; подготовка выполняется внутри мастера.";
-        foreach(var b in new[]{simpleScan,simpleBackup,simpleRestore}.Concat(simpleDeviceActions))
-            if(b!=null)b.Enabled=!busy&&model!=null&&!locked&&usbState!=RecoveryHints.UsbState.Multiple;
+            resume5004?"Мастер проверит холодный MaskROM и исходные диапазоны перед записью.":
+            repair?(locked?(CanRestartForKnownRepair?"Найдены известные повреждения. Для записи требуется новый холодный сеанс.":"Сеанс заблокирован. Проверьте журнал; повторной записи нет."):"Найдены известные повреждения. Можно подготовить точечный ремонт."):
+            locked?"Результат сохранён. Для новой операции требуется новый холодный сеанс.":
+            usbState==RecoveryHints.UsbState.Multiple?"Отключите лишние устройства.":"Программа проверит память, сохранит копию и предложит доступное восстановление.";
+        simpleScan.Text=resume5004?"Продолжить восстановление":repair?(locked?"Перезапустить для восстановления":"Восстановить"):"Начать проверку";
+        simpleScan.Enabled=!busy&&model!=null&&usbState!=RecoveryHints.UsbState.Multiple&&(!locked||CanRestartForKnownRepair);
     }
     void ClearSimpleHealth()
     {
-        simpleResults?.Rows.Clear();simpleReport.Text="Проверка ещё не выполнена для выбранной модели.";
+        lastHealth=null;lastHealthPath=null;capturedForRepair=false;resume5004=false;
+        simpleResults?.Rows.Clear();simpleReport.Text="";
+        if(healthPanel!=null)healthPanel.Visible=false;
     }
-    void DisplayPartitionHealth(PartitionHealth.Report report)
+    void DisplayPartitionHealth(PartitionHealth.Report report,string path)
     {
         if(simpleResults==null)return;
+        lastHealth=report;lastHealthPath=path;capturedForRepair=false;resume5004=false;
         simpleResults.Rows.Clear();
         foreach(var row in report.Rows)
         {
             string state=row.Status switch{
-                PartitionHealth.State.KnownDamage=>"Повреждён (известный)",
-                PartitionHealth.State.IntegrityFailed=>"Контрольная сумма неверна",
+                PartitionHealth.State.KnownDamage=>"Повреждён",
+                PartitionHealth.State.IntegrityFailed=>"Ошибка SHA1",
                 PartitionHealth.State.KnownRepaired=>"Восстановлен",
                 PartitionHealth.State.Readable=>"Читается",
-                _=>"Не подтверждён"};
-            int i=simpleResults.Rows.Add(row.Name,state,row.Recommendation);
+                _=>"Не проверен"};
+            string action=row.Status switch{
+                PartitionHealth.State.KnownDamage when report.Exact5004Source=>"Доступен ремонт",
+                PartitionHealth.State.KnownDamage or PartitionHealth.State.IntegrityFailed=>"Нужен проверенный источник",
+                PartitionHealth.State.KnownRepaired or PartitionHealth.State.Readable=>"Сохранить",
+                _=>"Не записывать"};
+            int i=simpleResults.Rows.Add(row.Name,state,action);
             simpleResults.Rows[i].Cells[1].Style.ForeColor=row.Status is PartitionHealth.State.KnownDamage or PartitionHealth.State.IntegrityFailed?Danger:
                 row.Status is PartitionHealth.State.Readable or PartitionHealth.State.KnownRepaired?Color.FromArgb(20,117,84):Muted;
         }
-        simpleReport.Text=$"Разделов: {report.Rows.Count}; повреждения: {report.Rows.Count(x=>x.Status is PartitionHealth.State.KnownDamage or PartitionHealth.State.IntegrityFailed)}; неподтверждённые: {report.Rows.Count(x=>x.Status==PartitionHealth.State.Unverified)}. Читаемость не доказывает исправность.";
+        int damaged=report.Rows.Count(x=>x.Status is PartitionHealth.State.KnownDamage or PartitionHealth.State.IntegrityFailed);
+        int unknown=report.Rows.Count(x=>x.Status==PartitionHealth.State.Unverified);
+        simpleReport.Text=report.Rows.Count==0?"Разметка не подтверждена. Запись недоступна.":
+            $"По дампу: {report.Rows.Count} разделов · повреждения {damaged} · не проверены {unknown}. Читаемость ≠ исправность.";
+        if(healthPanel!=null)healthPanel.Visible=!IsSpecialist;
+        RefreshSimpleState(modelSelect.SelectedItem as string);
+    }
+    internal void ResumeKnown5004()
+    {
+        // Command-line intent only. No driver change, upload or write until
+        // the user clicks the main action and passes the existing checks.
+        modelSelect.SelectedItem="PVCR 5004";resume5004=true;RefreshActionState();
+    }
+    async Task RunUnifiedWizard()
+    {
+        if(resume5004)
+        {
+            resume5004=false;await RunSimpleRestore();return;
+        }
+        if(CanOfferKnownRepair)
+        {
+            if(CanRestartForKnownRepair)
+            {
+                if(Ask("Диагностика завершена, исходный дамп сохранён. Для безопасного перехода к записи требуется новый сеанс. Перезапустить программу? В новом окне нажмите «Продолжить восстановление»; мастер потребует холодный MaskROM и отдельное подтверждение записи."))
+                    restartForRepair=true;
+                return;
+            }
+            RequireSimpleSession();
+            await Run5004RepairTrialCore(lastHealthPath);return;
+        }
+        ClearSimpleHealth();
+        await RunSimpleRead(true);
     }
     void RequireSimpleSession()
     {
@@ -264,8 +342,9 @@ internal sealed partial class MainWindow
                 Log("EXPERIMENTAL CAPTURE VERIFIED; bytes="+result.Bytes+"; SHA256="+result.Sha256+"; no recovery authority");
             }
             var report=await SavePartitionHealth(Path.Combine(dir,"experimental-read-limit-verified.img"),"PVCR 5004");
+            capturedForRepair=report.Exact5004Source&&!readStopRequested;
             if(report.Exact5004Source)
-                SetOutcome("Известные повреждения найдены. Для ремонта перезапустите программу, выполните холодное подключение и выберите восстановление.");
+                SetOutcome("Известные повреждения найдены. Нажмите «Перезапустить для восстановления».");
             else if(report.Rows.Any(x=>x.Status is PartitionHealth.State.KnownDamage or PartitionHealth.State.IntegrityFailed))
                 SetOutcome("Обнаружены признаки повреждения. Автоматическая запись недоступна: нужен квалифицированный источник.");
             else SetOutcome("Дамп и анализ сохранены. Подтверждённых повреждений в проверенных областях не обнаружено; непроверенные разделы отмечены.");

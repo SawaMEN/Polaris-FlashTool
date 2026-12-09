@@ -90,6 +90,7 @@ internal static class Program
             runtime=EmbeddedTools.Open();
             cleanup=true;
             using var window=new MainWindow(runtime);
+            if(args.Length==1&&args[0]=="--continue-5004-repair")window.ResumeKnown5004();
             try { Application.Run(window); }
             finally { cleanup=window.CanCleanupResources; }
         }
@@ -214,13 +215,35 @@ internal sealed partial class MainWindow : Form
     Button Make(string title,Func<Task> action)
     {
         var b=StyledButton(title);buttons.Add(b);
-        b.Click+=async(_,_)=>{
-            if(busy)return;busy=true;operationOutcomeSet=false;readStopRequested=false;EnableInputs(false);operationProgress.Style=ProgressBarStyle.Marquee;operationProgress.Visible=true;status.Text=b.Text+"…";
-            try{await action();if(!operationOutcomeSet)status.Text="Завершено. Проверьте журнал.";}
-            catch(OperationCanceledException){status.Text="Операция остановлена";Append("Операция остановлена оператором. Если запись уже началась, проверьте журнал; не повторяйте её и не перезагружайте устройство до анализа результата.\r\n");}
-            catch(Exception e){InvalidateUsb();confirmed.Checked=false;status.Text="Остановлено";Append("ОШИБКА: "+e.Message+"\r\n");ShowJournal(true);MessageBox.Show(this,e.Message,"Операция остановлена",MessageBoxButtons.OK,MessageBoxIcon.Warning);}
-            finally{busy=false;stopRead.Enabled=false;stopRead.Visible=false;operationProgress.Visible=false;EnableInputs(true);if(updateExitRequested)Close();}
-        };return b;
+        b.Click+=async(_,_)=>await ExecuteOperation(b.Text,action);
+        return b;
+    }
+    async Task ExecuteOperation(string title,Func<Task> action)
+    {
+        if(busy)return;
+        busy=true;operationOutcomeSet=false;readStopRequested=false;EnableInputs(false);
+        operationProgress.Style=ProgressBarStyle.Marquee;operationProgress.Visible=true;status.Text=title+"…";
+        try{await action();if(!operationOutcomeSet)status.Text="Завершено. Проверьте результат.";}
+        catch(OperationCanceledException){status.Text="Операция остановлена";Append("Операция остановлена оператором. Если запись уже началась, проверьте журнал; не повторяйте её и не перезагружайте устройство до анализа результата.\r\n");}
+        catch(Exception e){InvalidateUsb();confirmed.Checked=false;status.Text="Остановлено";Append("ОШИБКА: "+e.Message+"\r\n");ShowJournal(true);MessageBox.Show(this,e.Message,"Операция остановлена",MessageBoxButtons.OK,MessageBoxIcon.Warning);}
+        finally
+        {
+            busy=false;stopRead.Enabled=false;stopRead.Visible=false;operationProgress.Visible=false;EnableInputs(true);
+            if(updateExitRequested)Close();
+            else if(restartForRepair)
+            {
+                restartForRepair=false;
+                try
+                {
+                    if(!CanRestartForKnownRepair)throw new IOException("Переход к новому сеансу не подтверждён.");
+                    var info=new ProcessStartInfo(Environment.ProcessPath??throw new IOException("Не найден путь EXE")){UseShellExecute=true};
+                    info.ArgumentList.Add("--continue-5004-repair");
+                    using var next=Process.Start(info)??throw new IOException("Не удалось запустить новый сеанс.");
+                    Close();
+                }
+                catch(Exception e){SetOutcome("Перезапуск не выполнен: "+e.Message);ShowJournal(true);}
+            }
+        }
     }
     void EnableInputs(bool v)
     {
@@ -232,7 +255,7 @@ internal sealed partial class MainWindow : Form
         if(backupList!=null)backupList.Enabled=v;
         if(pluginList!=null)pluginList.Enabled=v;
         foreach(var b in navigation)b.Enabled=v;
-        specialistMode.Enabled=v;
+        specialistMode.Enabled=v;if(moreActions!=null)moreActions.Enabled=v;
         capacity.ReadOnly=true;
         if(v)RefreshActionState();
     }

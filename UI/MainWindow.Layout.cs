@@ -299,6 +299,15 @@ internal sealed partial class MainWindow
         if(index<0||index>=pages.Count)throw new ArgumentOutOfRangeException(nameof(index));
         if(!IsSpecialist&&!SimplePage(index))index=0;
         pageIndex=index;
+        if(!IsSpecialist)
+        {
+            foreach(var page in pages)page.Visible=false;
+            if(dashboard!=null){dashboard.Visible=true;dashboard.BringToFront();}
+            pageTitle.Text="Polaris Flash Tool";headerDescription.Visible=false;
+            return;
+        }
+        if(dashboard!=null)dashboard.Visible=false;
+        headerDescription.Visible=true;
         pageHost.SuspendLayout();
         try
         {
@@ -893,12 +902,14 @@ internal sealed partial class MainWindow
     void BuildInterface()
     {
         Text=$"Polaris Flash Tool — v{typeof(MainWindow).Assembly.GetName().Version?.ToString(3)}";
-        MinimumSize=new Size(820,580);Size=new Size(1080,760);StartPosition=FormStartPosition.CenterScreen;
+        MinimumSize=new Size(820,580);Size=new Size(860,620);StartPosition=FormStartPosition.CenterScreen;
         Font=new Font("Segoe UI",10);AutoScaleMode=AutoScaleMode.Dpi;BackColor=Canvas;ForeColor=Ink;
         var shell=new TableLayoutPanel{Dock=DockStyle.Fill,ColumnCount=2,RowCount=1,Margin=new Padding(0),Padding=new Padding(0)};
-        shell.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute,208));shell.ColumnStyles.Add(new ColumnStyle(SizeType.Percent,100));
+        mainShell=shell;
+        shell.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute,0));shell.ColumnStyles.Add(new ColumnStyle(SizeType.Percent,100));
         shell.RowStyles.Add(new RowStyle(SizeType.Percent,100));Controls.Add(shell);
         var sidebar=new TableLayoutPanel{Dock=DockStyle.Fill,ColumnCount=1,RowCount=3,Margin=new Padding(0),Padding=new Padding(12,16,12,12),BackColor=Nav};
+        expertSidebar=sidebar;
         sidebar.RowStyles.Add(new RowStyle(SizeType.AutoSize));sidebar.RowStyles.Add(new RowStyle(SizeType.Percent,100));sidebar.RowStyles.Add(new RowStyle(SizeType.AutoSize));
         var brand=new FlowLayoutPanel{AutoSize=true,FlowDirection=FlowDirection.TopDown,WrapContents=false,Margin=new Padding(4,0,0,18)};
         brand.Controls.Add(TextLabel("POLARIS",20,true,Color.White));brand.Controls.Add(TextLabel("FLASH TOOL",10,true,Color.FromArgb(148,185,235)));
@@ -906,6 +917,11 @@ internal sealed partial class MainWindow
         var navList=new FlowLayoutPanel{Dock=DockStyle.Fill,FlowDirection=FlowDirection.TopDown,WrapContents=false,AutoScroll=true,Margin=new Padding(0)};
         for(int i=0;i<SectionNames.Length;i++)navList.Controls.Add(SidebarButton(i));
         navList.Controls.Add(specialistMode);
+        navList.SizeChanged+=(_,_)=>{
+            int width=Math.Max(80,navList.ClientSize.Width-SystemInformation.VerticalScrollBarWidth-4);
+            foreach(var button in navigation)button.Width=width;
+            specialistMode.Width=Math.Max(70,width-specialistMode.Margin.Horizontal);
+        };
         sidebar.Controls.Add(navList,0,1);
         sidebar.Controls.Add(TextLabel("RK3308  /  v"+typeof(MainWindow).Assembly.GetName().Version?.ToString(3),9,false,Color.FromArgb(148,167,190)),0,2);
         shell.Controls.Add(sidebar,0,0);
@@ -932,7 +948,8 @@ internal sealed partial class MainWindow
         var footer=new TableLayoutPanel{Dock=DockStyle.Fill,AutoSize=true,ColumnCount=1,RowCount=3,BackColor=Color.White,Margin=new Padding(0),Padding=new Padding(24,5,20,8)};
         var footerActions=Flow();footerActions.Padding=new Padding(0);
         journalToggle=StyledButton("Журнал");journalToggle.Click+=(_,_)=>ShowJournal(workspace.Panel2Collapsed);
-        footerActions.Controls.Add(journalToggle);footerActions.Controls.Add(stopRead);stopRead.Visible=false;
+        moreActions=StyledButton("Ещё");moreActions.Click+=(_,_)=>{if(!busy)simpleMenu?.Show(moreActions,new Point(0,-1),ToolStripDropDownDirection.AboveRight);};
+        footerActions.Controls.Add(moreActions);footerActions.Controls.Add(journalToggle);footerActions.Controls.Add(stopRead);stopRead.Visible=false;
         stopRead.Text="Остановить";stopRead.FlatStyle=FlatStyle.Flat;stopRead.FlatAppearance.BorderColor=Line;stopRead.BackColor=Color.White;stopRead.ForeColor=Danger;stopRead.MinimumSize=new Size(0,36);
         stopRead.EnabledChanged+=(_,_)=>stopRead.Visible=stopRead.Enabled;
         status.ForeColor=Ink;status.MaximumSize=new Size(620,0);status.Margin=new Padding(0,4,0,4);
@@ -1014,7 +1031,7 @@ internal sealed partial class MainWindow
         FormClosed+=(_,_)=>{usbTimer.Stop();usbTimer.Dispose();};
         DiscoverForumLoader();UpdateLoaderStatus();
         uiReady=true;RefreshActionState();ShowPage(0);ShowJournal(false);
-        Append("Выберите модель и задачу. Мастера сами готовят подключение; NAND без отдельного подтверждения не записывается. Исследовательские инструменты скрыты.\r\n");
+        Append("Выберите модель и нажмите «Начать проверку». Диагностика, копия и предложение ремонта выполняются в одном мастере; без отдельного подтверждения NAND не записывается.\r\n");
         Append("PVCR 5004: прямое чтение через модифицированный OEM; известный ремонт boot/home. PVCR 5001: сохранён проверенный донорский сценарий. Другие модели — по квалифицированному пакету.\r\n");
     }
     internal void VerifyConstructedUi()
@@ -1066,13 +1083,31 @@ internal sealed partial class MainWindow
             window.DrawToBitmap(bitmap,new Rectangle(Point.Empty,bitmap.Size));
             bitmap.Save(Path.Combine(screenshots,name+".png"),System.Drawing.Imaging.ImageFormat.Png);
         }
-        if(window.IsSpecialist||window.driverSelect.Visible||window.loaderSelect.Visible||window.navigation.Where((b,i)=>!SimplePage(i)).Any(b=>b.Visible)||
+        if(window.IsSpecialist||window.driverSelect.Visible||window.loaderSelect.Visible||window.navigation.Any(b=>b.Visible)||
+            window.expertSidebar?.Visible!=false||window.mainShell?.ColumnStyles[0].Width!=0||
+            window.dashboard?.Visible!=true||window.pages.Any(p=>p.Visible)||window.healthPanel?.Visible!=false||
             window.simpleScan==null||!window.simpleScan.Visible||window.simpleScan.Enabled)
-            throw new Exception("Simplified default workspace");
+            throw new Exception("Single-screen default workspace");
         window.modelSelect.SelectedItem="PVCR 5004";window.RefreshActionState();Application.DoEvents();
-        if(!window.simpleScan.Enabled||window.simpleRestore?.Enabled!=true||window.simpleBackup?.Enabled!=true)
-            throw new Exception("Simple wizard requires USB before starting");
+        if(!window.simpleScan.Enabled||window.simpleScan.Text!="Начать проверку")throw new Exception("Unified wizard requires USB before starting");
         Snapshot("00-simple-overview");
+        window.Size=window.MinimumSize;Application.DoEvents();
+        if(window.dashboard!.Width>window.pageHost.ClientSize.Width||window.dashboard.Height>window.pageHost.ClientSize.Height||
+            window.pages.Any(p=>p.Visible)||window.expertSidebar!.Visible)
+            throw new Exception("Default dashboard overflow.");
+        Snapshot("00-simple-minimum");
+        var row=new PartitionHealth.Row("boot",0x4100,0x4f00,new string('0',64),PartitionHealth.State.KnownDamage,"fixture","fixture");
+        var report=new PartitionHealth.Report("PVCR 5004",Pvcr5004CaptureReview.ObservedHash,"fixture",new[]{row},true);
+        window.DisplayPartitionHealth(report,"fixture.img");Application.DoEvents();
+        if(window.healthPanel?.Visible!=true||window.simpleResults?.Rows.Count!=1||window.simpleScan.Text!="Восстановить")
+            throw new Exception("Unified repair result");
+        window.ramRepairWriteLock=true;window.RefreshActionState();
+        if(window.simpleScan.Enabled)throw new Exception("Unqualified locked repair enabled");
+        window.ramRepairWriteLock=false;window.ResumeKnown5004();
+        if(window.simpleScan.Text!="Продолжить восстановление"||!window.simpleScan.Enabled)
+            throw new Exception("Explicit resume selection");
+        Snapshot("00-simple-result");
+        window.Size=new Size(1080,760);
         window.modelSelect.SelectedIndex=-1;
         window.specialistMode.Checked=true;Application.DoEvents();
         if(!window.driverSelect.Visible||!window.loaderSelect.Visible||!window.automaticConnection.Visible||
@@ -1151,7 +1186,7 @@ internal sealed partial class MainWindow
            window.deviceButtons.Where(x=>x.Value==ReadBackend.RockchipCli).Any(x=>x.Key.Enabled)||window.recoveryButtons.Any(b=>b.Enabled))
             throw new Exception("Device/transport/recovery gating.");
         window.EnableInputs(false);
-        if(window.buttons.Any(b=>b.Enabled)||window.navigation.Any(b=>b.Enabled)||window.specialistMode.Enabled||window.modelSelect.Enabled||window.loaderSelect.Enabled||window.confirmed.Enabled||window.prepareAction!.Enabled||
+        if(window.buttons.Any(b=>b.Enabled)||window.navigation.Any(b=>b.Enabled)||window.moreActions?.Enabled==true||window.specialistMode.Enabled||window.modelSelect.Enabled||window.loaderSelect.Enabled||window.confirmed.Enabled||window.prepareAction!.Enabled||
             window.driverSelect.Enabled||window.automaticConnection.Enabled||window.automaticDiagnostic.Enabled||window.taskSelectors.Any(x=>x.Enabled))
             throw new Exception("Busy operation input guard.");
         window.EnableInputs(true);
