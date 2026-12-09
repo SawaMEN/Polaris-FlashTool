@@ -83,10 +83,20 @@ internal sealed class RuntimeCdcPort:Stream
     {
         ArgumentNullException.ThrowIfNull(buffer);if(offset<0||count<0||offset>buffer.Length-count)throw new ArgumentOutOfRangeException();
         if(count==0)return 0;Check();
-        byte[] chunk=new byte[Math.Min(count,16384)];
-        if(!ReadFile(handle,chunk,(uint)chunk.Length,out uint got,IntPtr.Zero))throw Error("CDC read");
-        Check();if(got>chunk.Length||got==0&&!passiveBootLog)throw new IOException("CDC response timeout or invalid length.");
-        chunk.AsSpan(0,(int)got).CopyTo(buffer.AsSpan(offset));return (int)got;
+        int length=Math.Min(count,16384);
+        bool readDirectly=passiveBootLog&&offset==0;
+        byte[] chunk=readDirectly?buffer:new byte[length];
+        if(!ReadFile(handle,chunk,(uint)length,out uint got,IntPtr.Zero))throw Error(passiveBootLog?"UART read":"CDC read");
+        // A stop requested during the passive read must preserve the bytes just received.
+        if(!passiveBootLog)Check();
+        if(got>length||got==0&&!passiveBootLog)throw new IOException("CDC response timeout or invalid length.");
+        if(!readDirectly)chunk.AsSpan(0,(int)got).CopyTo(buffer.AsSpan(offset));
+        return (int)got;
+    }
+    internal uint? ReadBootReceiveErrors()
+    {
+        if(!passiveBootLog)throw new InvalidOperationException("UART capture status requires passive mode.");
+        return ClearCommError(handle,out uint errors,IntPtr.Zero)?errors:null;
     }
     public override void Write(byte[] buffer,int offset,int count)
     {
@@ -110,6 +120,7 @@ internal sealed class RuntimeCdcPort:Stream
     [DllImport("kernel32.dll",SetLastError=true)] static extern bool GetCommState(SafeFileHandle h,ref Dcb d);
     [DllImport("kernel32.dll",SetLastError=true)] static extern bool SetCommState(SafeFileHandle h,ref Dcb d);
     [DllImport("kernel32.dll",SetLastError=true)] static extern bool SetCommTimeouts(SafeFileHandle h,ref Timeouts t);
+    [DllImport("kernel32.dll",SetLastError=true)] static extern bool ClearCommError(SafeFileHandle h,out uint errors,IntPtr status);
     [DllImport("kernel32.dll",SetLastError=true)] static extern bool ReadFile(SafeFileHandle h,[Out] byte[] data,uint len,out uint got,IntPtr ov);
     [DllImport("kernel32.dll",SetLastError=true)] static extern bool WriteFile(SafeFileHandle h,byte[] data,uint len,out uint sent,IntPtr ov);
 }
