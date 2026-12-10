@@ -47,7 +47,19 @@ internal sealed partial class MainWindow
         }
     }
 
-    Task Run5004Emergency()=>Run5004RepairTrialCore(null,full:true);
+    async Task Run5004Emergency()
+    {
+        if(SelectedModel()!="PVCR 5004")throw new IOException("Выберите PVCR 5004.");
+        if(SimpleSessionLocked)
+        {
+            if(!CanRestartForEmergency)
+                throw new IOException("Сеанс заблокирован после иной операции или попытки записи. Проверьте журнал; автоматический перезапуск не разрешён.");
+            if(Ask("Чтение завершено или остановлено. Для аварийной прошивки нужен новый сеанс. Перезапустить программу? В новом окне нажмите «Продолжить аварийное восстановление», выберите разделы и выполните холодное подключение. Запись сама не начнётся."))
+                restartForEmergency=true;
+            return;
+        }
+        await Run5004RepairTrialCore(null,full:true);
+    }
     string[] Pick5004EmergencyGroups()
     {
         using var form=new Form{Text="PVCR 5004 — аварийная прошивка",Width=455,Height=335,

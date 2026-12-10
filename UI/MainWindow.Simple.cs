@@ -14,6 +14,11 @@ internal sealed partial class MainWindow
     TableLayoutPanel? mainShell,expertSidebar;
     bool IsSpecialist=>specialistMode.Checked;
     bool resume5004, restartForRepair;
+    bool resumeEmergency5004, restartForEmergency;
+    // Only a read-only RAM session can request an emergency transition.
+    // Never restart to work around an uncertain or attempted write.
+    bool CanRestartForEmergency=>modelSelect.SelectedItem as string=="PVCR 5004"&&
+        readLimitExperiment!=null&&ramRepairWriteLock&&!cliQuarantined&&!donorWriteAttempted&&writeTrial5004==null;
     PartitionHealth.Report? lastHealth;
     string? lastHealthPath;
     bool capturedForRepair;
@@ -116,7 +121,7 @@ internal sealed partial class MainWindow
         if(simpleScan==null)return;
         bool locked=SimpleSessionLocked;
         bool repair=CanOfferKnownRepair;
-        simpleStatus.Text=resume5004?"Продолжение восстановления":
+        simpleStatus.Text=resumeEmergency5004?"Подготовка аварийного восстановления":resume5004?"Продолжение восстановления":
             lastHealth!=null?"Проверка завершена":
             usbState switch
             {
@@ -127,16 +132,17 @@ internal sealed partial class MainWindow
             };
         simpleStatus.ForeColor=lastHealth!=null||usbState==RecoveryHints.UsbState.Ready?Color.FromArgb(20,117,84):Ink;
         simpleHint.Text=model==null?"Выберите модель по наклейке корпуса.":
+            resumeEmergency5004?"Выберите разделы. Мастер проверит исходный дамп, холодный MaskROM и создаст свежую копию перед отдельным подтверждением записи.":
             resume5004?"Мастер проверит холодный MaskROM и исходные диапазоны перед записью.":
             repair?(locked?(CanRestartForKnownRepair?"Найдены известные повреждения. Для записи требуется новый холодный сеанс.":"Сеанс заблокирован. Проверьте журнал; повторной записи нет."):"Найдены известные повреждения. Можно подготовить точечный ремонт."):
             locked?"Результат сохранён. Для новой операции требуется новый холодный сеанс.":
             usbState==RecoveryHints.UsbState.Multiple?"Отключите лишние устройства.":"Программа проверит память, сохранит копию и предложит доступное восстановление.";
-        simpleScan.Text=resume5004?"Продолжить восстановление":repair?(locked?"Перезапустить для восстановления":"Восстановить"):"Начать проверку";
+        simpleScan.Text=resumeEmergency5004?"Продолжить аварийное восстановление":resume5004?"Продолжить восстановление":repair?(locked?"Перезапустить для восстановления":"Восстановить"):"Начать проверку";
         simpleScan.Enabled=!busy&&model!=null&&usbState!=RecoveryHints.UsbState.Multiple&&(!locked||CanRestartForKnownRepair);
     }
     void ClearSimpleHealth()
     {
-        lastHealth=null;lastHealthPath=null;capturedForRepair=false;resume5004=false;
+        lastHealth=null;lastHealthPath=null;capturedForRepair=false;resume5004=false;resumeEmergency5004=false;
         simpleResults?.Rows.Clear();simpleReport.Text="";
         if(healthPanel!=null)healthPanel.Visible=false;
     }
@@ -176,8 +182,16 @@ internal sealed partial class MainWindow
         // the user clicks the main action and passes the existing checks.
         modelSelect.SelectedItem="PVCR 5004";resume5004=true;RefreshActionState();
     }
+    internal void ResumeEmergency5004()
+    {
+        modelSelect.SelectedItem="PVCR 5004";resumeEmergency5004=true;RefreshActionState();
+    }
     async Task RunUnifiedWizard()
     {
+        if(resumeEmergency5004)
+        {
+            resumeEmergency5004=false;await Run5004Emergency();return;
+        }
         if(resume5004)
         {
             resume5004=false;await RunSimpleRestore();return;

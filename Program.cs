@@ -91,6 +91,7 @@ internal static class Program
             cleanup=true;
             using var window=new MainWindow(runtime);
             if(args.Length==1&&args[0]=="--continue-5004-repair")window.ResumeKnown5004();
+            else if(args.Length==1&&args[0]=="--continue-5004-emergency")window.ResumeEmergency5004();
             try { Application.Run(window); }
             finally { cleanup=window.CanCleanupResources; }
         }
@@ -230,14 +231,15 @@ internal sealed partial class MainWindow : Form
         {
             busy=false;stopRead.Enabled=false;stopRead.Visible=false;operationProgress.Visible=false;EnableInputs(true);
             if(updateExitRequested)Close();
-            else if(restartForRepair)
+            else if(restartForRepair||restartForEmergency)
             {
-                restartForRepair=false;
+                bool emergency=restartForEmergency;
+                restartForRepair=false;restartForEmergency=false;
                 try
                 {
-                    if(!CanRestartForKnownRepair)throw new IOException("Переход к новому сеансу не подтверждён.");
+                    if(emergency?!CanRestartForEmergency:!CanRestartForKnownRepair)throw new IOException("Переход к новому сеансу не подтверждён.");
                     var info=new ProcessStartInfo(Environment.ProcessPath??throw new IOException("Не найден путь EXE")){UseShellExecute=true};
-                    info.ArgumentList.Add("--continue-5004-repair");
+                    info.ArgumentList.Add(emergency?"--continue-5004-emergency":"--continue-5004-repair");
                     using var next=Process.Start(info)??throw new IOException("Не удалось запустить новый сеанс.");
                     Close();
                 }
