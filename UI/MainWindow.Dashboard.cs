@@ -51,7 +51,7 @@ internal sealed partial class MainWindow
         AddDashboardTask(dashboardTasks,0,"Резервная копия","Сохраните содержимое памяти для диагностики и ремонта.",
             Navigate("Открыть копии",WorkPage.Backups));
         quickRestoreAction=Make("Восстановить",RunSimpleRestore);
-        AddDashboardTask(dashboardTasks,1,"Восстановление","Проверенный сценарий для выбранной модели. Остальные способы — во вкладке восстановления.",
+        AddDashboardTask(dashboardTasks,1,"Восстановление","Мастер для PVCR 5001 и 5004.",
             quickRestoreAction);
         AddDashboardTask(dashboardTasks,2,"Анализ на ПК","Проверьте сохранённый дамп или образ.",
             Make("Открыть файл",AnalyzeFileAuto));
