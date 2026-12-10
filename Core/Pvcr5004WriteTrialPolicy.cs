@@ -1,18 +1,18 @@
 namespace PolarisFlashTool;
 
-// A separate explicit two-window repair trial, not a bypass of the normal
-// read-only experiment. The only possible writes are the two fixed WL calls,
-// in order, armed individually after live checks and operator consent.
-internal sealed class Pvcr5004WriteTrialPolicy(string location,string loader)
+// Only the explicitly selected, fixed WL sequence is accepted. Commands
+// are armed individually after live checks and operator consent.
+internal sealed class Pvcr5004WriteTrialPolicy(string location,string loader,bool retry=false)
 {
     bool pendingDb=true,finished;
     int next;
-    IReadOnlyList<Pvcr5004AlignedReview.Window> plan=Pvcr5004AlignedReview.Windows;
+    readonly IReadOnlyList<Pvcr5004AlignedReview.Window> allowed=retry?Pvcr5004Retry.Windows:Pvcr5004AlignedReview.Windows;
+    IReadOnlyList<Pvcr5004AlignedReview.Window> plan=Array.Empty<Pvcr5004AlignedReview.Window>();
     bool planSelected;
     string[]? armed;
-    internal static string[] WriteArgs(DonorCliWrite syntax,Pvcr5004AlignedReview.Window w,string path)
+    internal string[] WriteArgs(DonorCliWrite syntax,Pvcr5004AlignedReview.Window w,string path)
     {
-        if(syntax.Named||syntax.Command!="wl"||!Pvcr5004AlignedReview.Windows.Contains(w)||
+        if(syntax.Named||syntax.Command!="wl"||!allowed.Contains(w)||
             w.Lba%DonorCliWrite.BlockSectors!=0||w.Sectors%DonorCliWrite.BlockSectors!=0)
             throw new IOException("Only exact aligned 5004 WL ranges allowed.");
         return syntax.ExplicitLength?["wl",$"0x{w.Lba:X}",$"0x{w.Sectors:X}",path]:["wl",$"0x{w.Lba:X}",path];
@@ -20,7 +20,8 @@ internal sealed class Pvcr5004WriteTrialPolicy(string location,string loader)
     internal void SelectPlan(IReadOnlyList<Pvcr5004AlignedReview.Window> windows)
     {
         if(pendingDb||finished||planSelected||next!=0||armed!=null||windows.Count==0||
-            !windows.SequenceEqual(Pvcr5004AlignedReview.Windows.Where(w=>windows.Contains(w))))
+            !windows.SequenceEqual(allowed.Where(w=>windows.Contains(w)))||
+            (retry&&windows.Count!=allowed.Count))
             throw new IOException("Invalid selected 5004 repair plan.");
         plan=Array.AsReadOnly(windows.ToArray());planSelected=true;
     }
@@ -76,5 +77,19 @@ internal sealed class Pvcr5004WriteTrialPolicy(string location,string loader)
         Reject(()=>only.SelectPlan(new[]{boot}));Reject(()=>only.Arm(syntax,boot,"boot.bin"));
         only.Arm(syntax,home,"home.bin");only.Check(["-s","212","wl","0x3A800","home.bin"]);
         Reject(()=>only.Arm(syntax,home,"home.bin"));
+        var repeat=new Pvcr5004WriteTrialPolicy("212","loader.bin",true);
+        repeat.Check(["-s","212","db","loader.bin"]);
+        Reject(()=>repeat.SelectPlan(new[]{Pvcr5004Retry.Windows[0]}));
+        Reject(()=>repeat.SelectPlan(Pvcr5004AlignedReview.Windows));
+        Reject(()=>p.WriteArgs(syntax,Pvcr5004Retry.Windows[0],"retry.bin"));
+        repeat.SelectPlan(Pvcr5004Retry.Windows);
+        Reject(()=>repeat.Arm(syntax,boot,"boot.bin"));
+        foreach(var window in Pvcr5004Retry.Windows)
+        {
+            repeat.Arm(syntax,window,"retry.bin");
+            string[] args=["-s","212",..repeat.WriteArgs(syntax,window,"retry.bin")];
+            repeat.Check(args);
+            Reject(()=>repeat.Check(args));
+        }
     }
 }

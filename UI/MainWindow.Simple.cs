@@ -68,6 +68,7 @@ internal sealed partial class MainWindow
             simpleMenu.Items.Add(item);
         }
         Item("Восстановление из проверенного источника",RunSimpleRestore,true);
+        Item("PVCR 5004: повторное восстановление",()=>Run5004RepairTrialCore(null,retry:true),true);
         Item("Проверить сохранённый дамп",AnalyzePartitionHealth,true);
         Item("Открыть папку резервных копий",OpenAutomaticBackups);
         Item("Открыть отчёты",OpenReportsFolder);

@@ -14,7 +14,7 @@ internal static class Pvcr5004RepairReview
         new Range("home",239752,8,"BBDDC935EA9D51AB699D966F4F941B1B4C68FEC9E27B295E2D52C266E0D17612","B8D52BB23A678A595A7DC7E0EB91F317A5DA259C27FA5CA893E9DC89DC1DEBDC")});
     static string Hash(ReadOnlySpan<byte> b)=>Convert.ToHexString(SHA256.HashData(b));
     static void Need(bool condition,string error){if(!condition)throw new InvalidDataException(error);}
-    internal static string? FindObservedDump(string root)
+    internal static string? FindObservedDump(string root,string expected=Pvcr5004CaptureReview.ObservedHash)
     {
         if(!Directory.Exists(root))return null;
         foreach(string dir in Directory.EnumerateDirectories(root,"PVCR-5004-read-limit-experiment-*").OrderByDescending(Directory.GetLastWriteTimeUtc).Take(32))
@@ -23,7 +23,7 @@ internal static class Pvcr5004RepairReview
             if(!File.Exists(path)||(File.GetAttributes(path)&FileAttributes.ReparsePoint)!=0)continue;
             using var file=new FileStream(path,FileMode.Open,FileAccess.Read,FileShare.Read);
             if(file.Length==(long)Pvcr5004CaptureReview.Capacity*512&&
-                Convert.ToHexString(SHA256.HashData(file))==Pvcr5004CaptureReview.ObservedHash)return path;
+                Convert.ToHexString(SHA256.HashData(file))==expected)return path;
         }
         return null;
     }

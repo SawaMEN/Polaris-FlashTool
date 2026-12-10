@@ -8,13 +8,21 @@ internal sealed partial class MainWindow
     // Explicit UI action only. Cold MaskROM is mandatory for write trials;
     // a resident read-only session never grants write authority.
     Task Run5004RepairTrial()=>Run5004RepairTrialCore(null);
-    async Task Run5004RepairTrialCore(string? selectedDump)
+    string? Pick5004Dump(string title)
+    {
+        using var picker=new OpenFileDialog{Title=title,Filter="Распакованный дамп|*.img;*.bin;*.raw"};
+        return picker.ShowDialog(this)==DialogResult.OK?picker.FileName:null;
+    }
+
+    async Task Run5004RepairTrialCore(string? selectedDump,bool retry=false)
     {
         if(SelectedModel()!="PVCR 5004")throw new IOException("Выберите PVCR 5004.");
         if(cliQuarantined||ramRepairWriteLock||donorWriteAttempted||readLimitExperiment!=null||writeTrial5004!=null)
             throw new IOException("Для записи необходим новый запуск программы и холодный MaskROM.");
         string root=AutomaticBackupRoot();Directory.CreateDirectory(root);
-        foreach(string old in Directory.EnumerateDirectories(root,"PVCR-5004-write-trial-*"))
+        using var exclusive=new FileStream(Path.Combine(root,"PVCR-5004-write.lock"),FileMode.OpenOrCreate,FileAccess.Write,FileShare.None);
+        string prefix=retry?"PVCR-5004-retry-":"PVCR-5004-write-trial-";
+        foreach(string old in Directory.EnumerateDirectories(root,prefix+"*"))
         {
             string previous=Path.Combine(old,"operation.txt");
             if(File.Exists(previous)&&File.ReadLines(previous).Any(l=>l.Contains("TRIAL WRITE START ",StringComparison.Ordinal)))
@@ -22,11 +30,20 @@ internal sealed partial class MainWindow
         }
         automaticConnection.Checked=false;
         string? dump=selectedDump??await Task.Run(()=>Pvcr5004RepairReview.FindObservedDump(root));
+        if(retry&&dump==null)dump=Pick5004Dump("Исходный дамп PVCR 5004 до первого ремонта (SHA-256 7EBA9A49…)");
+        if(retry&&dump==null)return;
         if(dump==null)throw new IOException("Не найден точный исходный полный дамп 5004. Донорский архив здесь не используется.");
+        string? retryCapture=null;
+        if(retry)
+        {
+            retryCapture=await Task.Run(()=>Pvcr5004RepairReview.FindObservedDump(root,Pvcr5004Retry.CaptureSha));
+            retryCapture??=Pick5004Dump("Последний дамп PVCR 5004 (SHA-256 953D548F…)");
+            if(retryCapture==null)return;
+        }
         var service=await FindLocalServiceFirmware("PVCR 5004")??await ChooseServiceFirmware();
         if(service==null)return;
         var candidate=await Task.Run(()=>OemReadLimitCandidate.Build(service));
-        string dir=Path.Combine(root,"PVCR-5004-write-trial-"+Guid.NewGuid().ToString("N"));
+        string dir=Path.Combine(root,prefix+Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(dir);
         string offline=Path.Combine(dir,"offline-review"),temp=Path.Combine(dir,"transport-temp"),journal=Path.Combine(dir,"operation.txt");
         Directory.CreateDirectory(temp);
@@ -49,8 +66,19 @@ internal sealed partial class MainWindow
         try
         {
             Progress(0,"Проверка локальных данных");
-            Log("EXPERIMENTAL PVCR 5004 TWO-WINDOW REPAIR; no donor image; risk accepted only through final confirmation.");
-            Log(await Task.Run(()=>Pvcr5004RepairReview.Build(dump,service,offline,()=>readStopRequested)));
+            IReadOnlyList<Pvcr5004Retry.Guard> retryGuards=[];
+            if(retry)
+            {
+                Log("PVCR 5004 REPEAT RECOVERY; source "+Pvcr5004Retry.CaptureSha);
+                Directory.CreateDirectory(offline);
+                retryGuards=await Task.Run(()=>Pvcr5004Retry.Prepare(dump,retryCapture!,offline,()=>readStopRequested));
+                Log("PVCR 5004 REPEAT RECOVERY PLAN VERIFIED OFFLINE");
+            }
+            else
+            {
+                Log("EXPERIMENTAL PVCR 5004 TWO-WINDOW REPAIR; no donor image; risk accepted only through final confirmation.");
+                Log(await Task.Run(()=>Pvcr5004RepairReview.Build(dump,service,offline,()=>readStopRequested)));
+            }
             var syntax=DonorCliWrite.Select(await Run(["-h"],quietSuccess:true));
             Need(!syntax.Named,"Нужен прямой WL, не WLX.");
             string loader=Path.Combine(dir,"OEM-2024-read-limit480M-RAM-EXPERIMENT.bin");
@@ -78,7 +106,7 @@ internal sealed partial class MainWindow
             {
                 Need(RamBootPlan.Read(f).Sha256.Equals(OemReadLimitCandidate.CandidateSha,StringComparison.OrdinalIgnoreCase),"Loader SHA256 изменился.");
                 Stop();ramRepairWriteLock=true;suspectMemory=true;autoRamAttempted=true;
-                writeTrial5004=new Pvcr5004WriteTrialPolicy(loc,loader);
+                writeTrial5004=new Pvcr5004WriteTrialPolicy(loc,loader,retry);
                 Log("TRIAL RAM TRANSFER START; exact OEM candidate "+candidate.Sha256);
                 Need(CliBootState.DownloadResult(await Run(Target("db",loader)))=="ok","Передача RAM Loader не подтверждена.");
                 Log("TRIAL RAM TRANSFER ACK; no automatic retry");
@@ -118,7 +146,74 @@ internal sealed partial class MainWindow
             foreach(var sample in new[]{(Lba:0u,Hash:"C384BC3A79EF1CBF1BD48F4CFAC70F3F1AC36E86BC8AAAE3EA3DF8145C281E5C"),
                 (Lba:8192u,Hash:"075A4755C6B194F9106EE01AD0AA24DE29C64E8766CAEA56727AB24DEF8D4F97")})
                 Need(DeviceDiagnostic.Digest(await Twice(sample.Lba,64))==sample.Hash,"Исходные контрольные выборки отличаются.");
-            await Gpt();Progress(1,"Проверка двух диапазонов");
+            await Gpt();
+            if(retry)
+            {
+                var windows=Pvcr5004Retry.Windows;
+                async Task CheckRetryWindow(Pvcr5004AlignedReview.Window w,string expected)
+                {
+                    byte[] whole=await Twice(w.Lba,w.Sectors);
+                    Need(DeviceDiagnostic.Digest(whole)==expected,$"Данные {w.Partition} 0x{w.Lba:X} отличаются от снимка или файла записи.");
+                    for(uint offset=0;offset<w.Sectors;offset+=512)
+                    {
+                        byte[] part=await Read(w.Lba+offset,512);
+                        Need(part.AsSpan().SequenceEqual(whole.AsSpan((int)offset*512,512*512)),
+                            $"Размер команды влияет на чтение {w.Partition} 0x{w.Lba+offset:X}. Запись остановлена.");
+                    }
+                    await Check();
+                }
+                async Task CheckRetryGuards(IEnumerable<Pvcr5004Retry.Guard> guards)
+                {
+                    foreach(var guard in guards)
+                        Need(DeviceDiagnostic.Digest(await Twice(guard.Lba,Pvcr5004Retry.GuardSectors))==guard.Sha256,
+                            $"Соседние данные 0x{guard.Lba:X} отличаются.");
+                }
+                async Task CheckRetryBoot()
+                {
+                    Need(DeviceDiagnostic.Digest(await Twice(0x4100,0x4f00))==Pvcr5004Retry.BootSha,
+                        "Исправленный раздел boot изменился.");
+                    await Check();
+                }
+                SetOutcome("Сверка шести диапазонов и соседних блоков перед записью…");
+                foreach(var w in windows)await CheckRetryWindow(w,w.OriginalSha256);
+                await CheckRetryGuards(retryGuards);
+                await CheckRetryBoot();
+                Log("PVCR 5004 REPEAT RECOVERY LIVE PREFLIGHT PASSED");
+                writeTrial5004!.SelectPlan(windows);
+                if(!Ask("Записать шесть проверенных диапазонов rootfs, recovery и home (7,5 МиБ) из исходного дампа этой платы? "+
+                    "Предыдущий ремонт уже давал сбой после перезапуска. Возможен повторный отказ. После каждой команды мастер сверит прочитанные данные."))
+                {SetOutcome("Запись отменена.");return;}
+                foreach(var w in windows)
+                {
+                    await Check();
+                    Need(DeviceDiagnostic.Digest(await Read(w.Lba,w.Sectors))==w.OriginalSha256,
+                        $"Диапазон {w.Partition} 0x{w.Lba:X} изменился после проверки.");
+                    string path=Pvcr5004Retry.PathFor(offline,w);
+                    using var file=File.OpenRead(path);
+                    Need(file.Length==w.Sectors*512L&&Convert.ToHexString(await SHA256.HashDataAsync(file))==w.ReplacementSha256,
+                        "Файл повторного восстановления изменился.");
+                    Stop();
+                    Log($"TRIAL WRITE START {w.Partition} LBA 0x{w.Lba:X} sectors {w.Sectors}; SHA256 {w.ReplacementSha256}");
+                    started=true;donorWriteAttempted=true;
+                    writeTrial5004.Arm(syntax,w,path);
+                    await Run(Target(writeTrial5004.WriteArgs(syntax,w,path)));
+                    await CheckRetryWindow(w,w.ReplacementSha256);
+                    await CheckRetryGuards(retryGuards.Where(g=>g.Lba==w.Lba-Pvcr5004Retry.GuardSectors||g.Lba==w.Lba+w.Sectors));
+                    verified++;
+                    Log($"TRIAL READBACK MATCH {w.Partition} 0x{w.Lba:X}; {verified}/{windows.Count}");
+                    ReportRead((uint)verified,(uint)windows.Count,"диапазонов");
+                }
+                SetOutcome("Итоговая проверка всех записанных диапазонов…");
+                foreach(var w in windows)await CheckRetryWindow(w,w.ReplacementSha256);
+                await CheckRetryGuards(retryGuards);
+                await CheckRetryBoot();
+                await Gpt();
+                Log($"TRIAL COMPLETE; {verified}/{windows.Count} readbacks and guards matched");
+                complete=true;
+                SetOutcome("Повторная запись завершена. Все 6 диапазонов совпали при контрольном чтении. Загрузка ещё не проверена.");
+                return;
+            }
+            Progress(1,"Проверка двух диапазонов");
             // The 0.45.19 guard report invalidated the assumption that every
             // aligned128 read is reliable. Combined 1024 reads matched twice.
             // Still require exact intended home bytes, including padding, in
@@ -208,7 +303,7 @@ internal sealed partial class MainWindow
                 using var f=new FileStream(path,FileMode.Open,FileAccess.Read,FileShare.Read);
                 Need(f.Length==w.Sectors*512L&&Convert.ToHexString(await SHA256.HashDataAsync(f))==w.ReplacementSha256,"Исправленный файл изменён.");
                 await Check();Stop();
-                string[] args=Pvcr5004WriteTrialPolicy.WriteArgs(syntax,w,path);
+                string[] args=writeTrial5004!.WriteArgs(syntax,w,path);
                 // Persist the attempt marker before any possible NAND mutation.
                 Log($"TRIAL WRITE START {w.Partition} LBA 0x{w.Lba:X} sectors {w.Sectors}; SHA256 {w.ReplacementSha256}");
                 donorWriteAttempted=true;started=true;
