@@ -1,7 +1,7 @@
 {
   "schema": 1,
   "date": "2026-12-10",
-  "source": "operator diagnostic text; new RAW not received",
+  "source": "operator diagnostic log plus independently extracted and compared three exact logical RAW captures",
   "source_log_sha256": "2f85fa2c3c7f52255f846f39d56fa90d5fc3dc9c14ab642f99cdd67cc74c9e93",
   "previous_capture_sha256": "24699e7ae9a1b0f7bcc6f2ad2072c80c72e00bcee61938d7af62db047cce9f4d",
   "capture_sha256": "953d548fe6429845d9de2038fe1575c03e88280bf807f2aeec77631102a4d8f1",
@@ -23,12 +23,43 @@
     "failed_files": [
       "/lib/firmware/rtlbt/20230921_LINUX_BT_DRIVER .tar",
       "/usr/sbin/wpa_supplicant"
-    ]
+    ],
+    "sha256": "41aecee2077591632b899435be5a75ada38293287c8f05187d18da7c816ba44f",
+    "changed_sectors_vs_previous": 0
   },
   "recovery": {
     "legacy_android_sha1_valid": false,
     "partition_reference_match": false,
-    "previous_sha1_valid": true
+    "previous_sha1_valid": true,
+    "sha256": "189e0c2f3900823ad7e07bd19a3d74981bfcd774daf1581eca166a31c14aabbe",
+    "changed_ranges": [
+      {
+        "lba": 180224,
+        "sectors": 8192,
+        "bytes": 4194304
+      }
+    ],
+    "changed_bytes": 4178565,
+    "embedded_sha1": "e937de950fbd7bd80c5f4e9e0a8f7ee33769720f",
+    "actual_sha1": "ed577b01b06fd1a96070e19db37d06d7ede5c736",
+    "kernel_unchanged": true,
+    "second_stage_unchanged": true,
+    "ramdisk_changed": true,
+    "ramdisk_sha256": "f24ac382768ffca2c5430f394f895c1fc2fcc58527618fa6c15d6b0b2633d12f",
+    "reference_ramdisk_gzip_valid": true,
+    "new_ramdisk_gzip_valid": false,
+    "page_matches": {
+      "page_bytes": 4096,
+      "changed_pages": 1024,
+      "uniform_ff": 114,
+      "uniform_zero": 4,
+      "nonuniform_exact_matches_original_userdata": 124,
+      "nonuniform_exact_matches_previous_userdata": 125,
+      "nonuniform_exact_matches_current_userdata": 146,
+      "union_previous_or_original_userdata": 125,
+      "union_all_userdata": 146,
+      "search_alignment_bytes": 512
+    }
   },
   "home": {
     "readable_files": 44,
@@ -37,12 +68,32 @@
       "/robot/program/bin/robot.svc",
       "/robot/program/lib/libproto_private_old.so",
       "/robot/program/lib/libtuya_iot.so"
-    ]
+    ],
+    "sha256": "708289514ae37396072791e59863aea3c027f9dba8bdfb31f1a39685f65adf72",
+    "changed_sectors_vs_previous": 16,
+    "changed_bytes_vs_previous": 8188,
+    "changed_ranges": [
+      {
+        "lba": 240368,
+        "sectors": 8
+      },
+      {
+        "lba": 240496,
+        "sectors": 8
+      }
+    ],
+    "both_beyond_squashfs_padded_end": true,
+    "squashfs_bytes_used": 22125750,
+    "identical_pages_before_and_after": true,
+    "page_distance_bytes": 65536
   },
   "userdata": {
     "readable_files": 378,
     "total_files": 378,
-    "ext2_clean": false
+    "ext2_clean": false,
+    "sha256": "31137f2f834a75ae799ce795fc9255beb3ad86c427acc86a971f8f94fd8508c9",
+    "changed_sectors_vs_previous": 1672,
+    "changed_bytes_vs_previous": 801056
   },
   "sftl": {
     "version": "5.0.56 20210329",
@@ -65,5 +116,20 @@
   "post_repair_short_review_present_in_supplied_log": false,
   "physical_nand_test": false,
   "write_authority": false,
-  "raw_private_data_included": false
+  "raw_private_data_included": false,
+  "raw_verified": true,
+  "original_capture_sha256": "7eba9a49e520b9ca20647b1e4388ca3916d6098ee8d028bbb60e8a0b0001f587",
+  "corrected_reference_sha256": "f42e29dac299054691726de21b3d00ce0ee30665fc6f5e7eae5555fb70920b5e",
+  "gpt_crc_rechecked_all_three": true,
+  "unchanged_vs_previous": [
+    "pre-uboot",
+    "uboot",
+    "trust",
+    "misc",
+    "boot",
+    "rootfs",
+    "gap",
+    "tail"
+  ],
+  "interpretation": "New recovery ramdisk corruption independently confirmed in the logical capture; repeated cross-partition page content and same-content changes at 64KiB separation suggest mapping, buffering or media errors, not independent random bit flips. Logical capture alone cannot locate a physical failure or distinguish FTL/DDR/controller/power. Runtime SquashFS evidence from earlier capture corroborates runtime access errors in rootfs/home, not new recovery failure in the running OS."
 }
