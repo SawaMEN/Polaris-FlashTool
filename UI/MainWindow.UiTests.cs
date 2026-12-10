@@ -78,7 +78,13 @@ internal sealed partial class MainWindow
         window.modelSelect.SelectedItem="PVCR 5004";
         window.RefreshActionState();
         Application.DoEvents();
-        if(!window.simpleScan.Enabled||window.simpleScan.Text!="Начать проверку")throw new Exception("Guided start before USB");
+        if(!window.simpleScan.Enabled||window.simpleScan.Text!="Начать проверку"||window.quickRestoreAction?.Enabled!=true)
+            throw new Exception("Guided start before USB");
+        window.modelSelect.SelectedItem="PVCR 5001";window.RefreshActionState();
+        if(window.quickRestoreAction?.Enabled!=true)throw new Exception("5001 quick recovery");
+        window.modelSelect.SelectedItem="PVCR 5003";window.RefreshActionState();
+        if(window.quickRestoreAction?.Enabled!=false)throw new Exception("Unqualified quick recovery");
+        window.modelSelect.SelectedItem="PVCR 5004";window.RefreshActionState();
         window.Size=window.MinimumSize;
         Application.DoEvents();
         Snapshot("01-overview-minimum");
@@ -113,12 +119,14 @@ internal sealed partial class MainWindow
         Application.DoEvents();
         PageVisible(WorkPage.Recovery);
         if(window.retry5004Action?.Visible!=true||window.emergency5004Action?.Visible!=true||
-            !window.emergency5004Action.Enabled||window.donorFlashCard?.Visible!=false)
+            window.guidedRestoreAction?.Text!="Простое восстановление"||window.guidedRestoreAction.Enabled!=true||
+            window.point5004Action?.Enabled!=true||!window.emergency5004Action.Enabled||window.donorFlashCard?.Visible!=false)
             throw new Exception("5004 repair actions before connecting USB");
         Snapshot("03-recovery-5004");
         window.ramRepairWriteLock=true;
         window.RefreshActionState();
-        if(window.retry5004Action.Enabled||window.emergency5004Action.Enabled)throw new Exception("5004 session lock");
+        if(window.retry5004Action.Enabled||window.emergency5004Action.Enabled||window.guidedRestoreAction!.Enabled||window.point5004Action!.Enabled)
+            throw new Exception("5004 session lock");
         window.ramRepairWriteLock=false;
 
         window.ShowPage(WorkPage.Backups);

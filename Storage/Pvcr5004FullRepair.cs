@@ -14,6 +14,7 @@ internal static class Pvcr5004FullRepair
         new Group("home",0x30000,0x20000),new Group("userdata",0x50000,0x97fdf),
         new Group("misc+boot",0x4000,0x5000),new Group("trust",0x3000,0x1000),
         new Group("uboot",0x2000,0x1000)});
+    internal static IReadOnlyList<string> RecommendedGroups {get;}=Array.AsReadOnly(new[]{"rootfs","recovery","home"});
     internal const uint Chunk=32768;
     internal static IEnumerable<(uint Lba,uint Count)> Ranges(Group g)
     {
@@ -140,6 +141,10 @@ internal static class Pvcr5004FullRepair
             ValidPlan(all.Skip(1).ToArray())||ValidPlan(new[]{all[0] with{Lba=0}})||
             ValidPlan(new[]{all[^1] with{Sectors=all[^1].Sectors+1}}))
             throw new Exception("Emergency 5004 partition boundaries");
+        var recommended=all.Where(x=>RecommendedGroups.Contains(x.Partition)).ToArray();
+        if(!RecommendedGroups.SequenceEqual(new[]{"rootfs","recovery","home"})||
+            !ValidPlan(recommended)||recommended.Length!=9||recommended.Sum(x=>(long)x.Sectors)!=286720)
+            throw new Exception("Recommended 5004 plan must match historical three-partition write");
         var p=new Pvcr5004WriteTrialPolicy("212","loader.bin",full:true);
         p.Check(["-s","212","db","loader.bin"]);p.SelectPlan(all);
         var syntax=new DonorCliWrite("wl",true);

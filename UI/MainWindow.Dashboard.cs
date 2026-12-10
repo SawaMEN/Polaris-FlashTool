@@ -11,10 +11,10 @@ internal sealed partial class MainWindow
     FlowLayoutPanel? healthPanel;
     TableLayoutPanel? dashboardTasks;
     DataGridView? simpleResults;
-    Button? simpleScan, reportAction, backupAction, guidedRestoreAction;
+    Button? simpleScan, reportAction, backupAction, guidedRestoreAction, quickRestoreAction;
     FlowLayoutPanel? recovery5004Card, donorFlashCard, nativeDonorCard, donorToolsCard, compatibleRestoreCard;
     Label? recoveryNote;
-    Button? restartRecoveryAction, retry5004Action, emergency5004Action;
+    Button? restartRecoveryAction, retry5004Action, emergency5004Action, point5004Action;
     bool resume5004, restartForRepair, reopenRecovery;
     PartitionHealth.Report? lastHealth;
     string? lastHealthPath, lastHealthReport;
@@ -50,8 +50,9 @@ internal sealed partial class MainWindow
         dashboardTasks.RowStyles.Add(new RowStyle(SizeType.AutoSize));
         AddDashboardTask(dashboardTasks,0,"Резервная копия","Сохраните содержимое памяти для диагностики и ремонта.",
             Navigate("Открыть копии",WorkPage.Backups));
-        AddDashboardTask(dashboardTasks,1,"Восстановление","Выберите доступный способ для своей модели.",
-            Navigate("Выбрать способ",WorkPage.Recovery));
+        quickRestoreAction=Make("Восстановить",RunSimpleRestore);
+        AddDashboardTask(dashboardTasks,1,"Восстановление","Проверенный сценарий для выбранной модели. Остальные способы — во вкладке восстановления.",
+            quickRestoreAction);
         AddDashboardTask(dashboardTasks,2,"Анализ на ПК","Проверьте сохранённый дамп или образ.",
             Make("Открыть файл",AnalyzeFileAuto));
         overview.Controls.Add(dashboardTasks);
@@ -129,16 +130,19 @@ internal sealed partial class MainWindow
         bool model5004=model=="PVCR 5004";
         bool canStart=!busy&&model!=null&&usbState!=RecoveryHints.UsbState.Multiple&&!locked;
         if(backupAction!=null)backupAction.Enabled=canStart;
+        bool guidedAvailable=canStart||!busy&&CanReopenRecovery&&usbState!=RecoveryHints.UsbState.Multiple;
+        if(quickRestoreAction!=null)quickRestoreAction.Enabled=guidedAvailable&&(model is "PVCR 5001" or "PVCR 5004");
         if(guidedRestoreAction!=null)
         {
-            guidedRestoreAction.Enabled=canStart;
-            guidedRestoreAction.Text=model5004?"Подготовить точечный ремонт":"Подготовить восстановление";
+            guidedRestoreAction.Enabled=guidedAvailable;
+            guidedRestoreAction.Text=model is "PVCR 5001" or "PVCR 5004"?"Простое восстановление":"Подготовить восстановление";
         }
         if(recovery5004Card!=null)recovery5004Card.Visible=model5004;
         if(donorFlashCard!=null)donorFlashCard.Visible=model=="PVCR 5001";
         if(nativeDonorCard!=null)nativeDonorCard.Visible=model=="PVCR 5001";
         if(donorToolsCard!=null)donorToolsCard.Visible=model=="PVCR 5001";
         if(compatibleRestoreCard!=null)compatibleRestoreCard.Visible=model!=null&&!model5004;
+        if(point5004Action!=null)point5004Action.Enabled=canStart&&model5004;
         if(retry5004Action!=null)retry5004Action.Enabled=canStart&&model5004;
         if(emergency5004Action!=null)emergency5004Action.Enabled=canStart&&model5004;
         if(restartRecoveryAction!=null)
@@ -148,7 +152,8 @@ internal sealed partial class MainWindow
         }
         if(recoveryNote!=null)recoveryNote.Text=model==null?"Выберите модель робота, чтобы увидеть доступные способы восстановления.":locked?
             (CanReopenRecovery?"Перезапустите программу, чтобы начать новый сеанс восстановления после диагностики.":"Изучите журнал перед новой операцией."):
-            model5004?"Выберите сценарий для PVCR 5004. Перед записью мастер проверит устройство и источник.":
+            model5004?"Рекомендуемый сценарий: rootfs, recovery и home из проверенного собственного эталона. Другие способы — ниже.":
+            model=="PVCR 5001"?"Рекомендуемый сценарий: донорский комплект 6001. Модель и имя Wi-Fi могут измениться.":
             "Мастер проверит источник и совместимость для выбранной модели.";
         if(reportAction!=null)reportAction.Enabled=!busy&&lastHealthReport!=null;
     }

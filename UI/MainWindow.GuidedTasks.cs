@@ -18,7 +18,7 @@ internal sealed partial class MainWindow
     {
         if(resume5004)
         {
-            resume5004=false;await RunSimpleRestore();return;
+            resume5004=false;RequireSimpleSession();await Run5004RepairTrialCore(null);return;
         }
         if(CanOfferKnownRepair)
         {
@@ -68,23 +68,19 @@ internal sealed partial class MainWindow
     }
     async Task RunSimpleRestore()
     {
-        RequireSimpleSession();
         string model=SelectedModel();
+        if(model=="PVCR 5004"&&CanReopenRecovery){await RestartForRecovery();return;}
+        RequireSimpleSession();
         if(model=="PVCR 5004")
         {
-            if(await Task.Run(()=>Pvcr5004PostRepair.HasPreviousWrite(AutomaticBackupRoot())))
-            {
-                ShowPage(WorkPage.Recovery);
-                SetOutcome("Первичный ремонт уже запускался. Выберите повторное восстановление или аварийную прошивку.");
-                return;
-            }
-            string? original=lastHealth?.Exact5004Source==true?lastHealthPath:null;
-            await Run5004RepairTrialCore(original);
+            if(!Ask("Проверенный на одном PVCR 5004 сценарий: восстановление rootfs, recovery и home (140 МиБ). Нужен первоначальный полный дамп этой же платы и заводской IMG. Userdata, GPT и boot не выбираются для записи. Мастер проверит источник, подключение, boot и сохранит свежую копию. Запись потребует отдельного подтверждения. Продолжить?"))return;
+            await Run5004RepairTrialCore(null,full:true,recommended:true);
             return;
         }
         if(model=="PVCR 5001")
         {
-            if(!Ask("Доступен подтверждённый на одном 5001 донорский сценарий 6001. Он заменяет восемь разделов и может изменить модель/Wi-Fi; не универсален. Продолжить проверку совместимости и подготовку (запись потребует отдельного подтверждения)?"))return;
+            if(!Ask("Проверенный на одном PVCR 5001 донорский сценарий 6001: восемь разделов. Модель/Wi-Fi и настройки могут измениться; не все разделы удалось независимо прочитать после исторической записи. Мастер подготовит комплект, драйвер и Loader. Продолжить? Запись потребует отдельного подтверждения."))return;
+            if(!await EnsurePlugin("PVCR 6001"))return;
             stopRead.Enabled=true;await WaitSimpleConnection();await PrepareAndForceDonor6001();return;
         }
         // No arbitrary donor fallback for unqualified models.

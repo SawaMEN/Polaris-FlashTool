@@ -85,9 +85,10 @@ internal sealed partial class MainWindow
         return form.ShowDialog(this)==DialogResult.OK?choices.CheckedItems.Cast<string>().ToArray():[];
     }
 
-    async Task Run5004RepairTrialCore(string? selectedDump,bool retry=false,bool full=false)
+    async Task Run5004RepairTrialCore(string? selectedDump,bool retry=false,bool full=false,bool recommended=false)
     {
         if(SelectedModel()!="PVCR 5004")throw new IOException("Выберите PVCR 5004.");
+        if(recommended&&(!full||retry))throw new IOException("Некорректный режим восстановления.");
         if(cliQuarantined||ramRepairWriteLock||donorWriteAttempted||readLimitExperiment!=null||writeTrial5004!=null)
             throw new IOException("Для записи необходим новый запуск программы и холодный MaskROM.");
         string root=AutomaticBackupRoot();Directory.CreateDirectory(root);
@@ -95,7 +96,7 @@ internal sealed partial class MainWindow
         string[] groupsSelected=[];
         if(full)
         {
-            groupsSelected=Pick5004EmergencyGroups();
+            groupsSelected=recommended?Pvcr5004FullRepair.RecommendedGroups.ToArray():Pick5004EmergencyGroups();
             if(groupsSelected.Length==0)return;
             if(new DriveInfo(Path.GetPathRoot(root)!).AvailableFreeSpace<3L*Pvcr5004CaptureReview.Capacity*512+64L*1024*1024)
                 throw new IOException("Для аварийного режима нужно минимум 1,5 ГиБ свободного места.");
@@ -150,6 +151,7 @@ internal sealed partial class MainWindow
             if(full)
             {
                 Log("PVCR 5004 EMERGENCY FULL PARTITIONS; selected="+string.Join(", ",groupsSelected));
+                if(recommended)Log("RECOMMENDED 5004 PROFILE; fixed system groups; no userdata or boot write; corrected boot required");
                 Directory.CreateDirectory(offline);
                 referencePath=await Task.Run(()=>Pvcr5004FullRepair.BuildReference(dump,service,offline,()=>readStopRequested));
                 Log("EMERGENCY CORRECTED REFERENCE VERIFIED "+Pvcr5004AlignedReview.CorrectedSha);
@@ -261,6 +263,12 @@ internal sealed partial class MainWindow
                 Need(Local(reference,0,64).AsSpan().SequenceEqual(Local(backup,0,64))&&
                     Local(reference,0xe7fdf,33).AsSpan().SequenceEqual(Local(backup,0xe7fdf,33)),
                     "GPT/идентификатор исходного диска не совпадает; источник не подтверждён.");
+                if(recommended)
+                {
+                    bool bootMatches=Local(reference,0x4100,0x4f00).AsSpan().SequenceEqual(Local(backup,0x4100,0x4f00));
+                    Log("RECOMMENDED BOOT PREFLIGHT "+(bootMatches?"MATCH":"DIFFERENT"));
+                    Need(bootMatches,"boot отличается от исправленного эталона. Запись не выполнялась. Сначала проверьте возможность точечного ремонта boot/home в разделе восстановления; для неизвестного повреждения используйте отдельную диагностику.");
+                }
                 var plan=await Task.Run(()=>Pvcr5004FullRepair.Prepare(reference,backup,offline,groupsSelected,()=>readStopRequested,Log));
                 writeTrial5004!.SelectPlan(plan);
                 string groups=string.Join(", ",plan.Select(x=>x.Partition).Distinct());

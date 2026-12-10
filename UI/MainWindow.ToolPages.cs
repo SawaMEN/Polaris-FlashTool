@@ -177,8 +177,10 @@ internal sealed partial class MainWindow
         steps.Controls.Add(ForModel(Make("Подготовить сервисный USB",PrepareServiceFirmwareAutomatically)));
 
         recovery5004Card=Card(page,"Память PVCR 5004");
-        Hint(recovery5004Card,"Повторное восстановление использует шесть проверенных диапазонов. В аварийном мастере можно выбрать целые разделы.");
+        Hint(recovery5004Card,"Дополнительные способы: точечный ремонт, повторное восстановление и ручной выбор разделов. Основной сценарий — кнопка выше.");
         var actions5004=CardActions(recovery5004Card);
+        point5004Action=Make("Точечный ремонт boot/home",Run5004RepairTrial);
+        actions5004.Controls.Add(point5004Action);
         retry5004Action=Make("Повторное восстановление",()=>Run5004RepairTrialCore(null,retry:true));
         actions5004.Controls.Add(retry5004Action);
         emergency5004Action=Destructive("Аварийная прошивка разделов",Run5004Emergency);
