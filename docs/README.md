@@ -18,6 +18,7 @@
 |---|---|
 | [Разработка](development.md) | Архитектура, сборка, дорожная карта |
 | [Прошивки и разделы](firmware-research.md) | Форматы, размеры, конфигурация и файловые системы |
+| [Пакеты восстановления](recovery-packages.md) | Формат манифеста, разметка и профиль Loader |
 | [RockUSB и Loader](cli-format-notes.md) | Транспорт, профили, ограничения и запись |
 | [NAND и ECC](nand-ecc.md) | Логическая и физическая геометрия |
 | [Linux Runtime RK3308](../native/rk3308/README.md) | RAM-only Linux, MTD, PRK1, USB CDC и цепочка загрузки |
