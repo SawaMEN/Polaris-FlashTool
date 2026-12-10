@@ -27,5 +27,14 @@
   "operator_report": "При этом я перезагрузил пылесос и он заработал.",
   "durable_recovery_confirmed": false,
   "full_function_test_confirmed": false,
-  "resident_same_session_review_applicable": false
+  "resident_same_session_review_applicable": false,
+  "operator_repeated_cleaning_confirmed": true,
+  "operator_repeated_reboots_confirmed": true,
+  "operator_functional_recovery_confirmed": true,
+  "followup_operator_report": "Всё отлчино, после нескольих уборок и перезагрузок пылесос рабоатет",
+  "cleaning_cycle_count": null,
+  "reboot_count": null,
+  "long_term_reliability_verified": false,
+  "full_power_loss_test_confirmed": false,
+  "current_status": "operator-confirmed-working-after-multiple-cleaning-cycles-and-reboots"
 }
