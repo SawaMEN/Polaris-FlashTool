@@ -21,6 +21,11 @@
     "partition": "userdata",
     "explicitly_written": false
   },
-  "reboot_confirmed": false,
-  "physical_cause_proven": false
+  "reboot_confirmed": true,
+  "physical_cause_proven": false,
+  "operator_boot_confirmed": true,
+  "operator_report": "При этом я перезагрузил пылесос и он заработал.",
+  "durable_recovery_confirmed": false,
+  "full_function_test_confirmed": false,
+  "resident_same_session_review_applicable": false
 }
