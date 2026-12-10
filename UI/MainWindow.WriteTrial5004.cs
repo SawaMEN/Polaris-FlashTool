@@ -14,15 +14,24 @@ internal sealed partial class MainWindow
         return picker.ShowDialog(this)==DialogResult.OK?picker.FileName:null;
     }
 
-    async Task Run5004RepairTrialCore(string? selectedDump,bool retry=false)
+    Task Run5004Emergency()=>Run5004RepairTrialCore(null,full:true);
+    async Task Run5004RepairTrialCore(string? selectedDump,bool retry=false,bool full=false)
     {
         if(SelectedModel()!="PVCR 5004")throw new IOException("Выберите PVCR 5004.");
         if(cliQuarantined||ramRepairWriteLock||donorWriteAttempted||readLimitExperiment!=null||writeTrial5004!=null)
             throw new IOException("Для записи необходим новый запуск программы и холодный MaskROM.");
         string root=AutomaticBackupRoot();Directory.CreateDirectory(root);
         using var exclusive=new FileStream(Path.Combine(root,"PVCR-5004-write.lock"),FileMode.OpenOrCreate,FileAccess.Write,FileShare.None);
-        string prefix=retry?"PVCR-5004-retry-":"PVCR-5004-write-trial-";
-        foreach(string old in Directory.EnumerateDirectories(root,prefix+"*"))
+        bool all=false;
+        if(full)
+        {
+            var mode=MessageBox.Show(this,"Аварийная прошивка PVCR 5004.\r\nДа — все 8 разделов, включая возврат старого userdata и настроек.\r\nНет — целые отличающиеся системные разделы (userdata сохраняется).\r\nОтмена — выйти.\r\nВ обоих случаях возможен повторный отказ или потеря доступа к NAND. GPT и IDB не записываются намеренно.","Выберите режим восстановления",MessageBoxButtons.YesNoCancel,MessageBoxIcon.Warning,MessageBoxDefaultButton.Button3);
+            if(mode==DialogResult.Cancel)return;all=mode==DialogResult.Yes;
+            if(new DriveInfo(Path.GetPathRoot(root)!).AvailableFreeSpace<3L*Pvcr5004CaptureReview.Capacity*512+64L*1024*1024)
+                throw new IOException("Для аварийного режима нужно минимум 1,5 ГиБ свободного места.");
+        }
+        string prefix=full?"PVCR-5004-emergency-":retry?"PVCR-5004-retry-":"PVCR-5004-write-trial-";
+        foreach(string old in full?Array.Empty<string>():Directory.EnumerateDirectories(root,prefix+"*"))
         {
             string previous=Path.Combine(old,"operation.txt");
             if(File.Exists(previous)&&File.ReadLines(previous).Any(l=>l.Contains("TRIAL WRITE START ",StringComparison.Ordinal)))
@@ -30,8 +39,8 @@ internal sealed partial class MainWindow
         }
         automaticConnection.Checked=false;
         string? dump=selectedDump??await Task.Run(()=>Pvcr5004RepairReview.FindObservedDump(root));
-        if(retry&&dump==null)dump=Pick5004Dump("Исходный дамп PVCR 5004 до первого ремонта (SHA-256 7EBA9A49…)");
-        if(retry&&dump==null)return;
+        if((retry||full)&&dump==null)dump=Pick5004Dump("Исходный дамп PVCR 5004 до первого ремонта (SHA-256 7EBA9A49…)");
+        if((retry||full)&&dump==null)return;
         if(dump==null)throw new IOException("Не найден точный исходный полный дамп 5004. Донорский архив здесь не используется.");
         string? retryCapture=null;
         if(retry)
@@ -67,7 +76,15 @@ internal sealed partial class MainWindow
         {
             Progress(0,"Проверка локальных данных");
             IReadOnlyList<Pvcr5004Retry.Guard> retryGuards=[];
-            if(retry)
+            string? referencePath=null;
+            if(full)
+            {
+                Log("PVCR 5004 EMERGENCY FULL PARTITIONS; explicit operator mode="+(all?"ALL":"DIFFERENT SYSTEM")+"; no erase or IDB/GPT write");
+                Directory.CreateDirectory(offline);
+                referencePath=await Task.Run(()=>Pvcr5004FullRepair.BuildReference(dump,service,offline,()=>readStopRequested));
+                Log("EMERGENCY CORRECTED REFERENCE VERIFIED "+Pvcr5004AlignedReview.CorrectedSha);
+            }
+            else if(retry)
             {
                 Log("PVCR 5004 REPEAT RECOVERY; source "+Pvcr5004Retry.CaptureSha);
                 Directory.CreateDirectory(offline);
@@ -81,6 +98,7 @@ internal sealed partial class MainWindow
             }
             var syntax=DonorCliWrite.Select(await Run(["-h"],quietSuccess:true));
             Need(!syntax.Named,"Нужен прямой WL, не WLX.");
+            if(full&&all)Need(syntax.ExplicitLength,"Для полного userdata требуется WL с явной длиной последнего диапазона.");
             string loader=Path.Combine(dir,"OEM-2024-read-limit480M-RAM-EXPERIMENT.bin");
             using(var f=new FileStream(loader,FileMode.CreateNew,FileAccess.Write,FileShare.None))
             {await f.WriteAsync(candidate.Bytes);f.Flush(true);}
@@ -92,7 +110,15 @@ internal sealed partial class MainWindow
             {
                 Need(nodes.Count==1,"Отключите лишние устройства.");
                 if(!Ask("Для пробной записи нужна холодная загрузка. Полностью отключите USB, аккумулятор и внешнее питание этой платы. Оставьте её отключённой и нажмите «Да».")){SetOutcome("Отменено; записи нет.");return;}
-                Need((await Task.Run(WindowsUsbInventory.ScanFast)).Count==0,"Отключение RK3308 не подтверждено.");
+                int absent=0;
+                for(int i=0;i<60&&absent<3;i++)
+                {
+                    Stop();var present=await Task.Run(WindowsUsbInventory.ScanFast);
+                    Need(present.Count<=1,"Несколько RK3308.");
+                    absent=present.Count==0?absent+1:0;
+                    if(absent<3)await Task.Delay(500);
+                }
+                Need(absent>=3,"Отключение RK3308 не подтверждено.");
             }
             if(!Ask("Подключите именно ранее исследованный PVCR 5004 в исходном холодном MaskROM к прежнему USB-порту. Мастер сам предложит Rockusb при необходимости. Убедитесь в стабильном питании. Нажмите «Да» для проверки и загрузки временного Loader.")){SetOutcome("Отменено; записи нет.");return;}
             Stop();var fresh=await WaitNative5004Node(Log);
@@ -106,7 +132,7 @@ internal sealed partial class MainWindow
             {
                 Need(RamBootPlan.Read(f).Sha256.Equals(OemReadLimitCandidate.CandidateSha,StringComparison.OrdinalIgnoreCase),"Loader SHA256 изменился.");
                 Stop();ramRepairWriteLock=true;suspectMemory=true;autoRamAttempted=true;
-                writeTrial5004=new Pvcr5004WriteTrialPolicy(loc,loader,retry);
+                writeTrial5004=new Pvcr5004WriteTrialPolicy(loc,loader,retry,full);
                 Log("TRIAL RAM TRANSFER START; exact OEM candidate "+candidate.Sha256);
                 Need(CliBootState.DownloadResult(await Run(Target("db",loader)))=="ok","Передача RAM Loader не подтверждена.");
                 Log("TRIAL RAM TRANSFER ACK; no automatic retry");
@@ -143,10 +169,60 @@ internal sealed partial class MainWindow
                 Need(ServiceFirmware.CompareLayout(service.Parameter!.Text,identity.Capacity,gpt).Matches,"OEM Parameter отличается.");
                 await Check();Log("TRIAL GPT AGREED");
             }
-            foreach(var sample in new[]{(Lba:0u,Hash:"C384BC3A79EF1CBF1BD48F4CFAC70F3F1AC36E86BC8AAAE3EA3DF8145C281E5C"),
+            if(!full)foreach(var sample in new[]{(Lba:0u,Hash:"C384BC3A79EF1CBF1BD48F4CFAC70F3F1AC36E86BC8AAAE3EA3DF8145C281E5C"),
                 (Lba:8192u,Hash:"075A4755C6B194F9106EE01AD0AA24DE29C64E8766CAEA56727AB24DEF8D4F97")})
                 Need(DeviceDiagnostic.Digest(await Twice(sample.Lba,64))==sample.Hash,"Исходные контрольные выборки отличаются.");
             await Gpt();
+            if(full)
+            {
+                string backupDir=Path.Combine(dir,"before-write");Directory.CreateDirectory(backupDir);
+                using(var map=new StreamWriter(Path.Combine(backupDir,"logical-read-map.csv")))
+                {
+                    var backupResult=await NativeCapture.RunAsync(backupDir,identity.Capacity,session.ChunkSectors,Read,Check,
+                        ()=>readStopRequested,(phase,done,total)=>ReportRead((uint)((ulong)(phase-1)*total+done),total*2,"секторов резервной копии"),Log,map);
+                    Log("EMERGENCY FRESH BACKUP VERIFIED "+backupResult.Sha256);
+                }
+                using var reference=File.OpenRead(referencePath!);
+                using var backup=File.OpenRead(Path.Combine(backupDir,"full-dump.img"));
+                // The exact original disk identity (GPT GUIDs and entries) must
+                // match, not only the partition names or controller family.
+                byte[] Local(Stream file,uint lba,uint n){file.Position=lba*512L;byte[] b=new byte[checked((int)n*512)];file.ReadExactly(b);return b;}
+                Need(Local(reference,0,64).AsSpan().SequenceEqual(Local(backup,0,64))&&
+                    Local(reference,0xe7fdf,33).AsSpan().SequenceEqual(Local(backup,0xe7fdf,33)),
+                    "GPT/идентификатор исходного диска не совпадает; источник не подтверждён.");
+                var plan=await Task.Run(()=>Pvcr5004FullRepair.Prepare(reference,backup,offline,all,()=>readStopRequested,Log));
+                if(plan.Count==0){complete=true;SetOutcome("Системные разделы совпадают с эталоном. Запись не требуется.");return;}
+                writeTrial5004!.SelectPlan(plan);
+                string groups=string.Join(", ",plan.Select(x=>x.Partition).Distinct());
+                long sectors=plan.Sum(x=>(long)x.Sectors);
+                Log($"EMERGENCY PLAN VERIFIED {groups}; {plan.Count} commands; {sectors} sectors");
+                if(!Ask($"АВАРИЙНАЯ ЗАПИСЬ: {groups}. Всего {sectors*512.0/1048576:F2} МиБ, {plan.Count} команд. "+
+                    "Двойная копия текущего состояния сохранена. Возможна потеря загрузки или доступа к NAND; FTL не ремонтируется. "+
+                    (all?"userdata и настройки будут возвращены к старому состоянию; последняя команда userdata имеет точную длину и примыкает к резервной GPT. ":"userdata не выбирается; misc и boot записываются вместе только при отличии boot. ")+
+                    "Любая ошибка чтения/записи останавливает мастер. Подтвердить запись?"))return;
+                foreach(var window in plan)
+                {
+                    await Check();
+                    string path=Pvcr5004FullRepair.PathFor(offline,window);
+                    using var file=File.OpenRead(path);
+                    Need(file.Length==window.Sectors*512L&&Convert.ToHexString(await SHA256.HashDataAsync(file))==window.ReplacementSha256,"Файл записи изменился.");
+                    Stop();Log($"TRIAL WRITE START {window.Partition} LBA 0x{window.Lba:X} sectors {window.Sectors}; SHA256 {window.ReplacementSha256}");
+                    started=true;donorWriteAttempted=true;
+                    writeTrial5004.Arm(syntax,window,path);
+                    await Run(Target(writeTrial5004.WriteArgs(syntax,window,path)));
+                    Need(DeviceDiagnostic.Digest(await Read(window.Lba,window.Sectors))==window.ReplacementSha256,"Обратное чтение отличается; запись остановлена.");
+                    await Check();verified++;
+                    Log($"TRIAL READBACK MATCH {window.Partition} 0x{window.Lba:X}; {verified}/{plan.Count}");
+                    ReportRead((uint)verified,(uint)plan.Count,"диапазонов записи");
+                }
+                await Gpt();
+                string finalHash=await Pvcr5004FullRepair.Verify(reference,backup,plan,Read,Check,()=>readStopRequested,
+                    (done,total)=>ReportRead(done,total,"секторов итоговой проверки"));
+                await Gpt();complete=true;
+                Log($"TRIAL COMPLETE; EMERGENCY {verified}/{plan.Count}; final logical SHA256 {finalHash}; no reboot; FTL and durable boot unproven");
+                SetOutcome("Аварийная запись и итоговое чтение завершены. Запуск и устойчивость ещё не проверены.");
+                return;
+            }
             if(retry)
             {
                 var windows=Pvcr5004Retry.Windows;

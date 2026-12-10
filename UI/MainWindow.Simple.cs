@@ -69,6 +69,7 @@ internal sealed partial class MainWindow
         }
         Item("Восстановление из проверенного источника",RunSimpleRestore,true);
         Item("PVCR 5004: повторное восстановление",()=>Run5004RepairTrialCore(null,retry:true),true);
+        Item("PVCR 5004: аварийная прошивка разделов",Run5004Emergency,true);
         Item("Проверить сохранённый дамп",AnalyzePartitionHealth,true);
         Item("Открыть папку резервных копий",OpenAutomaticBackups);
         Item("Открыть отчёты",OpenReportsFolder);

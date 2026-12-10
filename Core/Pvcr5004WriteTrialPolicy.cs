@@ -2,7 +2,7 @@ namespace PolarisFlashTool;
 
 // Only the explicitly selected, fixed WL sequence is accepted. Commands
 // are armed individually after live checks and operator consent.
-internal sealed class Pvcr5004WriteTrialPolicy(string location,string loader,bool retry=false)
+internal sealed class Pvcr5004WriteTrialPolicy(string location,string loader,bool retry=false,bool full=false)
 {
     bool pendingDb=true,finished;
     int next;
@@ -12,16 +12,17 @@ internal sealed class Pvcr5004WriteTrialPolicy(string location,string loader,boo
     string[]? armed;
     internal string[] WriteArgs(DonorCliWrite syntax,Pvcr5004AlignedReview.Window w,string path)
     {
-        if(syntax.Named||syntax.Command!="wl"||!allowed.Contains(w)||
-            w.Lba%DonorCliWrite.BlockSectors!=0||w.Sectors%DonorCliWrite.BlockSectors!=0)
+        if(syntax.Named||syntax.Command!="wl"||!(full?planSelected&&plan.Contains(w):allowed.Contains(w))||
+            w.Lba%DonorCliWrite.BlockSectors!=0||
+            (w.Sectors%DonorCliWrite.BlockSectors!=0&&!(full&&syntax.ExplicitLength&&Pvcr5004FullRepair.IsTail(w))))
             throw new IOException("Only exact aligned 5004 WL ranges allowed.");
         return syntax.ExplicitLength?["wl",$"0x{w.Lba:X}",$"0x{w.Sectors:X}",path]:["wl",$"0x{w.Lba:X}",path];
     }
     internal void SelectPlan(IReadOnlyList<Pvcr5004AlignedReview.Window> windows)
     {
         if(pendingDb||finished||planSelected||next!=0||armed!=null||windows.Count==0||
-            !windows.SequenceEqual(allowed.Where(w=>windows.Contains(w)))||
-            (retry&&windows.Count!=allowed.Count))
+            (full?!Pvcr5004FullRepair.ValidPlan(windows):
+                !windows.SequenceEqual(allowed.Where(w=>windows.Contains(w)))||(retry&&windows.Count!=allowed.Count)))
             throw new IOException("Invalid selected 5004 repair plan.");
         plan=Array.AsReadOnly(windows.ToArray());planSelected=true;
     }
