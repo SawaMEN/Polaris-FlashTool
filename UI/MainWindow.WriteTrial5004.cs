@@ -14,6 +14,39 @@ internal sealed partial class MainWindow
         return picker.ShowDialog(this)==DialogResult.OK?picker.FileName:null;
     }
 
+    async Task<string?> Resolve5004Source(string root,string expected,string title,string? selected=null)
+    {
+        string? path=selected;
+        if(path==null)
+        {
+            status.Text="Поиск проверенного исходного дампа…";
+            path=await Task.Run(()=>Pvcr5004RepairReview.FindObservedDump(root,expected));
+        }
+        while(true)
+        {
+            if(readStopRequested)throw new OperationCanceledException();
+            if(path==null)
+            {
+                using var picker=new OpenFileDialog{Title=title,Filter="Полный RAW или ZIP|*.img;*.bin;*.raw;*.zip|Все файлы|*.*",CheckFileExists=true};
+                if(picker.ShowDialog(this)!=DialogResult.OK)return null;
+                path=picker.FileName;
+            }
+            try
+            {
+                status.Text="Проверка размера и SHA-256 исходника…";
+                string source=await Task.Run(()=>Pvcr5004Source.Import(path,root,expected,()=>readStopRequested));
+                Append("SOURCE VERIFIED "+source+"; bytes="+Pvcr5004Source.Bytes+"; SHA256 "+expected+"\r\n");
+                return source;
+            }
+            catch(Exception e) when(e is IOException or InvalidDataException or UnauthorizedAccessException)
+            {
+                Append("SOURCE REJECTED "+path+"; "+e.Message+"\r\n");
+                if(!Ask(e.Message+"\r\n\r\nВыбрать другой файл?"))return null;
+                path=null;
+            }
+        }
+    }
+
     Task Run5004Emergency()=>Run5004RepairTrialCore(null,full:true);
     string[] Pick5004EmergencyGroups()
     {
@@ -55,15 +88,14 @@ internal sealed partial class MainWindow
                 throw new IOException("Уже зарегистрирована попытка записи. Не повторяйте её без анализа: "+previous);
         }
         automaticConnection.Checked=false;
-        string? dump=selectedDump??await Task.Run(()=>Pvcr5004RepairReview.FindObservedDump(root));
-        if((retry||full)&&dump==null)dump=Pick5004Dump("Исходный дамп PVCR 5004 до первого ремонта (SHA-256 7EBA9A49…)");
-        if((retry||full)&&dump==null)return;
-        if(dump==null)throw new IOException("Не найден точный исходный полный дамп 5004. Донорский архив здесь не используется.");
+        string? dump=await Resolve5004Source(root,Pvcr5004CaptureReview.ObservedHash,
+            "Исходный полный дамп до первого ремонта (7EBA9A49…, 464 МиБ)",selectedDump);
+        if(dump==null)return;
         string? retryCapture=null;
         if(retry)
         {
-            retryCapture=await Task.Run(()=>Pvcr5004RepairReview.FindObservedDump(root,Pvcr5004Retry.CaptureSha));
-            retryCapture??=Pick5004Dump("Последний дамп PVCR 5004 (SHA-256 953D548F…)");
+            retryCapture=await Resolve5004Source(root,Pvcr5004Retry.CaptureSha,
+                "Последний полный дамп после отказа (953D548F…, 464 МиБ)");
             if(retryCapture==null)return;
         }
         var service=await FindLocalServiceFirmware("PVCR 5004")??await ChooseServiceFirmware();
@@ -92,6 +124,7 @@ internal sealed partial class MainWindow
         try
         {
             Progress(0,"Проверка локальных данных");
+            Log("SOURCE VERIFIED "+dump+"; bytes="+Pvcr5004Source.Bytes+"; SHA256 "+Pvcr5004CaptureReview.ObservedHash);
             IReadOnlyList<Pvcr5004Retry.Guard> retryGuards=[];
             string? referencePath=null;
             if(full)

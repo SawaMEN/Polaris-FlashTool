@@ -17,13 +17,19 @@ internal static class Pvcr5004RepairReview
     internal static string? FindObservedDump(string root,string expected=Pvcr5004CaptureReview.ObservedHash)
     {
         if(!Directory.Exists(root))return null;
-        foreach(string dir in Directory.EnumerateDirectories(root,"PVCR-5004-read-limit-experiment-*").OrderByDescending(Directory.GetLastWriteTimeUtc).Take(32))
+        IEnumerable<string> candidates=new[]{Pvcr5004Source.CachePath(root,expected)}.Concat(
+            Directory.EnumerateDirectories(root,"PVCR-5004-read-limit-experiment-*")
+                .OrderByDescending(Directory.GetLastWriteTimeUtc).Select(dir=>Path.Combine(dir,"experimental-read-limit-verified.img")));
+        foreach(string path in candidates)
         {
-            string path=Path.Combine(dir,"experimental-read-limit-verified.img");
-            if(!File.Exists(path)||(File.GetAttributes(path)&FileAttributes.ReparsePoint)!=0)continue;
-            using var file=new FileStream(path,FileMode.Open,FileAccess.Read,FileShare.Read);
-            if(file.Length==(long)Pvcr5004CaptureReview.Capacity*512&&
-                Convert.ToHexString(SHA256.HashData(file))==expected)return path;
+            try
+            {
+                if(!File.Exists(path)||(File.GetAttributes(path)&FileAttributes.ReparsePoint)!=0)continue;
+                using var file=new FileStream(path,FileMode.Open,FileAccess.Read,FileShare.Read);
+                if(file.Length==(long)Pvcr5004CaptureReview.Capacity*512&&
+                    Convert.ToHexString(SHA256.HashData(file))==expected)return path;
+            }
+            catch(IOException){}catch(UnauthorizedAccessException){}
         }
         return null;
     }
@@ -84,7 +90,7 @@ internal static class Pvcr5004RepairReview
         Stop();
         Need(service.Package.Version==ServiceFirmware.P34&&service.Parameter!=null&&service.Inner!=null,"Нужен заводской IMG 03.19.0020.0807.");
         using var source=new FileStream(dump,FileMode.Open,FileAccess.Read,FileShare.Read);
-        Need(source.Length==(long)Pvcr5004CaptureReview.Capacity*512,"Не полный образ.");
+        Need(source.Length==(long)Pvcr5004CaptureReview.Capacity*512,$"Неверный размер исходного RAW: {source.Length:N0} байт; ожидается {Pvcr5004Source.Bytes:N0}.");
         string sha=Convert.ToHexString(await SHA256.HashDataAsync(source));
         Need(sha==Pvcr5004CaptureReview.ObservedHash,"Этот мастер ограничен точным исходным дампом 5004 от 08.12.2026.");
         async Task<byte[]> Read(uint lba,uint n)
