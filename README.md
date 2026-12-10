@@ -4,15 +4,15 @@
 
 [![Windows CI](https://github.com/SawaMEN/Polaris-FlashTool/actions/workflows/windows.yml/badge.svg?branch=main)](https://github.com/SawaMEN/Polaris-FlashTool/actions/workflows/windows.yml)
 
-**[Скачать PolarisFlashTool.exe для Windows 10/11 x64](https://github.com/SawaMEN/Polaris-FlashTool/releases/download/windows-full-preview/PolarisFlashTool.exe)**
+**[Скачать PolarisFlashTool.exe для Windows 10/11 x64](https://github.com/SawaMEN/Polaris-FlashTool/releases/latest/download/PolarisFlashTool.exe)**
 
-Драйвер Rockusb и проверенные временные загрузчики входят в EXE. Большие донорские архивы программа скачивает по запросу. [Релизы](https://github.com/SawaMEN/Polaris-FlashTool/releases) · [Плагины](https://github.com/SawaMEN/Polaris-FlashTool/releases/tag/data-plugins)
+Запустите скачанный EXE. Среда .NET, драйверы и временные загрузчики уже входят в комплект. Когда выбранной операции понадобится донорский ZIP или сервисный IMG, программа скачает нужный файл, проверит SHA-256 и сохранит его для повторного использования. [Каталог файлов](assets/downloads.json) · [Пакеты в Releases](https://github.com/SawaMEN/Polaris-FlashTool/releases/tag/data-plugins)
 
 ## С чего начать
 
 1. Выберите модель по наклейке робота.
 2. Для PVCR 5001/5004 нажмите **«Восстановить»** на обзоре (или «Простое восстановление» во вкладке восстановления). Для диагностики — «Начать проверку».
-3. 5001: мастер предложит скачать комплект 6001 и подготовит подключение. 5004: автоматически выбираются rootfs, recovery, home; требуется точный исходный дамп своей платы и сервисный IMG, проверяется исправленный boot. Перед записью действуют прежние проверки и отдельное подтверждение.
+3. Для 5001 мастер скачает комплект 6001 при необходимости и подготовит подключение. Для 5004 он скачает сервисный IMG, запросит исходную копию вашей платы и подготовит rootfs, recovery и home. Перед записью программа проверит данные и запросит подтверждение.
 4. Дополнительные способы (точечный ремонт, ручной выбор разделов) остаются во вкладке восстановления.
 
 | Вкладка | Действия |
@@ -37,6 +37,6 @@
 
 ## Сборка и исследования
 
-Запустите `build.cmd` на Windows. Результат появится в `publish/PolarisFlashTool.exe`. Сборка запускает проверки приложения, интерфейса и комплектации.
+Запустите `build.cmd` на Windows. Результат появится в `publish/PolarisFlashTool.exe`. Сборка и обычные проверки обходятся без донорских архивов и Git LFS. [Зависимости сборки](assets/README.md)
 
 [Документация проекта](docs/README.md) · [Разработка](docs/development.md) · [Runtime RK3308](native/rk3308/README.md)

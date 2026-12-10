@@ -119,7 +119,7 @@ internal sealed partial class MainWindow
                 "Последний полный дамп после отказа (953D548F…, 464 МиБ)");
             if(retryCapture==null)return;
         }
-        var service=await FindLocalServiceFirmware("PVCR 5004")??await ChooseServiceFirmware();
+        var service=await GetServiceFirmware("PVCR 5004");
         if(service==null)return;
         var candidate=await Task.Run(()=>OemReadLimitCandidate.Build(service));
         string dir=Path.Combine(root,prefix+Guid.NewGuid().ToString("N"));

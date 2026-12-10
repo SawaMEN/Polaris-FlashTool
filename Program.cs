@@ -134,7 +134,7 @@ internal static class Program
         MaskromBoot.SelfTest();
         NewIdb.SelfTest();
         DonorArchive.SelfTest();
-        DonorPlugins.SelfTest();
+        ReleaseAssets.SelfTest();
         Models.SelfTest();
         LoaderCatalog.SelfTest();
         CliBootState.SelfTest();
@@ -436,8 +436,8 @@ internal sealed partial class MainWindow : Form
         if(!File.Exists(catalogPath))throw new IOException("Каталог "+model+" пока отсутствует.");
         var catalog=DonorArchive.Load(catalogPath,model);
         Append(catalog.Summary()+"\r\n");
-        if(!await EnsurePlugin(model))return;
-        string path=await Task.Run(()=>DonorPlugins.Require(assets,model));
+        string? path=await EnsurePlugin(model);
+        if(path==null)return;
         bool extract=Ask("Извлечь проверенный донорский архив на ПК? Нет — только проверить SHA256. Прошивка не выполняется.");
         string? target=null;
         if(extract)
@@ -455,8 +455,8 @@ internal sealed partial class MainWindow : Form
         Append(DonorArchive.Compare(LoadModel("PVCR 5004"),LoadModel("PVCR 6001"))+"\r\n");
         foreach(string model in new[]{"PVCR 5004","PVCR 6001"})
         {
-            if(!await EnsurePlugin(model)){Append(model+": плагин не подключён; только сравнение каталогов.\r\n");continue;}
-            string path=await Task.Run(()=>DonorPlugins.Require(assets,model));
+            string? path=await EnsurePlugin(model);
+            if(path==null)return;
             Append(await Task.Run(()=>DonorHardwareEvidence.Inspect(path,model))+"\r\n");
         }
         Append(DonorHardwareEvidence.Summary()+"\r\n");

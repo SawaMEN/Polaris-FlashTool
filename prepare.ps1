@@ -3,13 +3,6 @@ Set-Location $PSScriptRoot
 $cache = Join-Path $PSScriptRoot '.cache'
 $stage = Join-Path $cache 'payload-stage'
 New-Item -ItemType Directory -Force $cache | Out-Null
-if ($env:POLARIS_REQUIRE_FULL_ASSETS -eq '1') {
-    $assetSpec = Get-Content -Raw (Join-Path $PSScriptRoot 'assets/bundle.json') | ConvertFrom-Json
-    foreach ($item in $assetSpec.files) {
-        $asset = Join-Path $PSScriptRoot $item.path
-        if (!(Test-Path -LiteralPath $asset) -or (Get-Item -LiteralPath $asset).Length -ne $item.bytes -or (Get-FileHash -LiteralPath $asset -Algorithm SHA256).Hash -ne $item.sha256) { throw "Full build requires verified asset: $($item.path)" }
-    }
-}
 $loaderSpecs = (Get-Content -Raw (Join-Path $PSScriptRoot 'loaders/catalog.json') | ConvertFrom-Json).loaders
 $loaderFiles = @{}
 foreach ($spec in $loaderSpecs) {
@@ -54,24 +47,13 @@ New-Item -ItemType Directory -Force $loaderStage | Out-Null
 Copy-Item (Join-Path $PSScriptRoot 'loaders/catalog.json') $loaderStage
 foreach ($spec in $loaderSpecs) { if ($loaderFiles.ContainsKey($spec.file)) { Copy-Item -LiteralPath $loaderFiles[$spec.file] -Destination (Join-Path $loaderStage $spec.file) } }
 if (@(Get-ChildItem (Join-Path $stage 'tool') -Filter upgrade_tool.exe -Recurse -File).Count -ne 1) { throw 'Expected one upgrade_tool.exe' }
- # Recovery packages require a separate reviewed distribution design. No large images in EXE.
-$firmware = Join-Path $PSScriptRoot 'firmware'
-# Prevent silently embedding future recovery images.
-if (Test-Path $firmware) {
-    $recovery = @(Get-ChildItem $firmware -Filter manifest.json -Recurse -File)
-    if ($recovery.Count -gt 0) { throw 'Recovery packages require an external reviewed distribution; do not embed them.' }
-}
-$specs = @(
-    @{Model='PVCR-6001'; Bytes=145897161; Sha='27f458f7a7b768c1af9c6485d61563ea04bc64be776086d437d13194c20c6a96'},
-    @{Model='PVCR-5004'; Bytes=96882902; Sha='bcacdd46acdc1ec76b88165cb4bf47633ffd440c5a7f51b4acdc0810bd475bdf'}
-)
-foreach ($spec in $specs) {
-    $source = Join-Path (Join-Path $PSScriptRoot 'donors') $spec.Model
-    $target = Join-Path (Join-Path $stage 'donors') $spec.Model
+$downloads = Get-Content -Raw (Join-Path $PSScriptRoot 'assets/downloads.json') | ConvertFrom-Json
+foreach ($donor in $downloads.donors) {
+    $model = $donor.model.Replace(' ', '-')
+    $source = Join-Path $PSScriptRoot "donors/$model/catalog.json"
+    $target = Join-Path $stage "donors/$model"
     New-Item -ItemType Directory -Force $target | Out-Null
-    Copy-Item (Join-Path $source 'catalog.json') $target
-    # Donor ZIPs are never embedded. Only their small trusted catalogs are included.
-    Write-Host "External donor plugin: $($spec.Model)"
+    Copy-Item -LiteralPath $source -Destination $target
 }
 # Independent libusb Windows transport: official pinned unmodified distribution.
 $libArchive = Join-Path $cache 'libusb-1.0.29.7z'

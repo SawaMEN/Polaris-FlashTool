@@ -19,18 +19,26 @@ internal sealed partial class MainWindow
         }
         finally{stopRead.Enabled=false;}
     }
-    async Task<ServiceInspection?> FindLocalServiceFirmware(string model)
+    async Task<ServiceInspection?> GetServiceFirmware(string model,bool allowDownload=true)
     {
         var m=ServiceFirmware.Models.SingleOrDefault(x=>x.Name==model);
         if(m==null)return null;
         string? path=await Task.Run(()=>ServiceFirmware.FindPrimary(m,ServiceFirmwareFolders()));
+        if(path==null&&allowDownload)
+        {
+            var item=ReleaseAssets.ForService(ServiceFirmware.Recommended(m));
+            if(item==null)return await ChooseServiceFirmware();
+            path=GetReleaseAsset(item,ReleaseAssets.ServiceDirectory,this);
+        }
         if(path==null)return null;
+        status.Text="Проверка сервисного пакета "+Path.GetFileName(path)+"…";
         return await Task.Run(()=>ServiceFirmware.InspectFile(path));
     }
     IEnumerable<string> ServiceFirmwareFolders()
     {
         string app=AppContext.BaseDirectory;
         if(serviceFirmwareFolder!=null)yield return serviceFirmwareFolder;
+        yield return ReleaseAssets.ServiceDirectory;
         yield return Path.Combine(app,"service-firmware");
         yield return app;
         string profile=Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
@@ -40,7 +48,7 @@ internal sealed partial class MainWindow
     {
         var expected=preparedIdentity??throw new IOException("Сначала подключите робот.");
         var model=ServiceFirmware.Models.SingleOrDefault(x=>x.Name==SelectedModel())??throw new IOException("Нет сервисного профиля.");
-        var result=await FindLocalServiceFirmware(model.Name)??await ChooseServiceFirmware();
+        var result=await GetServiceFirmware(model.Name);
         if(result==null)return;
         if(!ServiceFirmware.Compatible(model,result.Package)||result.Parameter==null)
             throw new IOException("Для выбранной модели нет подтверждённого Parameter в этом пакете.");
@@ -71,7 +79,7 @@ internal sealed partial class MainWindow
     async Task TestOemServiceLoader()
     {
         if(SelectedModel()!="PVCR 5004")throw new IOException("RAM-эксперимент OEM пока разрешён только на исследованном PVCR 5004.");
-        var result=await FindLocalServiceFirmware("PVCR 5004")??await ChooseServiceFirmware();
+        var result=await GetServiceFirmware("PVCR 5004");
         if(result==null)return;
         await RunReadLimitCandidate(result);
     }
@@ -128,19 +136,8 @@ internal sealed partial class MainWindow
     async Task PrepareServiceFirmwareAutomatically()
     {
         var model=ChooseServiceModel(ServiceFirmware.Models.ToArray(),null);if(model==null)return;
-        string? path=await Task.Run(()=>ServiceFirmware.FindPrimary(model,ServiceFirmwareFolders()));
-        if(path==null)
-        {
-            using var source=new FolderBrowserDialog{Description="Выберите папку с исходными IMG. Нужен "+ServiceFirmware.Recommended(model).File};
-            if(source.ShowDialog(this)!=DialogResult.OK)return;
-            string root=source.SelectedPath;
-            path=await Task.Run(()=>ServiceFirmware.FindPrimary(model,new[]{root}));
-        }
-        if(path==null)throw new IOException("Основной пакет не найден или SHA256 не совпадает. Альтернативный пакет автоматически не выбирается.");
-        string verifiedPath=path;
-        var result=await Task.Run(()=>ServiceFirmware.InspectFile(verifiedPath));
-        serviceFirmwareFolder=Path.GetDirectoryName(verifiedPath);
-        await WriteServiceFirmwareUsb(result,model);
+        var result=await GetServiceFirmware(model.Name);
+        if(result!=null)await WriteServiceFirmwareUsb(result,model);
     }
     async Task WriteServiceFirmwareUsb(ServiceInspection result,ServiceModel model)
     {

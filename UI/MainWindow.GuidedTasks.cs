@@ -80,7 +80,7 @@ internal sealed partial class MainWindow
         if(model=="PVCR 5001")
         {
             if(!Ask("Проверенный на одном PVCR 5001 донорский сценарий 6001: восемь разделов. Модель/Wi-Fi и настройки могут измениться; не все разделы удалось независимо прочитать после исторической записи. Мастер подготовит комплект, драйвер и Loader. Продолжить? Запись потребует отдельного подтверждения."))return;
-            if(!await EnsurePlugin("PVCR 6001"))return;
+            if(await EnsurePlugin("PVCR 6001")==null)return;
             stopRead.Enabled=true;await WaitSimpleConnection();await PrepareAndForceDonor6001();return;
         }
         // No arbitrary donor fallback for unqualified models.
@@ -98,7 +98,7 @@ internal sealed partial class MainWindow
     // image. Exact OEM profile and GPT; no write manifest or authority.
     async Task CaptureSimple5004()
     {
-        var service=await FindLocalServiceFirmware("PVCR 5004")??await ChooseServiceFirmware();
+        var service=await GetServiceFirmware("PVCR 5004");
         if(service==null)return;
         var candidate=await Task.Run(()=>OemReadLimitCandidate.Build(service));
         string root=AutomaticBackupRoot();Directory.CreateDirectory(root);

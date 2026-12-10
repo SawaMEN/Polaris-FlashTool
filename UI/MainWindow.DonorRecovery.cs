@@ -8,8 +8,8 @@ internal sealed partial class MainWindow
         using var select=new OpenFileDialog{Title="Исходный дамп своего PVCR 5001",Filter="RAW|*.img;*.bin;*.raw;*.partial|Все файлы|*.*"};
         if(select.ShowDialog(this)!=DialogResult.OK){SetOutcome("Проверка отменена.");return;}
         string raw=select.FileName;
-        if(!await EnsurePlugin("PVCR 6001"))return;
-        string zip=await Task.Run(()=>DonorPlugins.Require(assets,"PVCR 6001"));
+        string? zip=await EnsurePlugin("PVCR 6001");
+        if(zip==null)return;
         string catalogPath=Path.Combine(Models.DirectoryFor(assets.Donors,"PVCR 6001"),"catalog.json");
         var catalog=DonorArchive.Load(catalogPath,"PVCR 6001");
         status.Text="Сопоставление донорского комплекта и исходного дампа…";

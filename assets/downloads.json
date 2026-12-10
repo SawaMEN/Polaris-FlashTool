@@ -1,0 +1,35 @@
+{
+  "schema": 1,
+  "tag": "data-plugins",
+  "donors": [
+    {
+      "model": "PVCR 5004",
+      "name": "PVCR-5004-blocks.zip",
+      "bytes": 96882902,
+      "sha256": "bcacdd46acdc1ec76b88165cb4bf47633ffd440c5a7f51b4acdc0810bd475bdf"
+    },
+    {
+      "model": "PVCR 6001",
+      "name": "PVCR-6001-blocks.zip",
+      "bytes": 145897161,
+      "sha256": "27f458f7a7b768c1af9c6485d61563ea04bc64be776086d437d13194c20c6a96"
+    }
+  ],
+  "service": [
+    {
+      "name": "PD4S-YXBOT-02.19.0008.0901.img",
+      "bytes": 12224852,
+      "sha256": "1a248626c1e9e18ab973f9919f998b78101036fc03fe968a2e80064711982028"
+    },
+    {
+      "name": "PD3E4E1-YXBOT-03.19.0020.0807.img",
+      "bytes": 22537115,
+      "sha256": "6431ed00165368b01e33ee2f859bea69bf24d970279cca5a77ca8b05825c538e"
+    },
+    {
+      "name": "PD4S1_CB-YXBOT-03.19.0021.1025.img",
+      "bytes": 22803181,
+      "sha256": "7bf65a58403ef853d48caa767cda056da7fd367129402423fcb2bdf1c6faebe7"
+    }
+  ]
+}

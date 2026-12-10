@@ -1,17 +1,17 @@
 using System.Diagnostics;
 using System.Drawing;
-using System.Windows.Forms;
 
 namespace PolarisFlashTool;
+
 internal sealed partial class MainWindow
 {
     DataGridView? pluginList;
+
     void RefreshPluginList()
     {
         if(pluginList==null)return;
-        var rows=Models.Supported.Select(model=>new[]{
-            model,DonorPlugins.Status(assets,model),
-            File.Exists(Path.Combine(Models.DirectoryFor(assets.Firmware,model),"manifest.json"))?"Требует проверки":"Нет"}).ToArray();
+        var rows=ReleaseAssets.Donors.Select(pair=>new[]{
+            pair.Key,$"{pair.Value.Bytes/1048576.0:F1} МиБ",DonorPlugins.Status(assets,pair.Key)}).ToArray();
         if(pluginList.Rows.Count==rows.Length&&rows.Select((row,i)=>row.Select((value,j)=>Equals(pluginList.Rows[i].Cells[j].Value,value)).All(x=>x)).All(x=>x))return;
         string? selected=pluginList.CurrentRow?.Cells[0].Value as string;
         pluginList.SuspendLayout();
@@ -19,80 +19,117 @@ internal sealed partial class MainWindow
         {
             pluginList.Rows.Clear();
             foreach(var row in rows)pluginList.Rows.Add(row.Cast<object>().ToArray());
-            var target=pluginList.Rows.Cast<DataGridViewRow>().FirstOrDefault(row=>Equals(row.Cells[0].Value,selected))??
-                pluginList.Rows.Cast<DataGridViewRow>().FirstOrDefault(row=>DonorPlugins.All.Any(x=>Equals(x.Model,row.Cells[0].Value)));
-            if(target!=null)pluginList.CurrentCell=target.Cells[0];
+            var target=pluginList.Rows.Cast<DataGridViewRow>().FirstOrDefault(row=>Equals(row.Cells[0].Value,selected))??pluginList.Rows[0];
+            pluginList.CurrentCell=target.Cells[0];
         }
         finally{pluginList.ResumeLayout();}
     }
-    async Task<bool> EnsurePlugin(string model,IWin32Window? owner=null)
+
+    async Task<string?> EnsurePlugin(string model,IWin32Window? owner=null)
     {
-        var spec=DonorPlugins.Get(model);
-        string? found=await Task.Run(()=>DonorPlugins.Find(assets,spec));
-        if(found!=null){Append("Плагин проверен: "+found+"\r\n");return true;}
-        owner??=this;
-        string? local=null;
-        var answer=MessageBox.Show(owner,$"Для этой операции нужен {spec.Name} ({spec.Bytes/1048576.0:F1} МиБ).\r\n\r\nДа — попробовать скачать с GitHub без авторизации (публичный доступ).\r\nНет — выбрать ZIP на компьютере. Для приватного репозитория скачайте ZIP в браузере под своим аккаунтом.\r\nОтмена — вернуться.\r\n\r\nФайл будет проверен по SHA-256. Повреждённая копия в папке установки может быть заменена.","Нужен плагин",MessageBoxButtons.YesNoCancel,MessageBoxIcon.Question);
-        if(answer==DialogResult.Cancel){SetOutcome("Загрузка плагина отменена.");return false;}
-        if(answer==DialogResult.No)
+        var item=DonorPlugins.Get(model);
+        string? path=await Task.Run(()=>DonorPlugins.Find(assets,item));
+        path??=GetReleaseAsset(item,DonorPlugins.CacheDirectory,owner??this);
+        if(path!=null)Append("Архив проверен: "+path+"\r\n");
+        RefreshPluginList();
+        return path;
+    }
+
+    string? GetReleaseAsset(ReleaseAsset item,string directory,IWin32Window owner)
+    {
+        try{return TransferReleaseAsset(item,directory,owner,null);}
+        catch(IOException e)
         {
-            using var select=new OpenFileDialog{Filter="Донорский ZIP|*.zip",FileName=spec.Name};
-            if(select.ShowDialog(owner)!=DialogResult.OK){SetOutcome("Выбор плагина отменён.");return false;}
-            local=select.FileName;
+            Append(e.Message+"\r\n");
+            if(MessageBox.Show(owner,e.Message+"\r\n\r\nВыбрать локальный файл?","Загрузка файла",MessageBoxButtons.YesNo,
+                MessageBoxIcon.Warning,MessageBoxDefaultButton.Button2)!=DialogResult.Yes)
+            {
+                SetOutcome("Не удалось получить "+item.Name+".");
+                return null;
+            }
+            return ImportReleaseAsset(item,directory,owner);
         }
-        string dir=DonorPlugins.InstallDirectory();
+    }
+
+    string? ImportReleaseAsset(ReleaseAsset item,string directory,IWin32Window owner)
+    {
+        string extension=Path.GetExtension(item.Name);
+        using var select=new OpenFileDialog{Title="Выберите "+item.Name,FileName=item.Name,Filter=$"Файл {extension.ToUpperInvariant()}|*{extension}"};
+        if(select.ShowDialog(owner)!=DialogResult.OK){SetOutcome("Выбор файла отменён.");return null;}
+        return TransferReleaseAsset(item,directory,owner,select.FileName);
+    }
+
+    string? TransferReleaseAsset(ReleaseAsset item,string directory,IWin32Window owner,string? source)
+    {
         using var cancel=new CancellationTokenSource();
-        using var dialog=new Form{Text="Подключение плагина",Size=new Size(500,210),StartPosition=FormStartPosition.CenterParent,FormBorderStyle=FormBorderStyle.FixedDialog,MaximizeBox=false,MinimizeBox=false,Font=Font};
+        using var dialog=new Form
+        {
+            Text=source==null?"Загрузка с GitHub":"Импорт файла",ClientSize=new Size(500,160),StartPosition=FormStartPosition.CenterParent,
+            FormBorderStyle=FormBorderStyle.FixedDialog,MaximizeBox=false,MinimizeBox=false,Font=Font,BackColor=Canvas
+        };
         var layout=new TableLayoutPanel{Dock=DockStyle.Fill,ColumnCount=1,RowCount=4,Padding=new Padding(16)};
-        layout.RowStyles.Add(new RowStyle(SizeType.AutoSize));layout.RowStyles.Add(new RowStyle(SizeType.AutoSize));layout.RowStyles.Add(new RowStyle(SizeType.AutoSize));layout.RowStyles.Add(new RowStyle(SizeType.Percent,100));
-        var detail=TextLabel("Подготовка…");var bar=new ProgressBar{Dock=DockStyle.Top,Height=18};var stop=StyledButton("Отмена");
-        layout.Controls.Add(TextLabel(spec.Name,12,true),0,0);layout.Controls.Add(detail,0,1);layout.Controls.Add(bar,0,2);layout.Controls.Add(stop,0,3);dialog.Controls.Add(layout);
-        bool finished=false,ok=false;Exception? error=null;
-        stop.Click+=(_,_)=>{cancel.Cancel();stop.Enabled=false;};
-        dialog.FormClosing+=(_,e)=>{if(!finished){e.Cancel=true;cancel.Cancel();stop.Enabled=false;}};
+        for(int i=0;i<4;i++)layout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+        string Total(long bytes)=>$"{bytes/1048576.0:F1} МиБ";
+        var detail=TextLabel($"0 / {Total(item.Bytes)} · осталось {Total(item.Bytes)}");
+        var bar=new ProgressBar{Dock=DockStyle.Top,Height=16};
+        var stop=StyledButton("Отмена");
+        layout.Controls.Add(TextLabel(item.Name,12,true),0,0);
+        layout.Controls.Add(detail,0,1);
+        layout.Controls.Add(bar,0,2);
+        layout.Controls.Add(stop,0,3);
+        dialog.Controls.Add(layout);
+
+        bool finished=false;
+        string? path=null;
+        Exception? error=null;
+        void Cancel(){cancel.Cancel();stop.Enabled=false;detail.Text="Остановка…";}
+        stop.Click+=(_,_)=>Cancel();
+        dialog.FormClosing+=(_,e)=>{if(!finished){e.Cancel=true;Cancel();}};
         dialog.Shown+=async(_,_)=>{
             try
             {
-                var progress=new Progress<(long Done,long Total)>(x=>{
-                    if(dialog.IsDisposed||finished)return;
+                IProgress<(long Done,long Total)> progress=new Progress<(long Done,long Total)>(x=>{
+                    if(dialog.IsDisposed||finished||cancel.IsCancellationRequested)return;
                     bar.Value=(int)(x.Done*100/x.Total);
-                    detail.Text=$"{x.Done/1048576.0:F1} / {x.Total/1048576.0:F1} МиБ • осталось {(x.Total-x.Done)/1048576.0:F1}";
+                    detail.Text=$"{Total(x.Done)} / {Total(x.Total)} · осталось {Total(x.Total-x.Done)}";
                 });
-                await Task.Run(()=>DonorPlugins.Install(spec,dir,local,(n,t)=>((IProgress<(long,long)>)progress).Report((n,t)),cancel.Token));
-                ok=true;
+                path=await Task.Run(()=>ReleaseAssets.Install(item,directory,source,(n,t)=>progress.Report((n,t)),cancel.Token),cancel.Token);
             }
-            catch(OperationCanceledException){SetOutcome("Загрузка плагина остановлена.");}
+            catch(OperationCanceledException){SetOutcome(source==null?"Загрузка остановлена.":"Импорт остановлен.");}
             catch(Exception e){error=e;}
             finally{finished=true;dialog.Close();}
         };
         dialog.ShowDialog(owner);
-        RefreshPluginList();
-        if(error is System.Net.Http.HttpRequestException httpError&&local==null&&
-            httpError.StatusCode is (System.Net.HttpStatusCode.NotFound or System.Net.HttpStatusCode.Forbidden or System.Net.HttpStatusCode.Unauthorized))
+        if(error!=null)throw new IOException("Не удалось получить "+item.Name+". "+error.Message,error);
+        if(path!=null)
         {
-            Append("GitHub отказал в анонимной загрузке: "+httpError.Message+". Проверьте доступ к репозиторию в браузере.\r\n");
-            var open=MessageBox.Show(owner,"Приватный релиз требует входа в GitHub. Открыть страницу загрузки в браузере? После скачивания положите ZIP рядом с EXE или выберите его через импорт. Программа не запрашивает пароль или токен.", "Доступ к архиву",MessageBoxButtons.YesNo,MessageBoxIcon.Information);
-            if(open==DialogResult.Yes)Process.Start(new ProcessStartInfo(spec.Url){UseShellExecute=true});
-            SetOutcome("Скачайте ZIP через браузер и повторите проверку.");return false;
+            Append("Файл сохранён и проверен: "+path+"\r\n");
+            SetOutcome("Файл готов к использованию.");
         }
-        if(error!=null)throw new IOException("Плагин не установлен: "+error.Message,error);
-        if(ok){Append("Плагин сохранён и проверен: "+Path.Combine(dir,spec.Name)+"\r\n");SetOutcome("Плагин подключён.");}
-        return ok;
+        return path;
     }
-    string SelectedPluginModel()
+
+    string SelectedPluginModel()=>pluginList?.CurrentRow?.Cells[0].Value as string??throw new IOException("Выберите архив в библиотеке.");
+
+    async Task ManageSelectedPlugin()
     {
-        string model=pluginList?.CurrentRow?.Cells[0].Value as string??throw new IOException("Выберите архив в библиотеке.");
-        _=DonorPlugins.Get(model);return model;
+        string model=SelectedPluginModel();
+        if(await EnsurePlugin(model)!=null)SetOutcome("Архив "+model+" доступен и проверен.");
     }
-    Task ManageSelectedPlugin()=>ManagePlugin(SelectedPluginModel());
+
+    Task ImportSelectedPlugin()
+    {
+        ImportReleaseAsset(DonorPlugins.Get(SelectedPluginModel()),DonorPlugins.CacheDirectory,this);
+        RefreshPluginList();
+        return Task.CompletedTask;
+    }
+
     Task InspectSelectedPlugin()=>InspectDonorModel(SelectedPluginModel());
-    async Task ManagePlugin(string model)
-    {
-        if(await EnsurePlugin(model))SetOutcome("Плагин "+model+" доступен и проверен.");
-    }
+
     Task OpenPluginsFolder()
     {
-        string dir=DonorPlugins.InstallDirectory();
+        string dir=DonorPlugins.CacheDirectory;
+        Directory.CreateDirectory(dir);
         Process.Start(new ProcessStartInfo(dir){UseShellExecute=true});
         return Task.CompletedTask;
     }

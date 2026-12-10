@@ -18,7 +18,7 @@ internal sealed partial class MainWindow
         var go=StyledButton("Открыть",true);go.DialogResult=DialogResult.OK;form.Controls.Add(go);pick.AcceptButton=go;
         if(pick.ShowDialog(this)!=DialogResult.OK)return;
         selected=(string)model.SelectedItem!;partition=(string)part.SelectedItem!;other=selected=="PVCR 5004"?"PVCR 6001":"PVCR 5004";
-        if(!await EnsurePlugin(selected))return;
+        if(await EnsurePlugin(selected)==null)return;
         }
         else{selected=Path.GetFileName(localPath);partition="локальный образ";other="";}
         string temp=Path.Combine(Path.GetTempPath(),"Polaris-files-"+Guid.NewGuid().ToString("N"));Directory.CreateDirectory(temp);
@@ -62,7 +62,7 @@ internal sealed partial class MainWindow
                 preview.Text="Проверка второго образа…";
                 if(right==null)
                 {
-                    if(!await EnsurePlugin(other,dialog)){preview.Text="Второй плагин не подключён.";return;}
+                    if(await EnsurePlugin(other,dialog)==null){preview.Text="Второй плагин не подключён.";return;}
                     string path=Path.Combine(temp,Guid.NewGuid().ToString("N")+".img");
                     var candidate=await Task.Run(()=>FirmwareImage.OpenDonor(assets,other,partition,path));
                     try

@@ -9,8 +9,9 @@ payload.zip
 
 # Donor binaries may contain device data; keep out of regular Git.
 donors/**/*.zip
-!donors/**/PVCR-*-blocks.zip
 donors/**/*.img
 donors/**/*.bin
+/plugins/
+/service-firmware/
 
 /drivers/driver.zip

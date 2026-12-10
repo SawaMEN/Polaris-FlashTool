@@ -1,9 +1,14 @@
-name: Windows build and preview release
+name: Windows build and release
 on:
   push:
     branches: [main]
   pull_request:
   workflow_dispatch:
+    inputs:
+      test_donors:
+        description: Test both downloadable donor archives
+        type: boolean
+        default: false
 permissions:
   contents: read
 concurrency:
@@ -15,6 +20,7 @@ jobs:
     uses: ./.github/workflows/windows-build.yml
     with:
       source_ref: ${{ github.sha }}
+      test_donors: ${{ inputs.test_donors == true }}
   publish:
     if: (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/main'
     permissions:
@@ -23,3 +29,4 @@ jobs:
     with:
       source_ref: ${{ github.sha }}
       publish: true
+      test_donors: ${{ inputs.test_donors == true }}

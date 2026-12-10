@@ -62,7 +62,7 @@ internal sealed partial class MainWindow
         BuildRecoveryPage(recovery);
 
         var firmware=Page("Библиотека прошивок","Проверенные файлы и плагины; наличие архива не означает совместимость с устройством.");
-        var service=CardActions(Card(firmware,"Заводские сервисные пакеты Polaris","10 моделей по бюллетеню 11/04/25-01; контроль SHA256/MD5, извлечение и штатное обновление через FAT32. Не RAW NAND."));
+        var service=CardActions(Card(firmware,"Заводские сервисные пакеты Polaris","Мастер подбирает и загружает пакет для выбранной модели. Для штатного обновления нужен USB‑накопитель FAT32."));
         service.Controls.Add(Make("Проверить / извлечь сервисный IMG",InspectServiceFirmware));
         service.Controls.Add(DeviceButton("Сравнить заводской Parameter и GPT",CompareServiceFirmwareGpt));
         service.Controls.Add(DeviceButton("Точечная проверка 5004 заводским Loader",ProbeObserved5004Oem));
@@ -92,14 +92,15 @@ internal sealed partial class MainWindow
             "Из собственного проверенного образа. Проверка одного изменённого байта и всех обычных файлов; без записи NAND."))
             .Controls.Add(Make("Создать userdata с SSID PVCR 5001",PrepareAccessPointImage));
         Group(firmware,"Доступные образы",("Сравнить 5004 и 6001",CompareDonors));
-        var library=Card(firmware,"Плагины данных","Архивы подключаются из папки plugins или рядом с EXE. При необходимости программа предложит скачать их.");
-        var list=ReadOnlyTable(168);
+        var library=Card(firmware,"Плагины данных","При первом использовании скачивается нужный архив. Проверенная копия остаётся на компьютере.");
+        var list=ReadOnlyTable(100);
         list.AccessibleName="Плагины прошивок";
-        list.Columns.Add("Model","Модель");list.Columns.Add("Archive","Архив");list.Columns.Add("Recovery","Проверенный пакет");
+        list.Columns.Add("Model","Модель");list.Columns.Add("Size","Размер");list.Columns.Add("Archive","Состояние");
         pluginList=list;RefreshPluginList();
         FitTable(list,library);
         var pluginActions=CardActions(library);
         pluginActions.Controls.Add(Make("Скачать / проверить выбранный архив",ManageSelectedPlugin));
+        pluginActions.Controls.Add(Make("Импорт ZIP",ImportSelectedPlugin));
         pluginActions.Controls.Add(Make("Проверить или извлечь выбранный архив",InspectSelectedPlugin));
         pluginActions.Controls.Add(Make("Папка плагинов",OpenPluginsFolder));
 

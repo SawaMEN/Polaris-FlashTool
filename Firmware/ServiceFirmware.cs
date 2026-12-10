@@ -6,7 +6,7 @@ using System.Text;
 namespace PolarisFlashTool;
 
 // Source: Polaris bulletin 11/04/25-01, 11 April 2025, pp. 2-6.
-// Only exact locally supplied packages are trusted by this catalog. No execution
+// Only exact pinned packages are trusted by this catalog. No execution
 // of embedded scripts, signature claim, model conversion or NAND write authority.
 internal sealed record ServiceModel(string Name,string Board,string UniversalBoard,string Primary,string? Alternative);
 internal sealed record ServicePackage(string File,string Version,int Bytes,string Sha256,bool Nested,int Md5Count);
@@ -44,15 +44,8 @@ internal static class ServiceFirmware
     internal static string? FindPrimary(ServiceModel model,IEnumerable<string> roots)
     {
         var package=Recommended(model);
-        foreach(string root in roots.Distinct(StringComparer.OrdinalIgnoreCase))
-        {
-            if(!Directory.Exists(root))continue;
-            string path=Path.Combine(root,package.File);
-            if(!File.Exists(path))continue;
-            using var file=new FileStream(path,FileMode.Open,FileAccess.Read,FileShare.Read);
-            if(file.Length==package.Bytes&&Match(file.Length,Convert.ToHexString(SHA256.HashData(file)))==package)return path;
-        }
-        return null;
+        return ReleaseAssets.FindVerified(new ReleaseAsset(package.File,package.Bytes,package.Sha256),
+            roots.Distinct(StringComparer.OrdinalIgnoreCase).Select(root=>Path.Combine(root,package.File)));
     }
     internal sealed record OemLoader(byte[] Bytes,string Sha256);
     internal static OemLoader GetOemLoader(ServiceInspection result)

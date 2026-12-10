@@ -58,7 +58,7 @@ internal sealed partial class MainWindow
         string root=AutomaticBackupRoot();
         string? dump=await Task.Run(()=>Pvcr5004RepairReview.FindObservedDump(root));
         if(dump==null)throw new IOException("Не найден точный исходный дамп исследованного 5004.");
-        var service=await FindLocalServiceFirmware("PVCR 5004")??await ChooseServiceFirmware();
+        var service=await GetServiceFirmware("PVCR 5004");
         if(service==null)return;
         var candidate=await Task.Run(()=>OemReadLimitCandidate.Build(service));
         using var source=new FileStream(dump,FileMode.Open,FileAccess.Read,FileShare.Read);

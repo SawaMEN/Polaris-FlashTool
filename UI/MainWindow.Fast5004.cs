@@ -33,7 +33,7 @@ internal sealed partial class MainWindow
             await Task.Run(()=>Pvcr5004OemReport.Latest(root,true).Result)!=Pvcr5004OemReport.State.Match)return false;
         string? dump=await Task.Run(()=>Pvcr5004RepairReview.FindObservedDump(root));
         if(dump==null)return false;
-        var service=await FindLocalServiceFirmware("PVCR 5004");
+        var service=await GetServiceFirmware("PVCR 5004",allowDownload:false);
         if(service==null)return false;
         string question=resident?
             "Продолжить чтение без переподключения и без загрузки Loader? Подтвердите, что это тот же PVCR 5004, который оставался подключённым и под питанием после предыдущей ошибки. Происхождение работающего Loader не может быть повторно подтверждено; разрешается только чтение после новых проверок.":

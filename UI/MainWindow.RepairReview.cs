@@ -10,7 +10,7 @@ internal sealed partial class MainWindow
             if(file.ShowDialog(this)!=DialogResult.OK)return;
             path=file.FileName;
         }
-        var service=await FindLocalServiceFirmware("PVCR 5004")??await ChooseServiceFirmware();
+        var service=await GetServiceFirmware("PVCR 5004");
         if(service==null)return;
         string input=path;
         string output=Path.Combine(Path.GetDirectoryName(Path.GetFullPath(input))!,"offline-repair-"+Guid.NewGuid().ToString("N"));
@@ -54,7 +54,7 @@ internal sealed partial class MainWindow
                 throw new IOException("Нужен журнал расхождения дробного чтения home в 0.45.12.");
         }
         Append("Для OEM проверки требуется оригинальный PD3E4E1-YXBOT-03.19.0020.0807.img. Только чтение.\r\n");
-        var service=await FindLocalServiceFirmware("PVCR 5004")??await ChooseServiceFirmware();
+        var service=await GetServiceFirmware("PVCR 5004");
         if(service==null)return;
         await RunReadLimitCandidate(service,true,expanded,aligned?dump:null,matrix);
     }

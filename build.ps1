@@ -1,3 +1,5 @@
+param([switch]$TestDonors)
+
 $ErrorActionPreference = 'Stop'
 Set-Location $PSScriptRoot
 & (Join-Path $PSScriptRoot 'prepare.ps1')
@@ -32,22 +34,32 @@ try {
 
 $reports = Join-Path $PSScriptRoot '.cache\test-reports'
 New-Item -ItemType Directory -Force -Path $reports | Out-Null
-$assetMode = '--asset-test'
-if ($env:POLARIS_REQUIRE_FULL_ASSETS -eq '1') { $assetMode = '--full-asset-test' }
 $runtimeMode = '--runtime-test'
-if ($env:POLARIS_REQUIRE_FULL_ASSETS -eq '1') {
+if ($TestDonors -or $env:POLARIS_REQUIRE_FULL_ASSETS -eq '1') {
   $runtimeMode = '--full-runtime-test'
-  $pluginTest = Join-Path $PSScriptRoot '.cache/plugin-test'
+  $pluginTest = $env:POLARIS_TEST_PLUGIN_DIR
+  if (!$pluginTest) { $pluginTest = Join-Path $PSScriptRoot '.cache/plugin-test' }
   New-Item -ItemType Directory -Force $pluginTest | Out-Null
-  foreach ($model in @('PVCR-5004','PVCR-6001')) {
-    Copy-Item -LiteralPath (Join-Path $PSScriptRoot "donors/$model/$model-blocks.zip") -Destination $pluginTest -Force
+  $catalog = Get-Content -Raw (Join-Path $PSScriptRoot 'assets/downloads.json') | ConvertFrom-Json
+  foreach ($item in $catalog.donors) {
+    $file = Join-Path $pluginTest $item.name
+    if (!(Test-Path -LiteralPath $file -PathType Leaf)) {
+      $url = "https://github.com/SawaMEN/Polaris-FlashTool/releases/download/$($catalog.tag)/$($item.name)"
+      $partial = $file + '.' + [Guid]::NewGuid().ToString('N') + '.partial'
+      try {
+        Invoke-WebRequest -UseBasicParsing $url -OutFile $partial
+        if ((Get-Item -LiteralPath $partial).Length -ne $item.bytes -or
+            (Get-FileHash -LiteralPath $partial -Algorithm SHA256).Hash -ine $item.sha256) { throw "Invalid donor test data: $($item.name)" }
+        Move-Item -LiteralPath $partial -Destination $file
+      } finally { if (Test-Path -LiteralPath $partial) { Remove-Item -LiteralPath $partial -Force } }
+    }
   }
   $env:POLARIS_TEST_PLUGIN_DIR = $pluginTest
 }
 $env:POLARIS_UI_SCREENSHOTS = Join-Path $reports 'ui-screenshots'
 $env:POLARIS_MODEL_IDENTITY_REPORT = Join-Path $reports 'model-identity.txt'
 if (Test-Path -LiteralPath $env:POLARIS_MODEL_IDENTITY_REPORT) { Remove-Item -LiteralPath $env:POLARIS_MODEL_IDENTITY_REPORT }
-foreach ($mode in @('--self-test','--ui-self-test',$assetMode,$runtimeMode)) {
+foreach ($mode in @('--self-test','--ui-self-test','--asset-test',$runtimeMode)) {
   $report = Join-Path $reports ($mode.TrimStart('-') + '-error.txt')
   if (Test-Path -LiteralPath $report) { Remove-Item -LiteralPath $report }
   $p = Start-Process -FilePath (Resolve-Path 'publish/PolarisFlashTool.exe') -ArgumentList @($mode, ('"' + $report + '"')) -Wait -PassThru

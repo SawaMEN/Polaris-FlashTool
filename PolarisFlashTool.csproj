@@ -7,12 +7,13 @@
     <Nullable>enable</Nullable>
     <AssemblyName>PolarisFlashTool</AssemblyName>
     <ApplicationIcon>assets/polaris.ico</ApplicationIcon>
-    <Version>0.48.3</Version>
+    <Version>0.49.0</Version>
     <SatelliteResourceLanguages>ru;en</SatelliteResourceLanguages>
   </PropertyGroup>
   <ItemGroup>
     <EmbeddedResource Include="payload.zip" LogicalName="PolarisFlashTool.payload.zip"/>
     <EmbeddedResource Include="drivers/catalog.json" LogicalName="PolarisFlashTool.rockusb.json"/>
+    <EmbeddedResource Include="assets/downloads.json" LogicalName="PolarisFlashTool.downloads.json"/>
     <EmbeddedResource Include="research/pvcr5004-2026-12-08/offline-repair-manifest.json" LogicalName="PolarisFlashTool.pvcr5004-repair-reference.json"/>
     <Compile Remove=".cache/**;.sdk/**;publish/**;tests/**"/>
   </ItemGroup>

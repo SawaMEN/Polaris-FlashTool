@@ -61,8 +61,8 @@ internal sealed partial class MainWindow
         var loader=await Task.Run(()=>{using var f=File.OpenRead(selected.Path);return LoaderCatalog.Validate(f,selected.Choice);});
         readStopRequested=false;
         Append("RAM Loader для эксперимента:\r\n"+loader.Summary()+"\r\n");
-        if(!await EnsurePlugin("PVCR 6001"))return;
-        string zip=DonorPlugins.Require(assets,"PVCR 6001");
+        string? zip=await EnsurePlugin("PVCR 6001");
+        if(zip==null)return;
         string catalogPath=Path.Combine(Models.DirectoryFor(assets.Donors,"PVCR 6001"),"catalog.json");
         var catalog=DonorArchive.Load(catalogPath,"PVCR 6001");
         if(catalog.Entries.Length!=8)throw new IOException("Ожидается ровно восемь разделов PVCR 6001.");

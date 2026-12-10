@@ -98,7 +98,7 @@ internal sealed partial class MainWindow
 
     async Task AnalyzeDonorModelIdentity()
     {
-        if(!await EnsurePlugin("PVCR 6001"))return;
+        if(await EnsurePlugin("PVCR 6001")==null)return;
         status.Text="Поиск идентификаторов модели и Wi-Fi в донорских образах…";
         string report=await Task.Run(()=>ModelIdentityEvidence.Donor(assets));
         string directory=ReportsRoot();Directory.CreateDirectory(directory);
@@ -110,7 +110,7 @@ internal sealed partial class MainWindow
 
     async Task CompareDonorConfigurations()
     {
-        if(!await EnsurePlugin("PVCR 5004")||!await EnsurePlugin("PVCR 6001"))return;
+        if(await EnsurePlugin("PVCR 5004")==null||await EnsurePlugin("PVCR 6001")==null)return;
         string temp=Path.Combine(Path.GetTempPath(),"Polaris-config-"+Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(temp);
         string report;
