@@ -1,0 +1,69 @@
+{
+  "schema": 1,
+  "date": "2026-12-10",
+  "source": "operator diagnostic text; new RAW not received",
+  "source_log_sha256": "2f85fa2c3c7f52255f846f39d56fa90d5fc3dc9c14ab642f99cdd67cc74c9e93",
+  "previous_capture_sha256": "24699e7ae9a1b0f7bcc6f2ad2072c80c72e00bcee61938d7af62db047cce9f4d",
+  "capture_sha256": "953d548fe6429845d9de2038fe1575c03e88280bf807f2aeec77631102a4d8f1",
+  "logical_bytes": 486539264,
+  "two_usb_passes_and_disk_hash_match": true,
+  "gpt_agreed": true,
+  "flash_id": "98DC902676",
+  "chip_info": "38303333BFFFFFFFFFBFFFFFFFFFFFFF",
+  "capability": "2302000000000000",
+  "partitions_matching_reference": [
+    "uboot",
+    "trust",
+    "misc",
+    "boot"
+  ],
+  "rootfs": {
+    "readable_files": 2094,
+    "total_files": 2096,
+    "failed_files": [
+      "/lib/firmware/rtlbt/20230921_LINUX_BT_DRIVER .tar",
+      "/usr/sbin/wpa_supplicant"
+    ]
+  },
+  "recovery": {
+    "legacy_android_sha1_valid": false,
+    "partition_reference_match": false,
+    "previous_sha1_valid": true
+  },
+  "home": {
+    "readable_files": 44,
+    "total_files": 47,
+    "failed_files": [
+      "/robot/program/bin/robot.svc",
+      "/robot/program/lib/libproto_private_old.so",
+      "/robot/program/lib/libtuya_iot.so"
+    ]
+  },
+  "userdata": {
+    "readable_files": 378,
+    "total_files": 378,
+    "ext2_clean": false
+  },
+  "sftl": {
+    "version": "5.0.56 20210329",
+    "runtime_flash_id": "98DC90267616",
+    "messages": {
+      "vpc": 479,
+      "vpc2": 0,
+      "flush_errors": 0,
+      "gc_bad_block_events": 0,
+      "squash_zlib_errors": 4
+    },
+    "messages_last": {
+      "vpc": 2,
+      "vpc2": 0,
+      "flush_errors": 0,
+      "gc_bad_block_events": 0,
+      "squash_zlib_errors": 4
+    }
+  },
+  "post_repair_short_review_present_in_supplied_log": false,
+  "physical_nand_test": false,
+  "write_authority": false,
+  "raw_private_data_included": false
+}
