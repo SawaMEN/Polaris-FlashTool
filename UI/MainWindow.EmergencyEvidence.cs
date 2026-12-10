@@ -30,7 +30,6 @@ internal sealed partial class MainWindow
             throw new IOException("Отчёт не соответствует исследуемому сеансу.");
         if(!Ask("Плата должна оставаться подключённой и под питанием после предыдущей записи. Подтвердите, что не было отключения или перезагрузки и выбран тот же робот. Выполняется только чтение userdata; Loader не загружается, драйвер не меняется."))
             return;
-        stopRead.Visible=true;stopRead.Enabled=true;
         using var source=new FileStream(backup,FileMode.Open,FileAccess.Read,FileShare.Read);
         if(source.Length!=Pvcr5004Source.Bytes||Convert.ToHexString(await SHA256.HashDataAsync(source))!=backupSha)
             throw new IOException("Резервная копия до записи не совпадает.");
@@ -43,6 +42,7 @@ internal sealed partial class MainWindow
         void Log(string line){File.AppendAllText(Path.Combine(dest,"review.txt"),line+"\r\n");Append(line+"\r\n");}
         readLimitExperiment=new ReadLimitExperimentPolicy("212","",residentReadOnly:true);
         ramRepairWriteLock=true;suspectMemory=true;autoRamAttempted=true;
+        stopRead.Enabled=true;
         try
         {
             await Identify();
@@ -68,7 +68,9 @@ internal sealed partial class MainWindow
                 if(chunk.Length!=8192*512)throw new IOException("Неполное дробное чтение.");
                 chunk.CopyTo(split,checked((int)i*512));
             }
-            File.WriteAllBytes(Path.Combine(dest,"after-split.bin"),split);await Check();ReportRead(3,3,"этапов");
+            File.WriteAllBytes(Path.Combine(dest,"after-split.bin"),split);await Check();
+            if(readStopRequested)throw new OperationCanceledException();
+            ReportRead(3,3,"этапов");
             if(a.Length!=expected.Length||b.Length!=expected.Length)throw new IOException("Неполное чтение.");
             int Diff(byte[] x,byte[] y){int count=0;for(int i=0;i<x.Length;i+=512)if(!x.AsSpan(i,512).SequenceEqual(y.AsSpan(i,512)))count++;return count;}
             int d1=Diff(expected,a),d2=Diff(expected,b),repeat=Diff(a,b),shape=Diff(a,split);

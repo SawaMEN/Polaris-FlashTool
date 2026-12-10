@@ -146,6 +146,20 @@ internal sealed partial class MainWindow
         if(!window.driverSelect.Visible||!window.loaderSelect.Visible||
             !window.actualDriver.Visible||!window.actualLoader.Visible||window.automaticConnection.Enabled)
             throw new Exception("Connection settings for 5004");
+        window.Size=window.MinimumSize;
+        window.ShowPage(WorkPage.Tools);
+        window.toolSearch.Text="Сохранить начало памяти";
+        if(window.toolResults?.SelectedItem is not ToolLink deepLink||deepLink.Action.Enabled)
+            throw new Exception("Search for disabled device action");
+        window.OpenToolResult();
+        Application.DoEvents();
+        PageVisible(WorkPage.Diagnostics);
+        var diagnosticViewport=(Panel)window.pages[(int)WorkPage.Diagnostics].Parent!;
+        var actionBounds=diagnosticViewport.RectangleToClient(deepLink.Action.RectangleToScreen(deepLink.Action.ClientRectangle));
+        if(diagnosticViewport.VerticalScroll.Value==0||!diagnosticViewport.ClientRectangle.Contains(actionBounds))
+            throw new Exception($"Tool search did not reveal the selected action: {actionBounds} / {diagnosticViewport.ClientSize}");
+        window.Size=new Size(1060,730);
+        window.ShowPage(WorkPage.Connection);
         window.modelSelect.SelectedIndex=-1;
         window.driverSelect.SelectedIndex=2;
         if(window.RequestedDriver!=StagedUsbDriver.Services[1])throw new Exception("Manual driver selection");

@@ -87,8 +87,8 @@ internal sealed partial class MainWindow
     {
         if(busy||toolResults?.SelectedItem is not ToolLink link)return;
         ShowPage(link.Page);
-        var panel=pages[(int)link.Page];
-        panel.ScrollControlIntoView(link.Group);
+        var viewport=(Panel)pages[(int)link.Page].Parent!;
+        viewport.ScrollControlIntoView(link.Action);
         if(link.Action.Enabled)link.Action.Focus();
     }
 }

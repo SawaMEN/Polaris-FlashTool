@@ -127,6 +127,8 @@ internal sealed partial class MainWindow
         tests.Controls.Add(DeviceButton("Проверить чтение с прежним дампом",ProbeAgainstDump));
         tests.Controls.Add(DeviceButton("Проверить разметку устройства",InspectDeviceGpt));
         tests.Controls.Add(DeviceButton("Сохранить начало памяти",InspectBootUsb));
+        var userdataReview=Card(device,"PVCR 5004 — сравнение userdata","Чтение для одного зарегистрированного сеанса аварийной записи, пока робот остаётся подключённым и не перезагружался.");
+        CardActions(userdataReview).Controls.Add(Make("Проверить userdata после записи",ReviewEmergencyUserdata));
         var manual=Card(device,"Ручное чтение","Введите начальный адрес и количество секторов по 512 байт. Поддерживаются десятичные и шестнадцатеричные числа. Для полной копии используйте раздел резервных копий.");
         var rw=CardActions(manual);Field(rw,"Начальный LBA",start);Field(rw,"Секторов",count);Field(rw,"Ёмкость",capacity);capacity.ReadOnly=true;
         CardActions(manual).Controls.Add(DeviceButton("Сохранить диапазон",ReadSelectedRange));
@@ -181,7 +183,6 @@ internal sealed partial class MainWindow
         actions5004.Controls.Add(retry5004Action);
         emergency5004Action=Destructive("Аварийная прошивка разделов",Run5004Emergency);
         actions5004.Controls.Add(emergency5004Action);
-        actions5004.Controls.Add(Make("Проверить userdata после записи",ReviewEmergencyUserdata));
 
         donorFlashCard=Card(page,"Донорские образы для PVCR 5001",
             "Восстановление с разделами PVCR 6001 проходило на одной плате. После записи имя Wi-Fi и настройки могут измениться.");
