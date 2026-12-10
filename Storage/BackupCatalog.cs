@@ -4,7 +4,7 @@ using System.Text.RegularExpressions;
 
 namespace PolarisFlashTool;
 
-internal sealed record BackupListEntry(string Directory,string Model,string Created,string Size,string State,bool HasMetadata);
+internal sealed record BackupListEntry(string Directory,string Model,string Created,string Size,string State,bool HasMetadata,string? Image=null);
 internal sealed record BackupRecord(int Schema,string Model,DateTimeOffset CreatedUtc,string Transport,uint CapacitySectors,string FlashId,string ChipInfo,string Capability,string Sha256)
 {
     public const string Manifest="backup-info.json";
@@ -55,7 +55,17 @@ internal sealed record BackupRecord(int Schema,string Model,DateTimeOffset Creat
         {
             if((File.GetAttributes(dir)&FileAttributes.ReparsePoint)!=0)continue;
             string image=Path.Combine(dir,"full-dump.img"),partial=image+".partial";
-            if(!File.Exists(Path.Combine(dir,Manifest))&&!File.Exists(image)&&!File.Exists(partial))continue;
+            if(!File.Exists(Path.Combine(dir,Manifest))&&!File.Exists(image)&&!File.Exists(partial))
+            {
+                var experimental=new FileInfo(Path.Combine(dir,"experimental-read-limit-verified.img"));
+                if(!experimental.Exists||(experimental.Attributes&FileAttributes.ReparsePoint)!=0||
+                    experimental.Length==0||experimental.Length%512!=0)continue;
+                string folder=Path.GetFileName(dir);
+                string? model=Models.Supported.FirstOrDefault(x=>folder.StartsWith(Models.DirectoryName(x)+"-read-limit-experiment-",StringComparison.OrdinalIgnoreCase));
+                rows.Add(new(dir,model??"—",experimental.LastWriteTime.ToString("yyyy-MM-dd HH:mm"),
+                    $"{experimental.Length/1048576.0:F1} МиБ","Экспериментальное чтение",false,experimental.FullName));
+                continue;
+            }
             try
             {
                 var record=Open(dir);
@@ -63,7 +73,7 @@ internal sealed record BackupRecord(int Schema,string Model,DateTimeOffset Creat
                     new FileInfo(image).Length!=(long)record.CapacitySectors*512)
                     throw new IOException("Размер или файл не подтверждён.");
                 rows.Add(new(dir,record.Model,record.CreatedUtc.ToLocalTime().ToString("yyyy-MM-dd HH:mm"),
-                    $"{record.CapacitySectors/2048.0:F1} МиБ","SHA-256 не проверен",true));
+                    $"{record.CapacitySectors/2048.0:F1} МиБ","SHA-256 не проверен",true,image));
             }
             catch(Exception e) when(e is IOException or InvalidDataException or UnauthorizedAccessException or System.Text.Json.JsonException)
             {
@@ -134,8 +144,14 @@ internal sealed record BackupRecord(int Schema,string Model,DateTimeOffset Creat
             if(Open(b).Transport!="LibUsb")throw new Exception("libusb backup metadata");
             string partialDir=Path.Combine(root,"partial");Directory.CreateDirectory(partialDir);
             File.WriteAllBytes(Path.Combine(partialDir,"full-dump.img.partial"),first);
+            string experimental=Path.Combine(root,"PVCR-5004-read-limit-experiment-test");
+            Directory.CreateDirectory(experimental);
+            string recoveredImage=Path.Combine(experimental,"experimental-read-limit-verified.img");
+            File.WriteAllBytes(recoveredImage,first);
             var rows=Scan(root);
-            if(rows.Count!=3||rows.Count(x=>x.HasMetadata)!=2||rows.Single(x=>x.Directory==partialDir).HasMetadata||
+            var exp=rows.Single(x=>x.Directory==experimental);
+            if(rows.Count!=4||rows.Count(x=>x.HasMetadata)!=2||rows.Single(x=>x.Directory==partialDir).HasMetadata||
+                exp.HasMetadata||exp.Model!="PVCR 5004"||exp.Image!=recoveredImage||
                 Scan(Path.Combine(root,"absent")).Count!=0)throw new Exception("Backup inventory");
             var r=Open(a);r.Verify(a).GetAwaiter().GetResult();
             if(!r.Matches(id,"PVCR 5003")||r.Matches(id,"PVCR 5004")||!Compare(a,b).GetAwaiter().GetResult().Contains("изменённых секторов: 1"))throw new Exception("Backup catalog");

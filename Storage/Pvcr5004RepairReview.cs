@@ -17,21 +17,42 @@ internal static class Pvcr5004RepairReview
     internal static string? FindObservedDump(string root,string expected=Pvcr5004CaptureReview.ObservedHash)
     {
         if(!Directory.Exists(root))return null;
-        IEnumerable<string> candidates=new[]{Pvcr5004Source.CachePath(root,expected)}.Concat(
-            Directory.EnumerateDirectories(root,"PVCR-5004-read-limit-experiment-*")
-                .OrderByDescending(Directory.GetLastWriteTimeUtc).Select(dir=>Path.Combine(dir,"experimental-read-limit-verified.img")));
-        foreach(string path in candidates)
-        {
-            try
-            {
-                if(!File.Exists(path)||(File.GetAttributes(path)&FileAttributes.ReparsePoint)!=0)continue;
-                using var file=new FileStream(path,FileMode.Open,FileAccess.Read,FileShare.Read);
-                if(file.Length==(long)Pvcr5004CaptureReview.Capacity*512&&
-                    Convert.ToHexString(SHA256.HashData(file))==expected)return path;
-            }
-            catch(IOException){}catch(UnauthorizedAccessException){}
-        }
+        string cache=Pvcr5004Source.CachePath(root,expected);
+        if(HasExpectedHash(cache,expected))return cache;
+        var candidates=Directory.EnumerateDirectories(root,"PVCR-5004-read-limit-experiment-*")
+            .OrderByDescending(Directory.GetLastWriteTimeUtc)
+            .Select(dir=>(Image:Path.Combine(dir,"experimental-read-limit-verified.img"),Hint:CaptureHint(dir,expected)));
+        // A journal can prioritize the candidate. Eligibility depends on the RAW hash.
+        foreach(var candidate in candidates.OrderByDescending(c=>c.Hint))
+            if(HasExpectedHash(candidate.Image,expected))return candidate.Image;
         return null;
+    }
+    static bool HasExpectedHash(string path,string expected)
+    {
+        try
+        {
+            if(!File.Exists(path)||(File.GetAttributes(path)&FileAttributes.ReparsePoint)!=0)return false;
+            using var file=new FileStream(path,FileMode.Open,FileAccess.Read,FileShare.Read);
+            return file.Length==Pvcr5004Source.Bytes&&Convert.ToHexString(SHA256.HashData(file))==expected;
+        }
+        catch(IOException){return false;}
+        catch(UnauthorizedAccessException){return false;}
+    }
+    static bool CaptureHint(string dir,string expected)
+    {
+        string path=Path.Combine(dir,"capture.txt");
+        try
+        {
+            if(!File.Exists(path)||(File.GetAttributes(path)&FileAttributes.ReparsePoint)!=0)return false;
+            using var log=new FileStream(path,FileMode.Open,FileAccess.Read,FileShare.ReadWrite);
+            byte[] tail=new byte[(int)Math.Min(log.Length,8192)];
+            log.Seek(-tail.Length,SeekOrigin.End);
+            log.ReadExactly(tail);
+            return Encoding.UTF8.GetString(tail).Contains($"EXPERIMENTAL CAPTURE VERIFIED; bytes={Pvcr5004CaptureReview.Capacity*512L}; SHA256={expected};",
+                StringComparison.OrdinalIgnoreCase);
+        }
+        catch(IOException){return false;}
+        catch(UnauthorizedAccessException){return false;}
     }
     // Existing local reports select the next read-only diagnostic, never
     // authorize writes or substitute for live identity / sample checks.

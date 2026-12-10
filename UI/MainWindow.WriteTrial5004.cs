@@ -8,12 +8,6 @@ internal sealed partial class MainWindow
     // Explicit UI action only. Cold MaskROM is mandatory for write trials;
     // a resident read-only session never grants write authority.
     Task Run5004RepairTrial()=>Run5004RepairTrialCore(null);
-    string? Pick5004Dump(string title)
-    {
-        using var picker=new OpenFileDialog{Title=title,Filter="Распакованный дамп|*.img;*.bin;*.raw"};
-        return picker.ShowDialog(this)==DialogResult.OK?picker.FileName:null;
-    }
-
     async Task<string?> Resolve5004Source(string root,string expected,string title,string? selected=null)
     {
         string? path=selected;
@@ -47,33 +41,47 @@ internal sealed partial class MainWindow
         }
     }
 
-    async Task Run5004Emergency()
-    {
-        if(SelectedModel()!="PVCR 5004")throw new IOException("Выберите PVCR 5004.");
-        if(SimpleSessionLocked)
-        {
-            if(!CanRestartForEmergency)
-                throw new IOException("Сеанс заблокирован после иной операции или попытки записи. Проверьте журнал; автоматический перезапуск не разрешён.");
-            if(Ask("Чтение завершено или остановлено. Для аварийной прошивки нужен новый сеанс. Перезапустить программу? В новом окне нажмите «Продолжить аварийное восстановление», выберите разделы и выполните холодное подключение. Запись сама не начнётся."))
-                restartForEmergency=true;
-            return;
-        }
-        await Run5004RepairTrialCore(null,full:true);
-    }
+    Task Run5004Emergency()=>Run5004RepairTrialCore(null,full:true);
+
     string[] Pick5004EmergencyGroups()
     {
-        using var form=new Form{Text="PVCR 5004 — аварийная прошивка",Width=455,Height=335,
-            StartPosition=FormStartPosition.CenterParent,FormBorderStyle=FormBorderStyle.FixedDialog,MaximizeBox=false,MinimizeBox=false};
-        var choices=new CheckedListBox{Dock=DockStyle.Fill,CheckOnClick=true};
+        using var form=new Form
+        {
+            Text="Аварийная прошивка PVCR 5004",ClientSize=new Size(490,357),StartPosition=FormStartPosition.CenterParent,
+            FormBorderStyle=FormBorderStyle.FixedDialog,MaximizeBox=false,MinimizeBox=false,Font=Font,BackColor=Canvas
+        };
+        var layout=new TableLayoutPanel{Dock=DockStyle.Fill,ColumnCount=1,RowCount=4,Padding=new Padding(17,12,17,12)};
+        layout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+        layout.RowStyles.Add(new RowStyle(SizeType.Percent,100));
+        layout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+        layout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+        layout.Controls.Add(TextLabel("Выберите разделы",15,true),0,0);
+        var choices=new CheckedListBox
+        {
+            Dock=DockStyle.Fill,CheckOnClick=true,IntegralHeight=false,AccessibleName="Разделы для аварийной прошивки",
+            Margin=new Padding(0,5,0,6),ForeColor=Ink,BorderStyle=BorderStyle.FixedSingle
+        };
         foreach(var group in Pvcr5004FullRepair.Groups)
             choices.Items.Add(group.Name,group.Name is "rootfs" or "recovery" or "home");
-        var buttons=new FlowLayoutPanel{Dock=DockStyle.Bottom,AutoSize=true};
-        var all=new Button{Text="Выбрать все 8 разделов",AutoSize=true};
+        layout.Controls.Add(choices,0,1);
+        var detail=TextLabel("При выборе userdata настройки вернутся к состоянию исходной копии.",9,false,Muted);
+        detail.MaximumSize=new Size(446,0);
+        layout.Controls.Add(detail,0,2);
+        var buttons=Flow();
+        buttons.Padding=new Padding(0);
+        var all=StyledButton("Выбрать все 8 разделов");
         all.Click+=(_,_)=>{for(int i=0;i<choices.Items.Count;i++)choices.SetItemChecked(i,true);};
-        var next=new Button{Text="Подготовить",AutoSize=true,DialogResult=DialogResult.OK};
-        var cancel=new Button{Text="Отмена",AutoSize=true,DialogResult=DialogResult.Cancel};
+        var next=StyledButton("Подготовить",primary:true);
+        next.DialogResult=DialogResult.OK;
+        choices.ItemCheck+=(_,e)=>next.Enabled=choices.CheckedItems.Count+
+            (e.NewValue==CheckState.Checked?1:0)-(e.CurrentValue==CheckState.Checked?1:0)>0;
+        var cancel=StyledButton("Отмена");
+        cancel.DialogResult=DialogResult.Cancel;
         buttons.Controls.AddRange([all,next,cancel]);
-        form.Controls.Add(choices);form.Controls.Add(buttons);form.AcceptButton=next;form.CancelButton=cancel;
+        layout.Controls.Add(buttons,0,3);
+        form.Controls.Add(layout);
+        form.AcceptButton=next;
+        form.CancelButton=cancel;
         return form.ShowDialog(this)==DialogResult.OK?choices.CheckedItems.Cast<string>().ToArray():[];
     }
 

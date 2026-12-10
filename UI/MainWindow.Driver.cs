@@ -122,7 +122,7 @@ internal sealed partial class MainWindow
             return true;
         }
         string message = after.Count == 0
-            ? "Подключите пылесос и проверьте состояние драйвера на главной странице."
+            ? "Подключите пылесос и проверьте драйвер в «Инструменты → Подключение»."
             : "Windows пока не подтвердила Rockusb нужной версии на одном устройстве. Переподключите пылесос и нажмите «Проверить драйвер».";
         MessageBox.Show(this, message, "Драйвер USB");
         return false;

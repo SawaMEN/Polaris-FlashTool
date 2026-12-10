@@ -18,7 +18,7 @@ if ($LASTEXITCODE -ne 0) { throw 'Build failed' }
 if (!(Test-Path 'publish\PolarisFlashTool.exe')) { throw 'EXE not found' }
 # Validate the actual executable icon, not just the source ICO.
 Add-Type -AssemblyName System.Drawing
-$sourceIcon = New-Object System.Drawing.Icon (Join-Path $PSScriptRoot 'Assets/polaris.ico'),32,32
+$sourceIcon = New-Object System.Drawing.Icon (Join-Path $PSScriptRoot 'assets/polaris.ico'),32,32
 $exeIcon = [System.Drawing.Icon]::ExtractAssociatedIcon((Resolve-Path 'publish/PolarisFlashTool.exe').Path)
 try {
   if ($null -eq $exeIcon) { throw 'Executable icon missing' }

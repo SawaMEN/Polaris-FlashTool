@@ -8,31 +8,111 @@ namespace PolarisFlashTool;
 internal sealed partial class MainWindow
 {
     DataGridView? backupList;
-    readonly Label backupInventoryStatus=new(){AutoSize=true};
+    readonly Label backupInventoryStatus=TextLabel("Поиск сохранённых копий…",10,false,Muted);
+    readonly Label backupDestination=TextLabel("",10,false,Muted);
+    readonly CheckBox automaticFolder=new(){Text="Сохранять в папку резервных копий",AutoSize=true,Checked=true};
+    bool useDefaultBackupFolder=true;
     string? backupLibraryRoot;
-    string? SelectedBackupPath=>backupList?.CurrentRow?.Tag as string;
-    bool backupRefreshRunning;
+    BackupListEntry? SelectedBackup=>backupList?.CurrentRow?.Tag as BackupListEntry;
+    string? SelectedBackupPath=>SelectedBackup is {HasMetadata:true} entry?entry.Directory:null;
+    Button? backupVerify,backupOpen,backupCompare,backupExtract,backupAnalyze;
+    string? backupRefreshRoot;
+    int backupRefreshVersion;
+
+    void BuildBackupPage(FlowLayoutPanel page)
+    {
+        var creation=Card(page,"");
+        var create=CardActions(creation);
+        backupAction=Primary("Создать копию",RunSimpleRead);
+        create.Controls.Add(backupAction);
+        create.Controls.Add(ForModel(Make("Проверить файл дампа",AnalyzePartitionHealth)));
+        create.Controls.Add(Make("Открыть папку копий",OpenAutomaticBackups));
+        automaticFolder.CheckedChanged+=(_,_)=>{
+            useDefaultBackupFolder=automaticFolder.Checked;
+            RefreshBackupDestination();
+        };
+        creation.Controls.Add(automaticFolder);
+        creation.Controls.Add(backupDestination);
+
+        var inventory=Card(page,"Сохранённые копии");
+        inventory.Controls.Add(backupInventoryStatus);
+        backupList=ReadOnlyTable(223);
+        backupList.AccessibleName="Сохранённые резервные копии";
+        backupList.Columns.Add("Model","Модель");
+        backupList.Columns.Add("Date","Создана");
+        backupList.Columns.Add("Size","Размер");
+        backupList.Columns.Add("State","Состояние");
+        backupList.Columns[0].FillWeight=80;
+        backupList.Columns[1].FillWeight=110;
+        backupList.Columns[2].FillWeight=65;
+        backupList.Columns[3].FillWeight=145;
+        FitTable(backupList,inventory);
+        backupList.SelectionChanged+=(_,_)=>RefreshBackupActions();
+        var selected=CardActions(inventory);
+        backupAnalyze=Primary("Анализ разделов",()=>AnalyzePartitionHealth(SelectedBackup));
+        backupOpen=Make("Открыть папку",OpenSelectedBackup);
+        backupVerify=Make("Проверить SHA-256",VerifySelectedBackup);
+        backupCompare=Make("Сравнить копии",CompareBackups);
+        backupExtract=Make("Извлечь разделы",PrepareOwnBackup);
+        selected.Controls.AddRange([backupAnalyze,backupVerify,backupCompare,backupExtract,backupOpen]);
+        var library=CardActions(inventory);
+        library.Controls.Add(Make("Обновить список",RefreshBackupInventory));
+        library.Controls.Add(Make("Сменить папку",ChangeBackupLibrary));
+
+        Group(page,"Офлайн-инструменты PVCR 5004",
+            ("Подготовить точечное восстановление",BuildObserved5004Repair),("Проверить и извлечь исходный дамп",ReviewObserved5004Dump));
+    }
+
+    void RefreshBackupDestination()
+    {
+        bool fixedPath=modelSelect.SelectedItem as string=="PVCR 5004";
+        automaticFolder.Visible=!fixedPath;
+        backupDestination.Text=fixedPath||useDefaultBackupFolder?
+            "Копии сохраняются в Документы / PolarisFlashTool / Backups.":"Мастер предложит выбрать папку перед чтением.";
+    }
+
+    void RefreshBackupActions()
+    {
+        RefreshBackupDestination();
+        var entry=SelectedBackup;
+        bool metadata=!busy&&entry is {HasMetadata:true};
+        if(backupVerify!=null)backupVerify.Enabled=metadata;
+        if(backupCompare!=null)backupCompare.Enabled=metadata;
+        if(backupExtract!=null)backupExtract.Enabled=metadata;
+        if(backupOpen!=null)backupOpen.Enabled=!busy&&entry!=null;
+        if(backupAnalyze!=null)backupAnalyze.Enabled=!busy&&entry?.Image!=null&&
+            (Models.Supported.Contains(entry.Model)||modelSelect.SelectedItem is string);
+    }
+
     async Task RefreshBackupInventory()
     {
-        if(backupList==null||backupRefreshRunning)return;
-        backupRefreshRunning=true;
+        if(backupList==null)return;
+        string root=backupLibraryRoot??AutomaticBackupRoot();
+        if(backupRefreshRoot==root)return;
+        backupRefreshRoot=root;
+        int version=++backupRefreshVersion;
         try
         {
-        string? selected=SelectedBackupPath;
-        string root=backupLibraryRoot??AutomaticBackupRoot();
-        var rows=await Task.Run(()=>BackupRecord.Scan(root));
-        if(IsDisposed||Disposing||backupList.IsDisposed)return;
-        if(root!=(backupLibraryRoot??AutomaticBackupRoot()))return;
-        backupList.Rows.Clear();
-        foreach(var entry in rows)
-        {
-            int i=backupList.Rows.Add(entry.Model,entry.Created,entry.Size,entry.State);
-            backupList.Rows[i].Tag=entry.Directory;
-            if(entry.Directory==selected)backupList.CurrentCell=backupList.Rows[i].Cells[0];
+            string? selected=SelectedBackup?.Directory;
+            var rows=await Task.Run(()=>BackupRecord.Scan(root));
+            if(IsDisposed||Disposing||backupList.IsDisposed||version!=backupRefreshVersion)return;
+            backupList.SuspendLayout();
+            try
+            {
+                backupList.Rows.Clear();
+                foreach(var entry in rows)
+                {
+                    int i=backupList.Rows.Add(entry.Model,entry.Created,entry.Size,entry.State);
+                    backupList.Rows[i].Tag=entry;
+                    if(entry.Directory==selected)backupList.CurrentCell=backupList.Rows[i].Cells[0];
+                }
+            }
+            finally{backupList.ResumeLayout();}
+            backupInventoryStatus.Text=rows.Count==0?"В этой папке пока нет резервных копий.":$"Копий в папке: {rows.Count}";
+            backupInventoryStatus.Text+="\r\n"+root;
+            RefreshBackupActions();
         }
-        backupInventoryStatus.Text=$"Найдено: {rows.Count} • с метаданными: {rows.Count(x=>x.HasMetadata)} • "+root;
-        }
-        finally{backupRefreshRunning=false;}
+        finally{if(version==backupRefreshVersion)backupRefreshRoot=null;}
     }
     async Task RefreshBackupInventoryQuietly()
     {
@@ -44,7 +124,6 @@ internal sealed partial class MainWindow
     {
         string? path=SelectBackupFolder("Папка с резервными копиями");
         if(path==null){SetOutcome("Выбор отменён.");return;}
-        if(backupRefreshRunning){SetOutcome("Список обновляется. Повторите выбор папки после завершения.");return;}
         backupLibraryRoot=Path.GetFullPath(path);await RefreshBackupInventory();
         SetOutcome("Библиотека копий обновлена.");
     }
@@ -54,13 +133,13 @@ internal sealed partial class MainWindow
         var record=await Task.Run(()=>BackupRecord.Open(root));
         await Task.Run(()=>record.Verify(root));
         foreach(DataGridViewRow row in backupList!.Rows)
-            if(Equals(row.Tag,root))row.Cells[3].Value="SHA-256 совпадает";
+            if(row.Tag is BackupListEntry entry&&entry.Directory==root)row.Cells[3].Value="SHA-256 совпадает";
         Append("Проверена копия: "+root+"\r\nSHA256 "+record.Sha256+"\r\n");
         SetOutcome("Размер и SHA-256 копии совпадают. Аппаратная совместимость не подтверждена.");
     }
     Task OpenSelectedBackup()
     {
-        string root=SelectedBackupPath??throw new IOException("Выберите копию в списке.");
+        string root=SelectedBackup?.Directory??throw new IOException("Выберите копию в списке.");
         if((File.GetAttributes(root)&FileAttributes.ReparsePoint)!=0)throw new IOException("Папка является ссылкой.");
         Process.Start(new ProcessStartInfo(root){UseShellExecute=true});return Task.CompletedTask;
     }

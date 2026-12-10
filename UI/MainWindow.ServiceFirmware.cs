@@ -1,6 +1,8 @@
 namespace PolarisFlashTool;
 internal sealed partial class MainWindow
 {
+    string? serviceFirmwareFolder;
+
     async Task ReviewObserved5004Dump()
     {
         using var file=new OpenFileDialog{Title="Выберите experimental-read-limit-verified.img от 08.12.2026",Filter="RAW дамп|*.img"};
@@ -21,10 +23,18 @@ internal sealed partial class MainWindow
     {
         var m=ServiceFirmware.Models.SingleOrDefault(x=>x.Name==model);
         if(m==null)return null;
-        string app=AppContext.BaseDirectory;
-        string? path=await Task.Run(()=>ServiceFirmware.FindPrimary(m,new[]{Path.Combine(app,"service-firmware"),app}));
+        string? path=await Task.Run(()=>ServiceFirmware.FindPrimary(m,ServiceFirmwareFolders()));
         if(path==null)return null;
         return await Task.Run(()=>ServiceFirmware.InspectFile(path));
+    }
+    IEnumerable<string> ServiceFirmwareFolders()
+    {
+        string app=AppContext.BaseDirectory;
+        if(serviceFirmwareFolder!=null)yield return serviceFirmwareFolder;
+        yield return Path.Combine(app,"service-firmware");
+        yield return app;
+        string profile=Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+        if(!string.IsNullOrEmpty(profile))yield return Path.Combine(profile,"Downloads");
     }
     async Task CompareServiceFirmwareGpt()
     {
@@ -71,7 +81,9 @@ internal sealed partial class MainWindow
         if(file.ShowDialog(this)!=DialogResult.OK)return null;
         string path=file.FileName;
         status.Text="Проверка SHA256, TAR, MD5 и Rockchip…";
-        return await Task.Run(()=>ServiceFirmware.InspectFile(path));
+        var result=await Task.Run(()=>ServiceFirmware.InspectFile(path));
+        serviceFirmwareFolder=Path.GetDirectoryName(path);
+        return result;
     }
     async Task InspectServiceFirmware()
     {
@@ -116,8 +128,7 @@ internal sealed partial class MainWindow
     async Task PrepareServiceFirmwareAutomatically()
     {
         var model=ChooseServiceModel(ServiceFirmware.Models.ToArray(),null);if(model==null)return;
-        string app=AppContext.BaseDirectory;
-        string? path=await Task.Run(()=>ServiceFirmware.FindPrimary(model,new[]{Path.Combine(app,"service-firmware"),app}));
+        string? path=await Task.Run(()=>ServiceFirmware.FindPrimary(model,ServiceFirmwareFolders()));
         if(path==null)
         {
             using var source=new FolderBrowserDialog{Description="Выберите папку с исходными IMG. Нужен "+ServiceFirmware.Recommended(model).File};
@@ -128,6 +139,7 @@ internal sealed partial class MainWindow
         if(path==null)throw new IOException("Основной пакет не найден или SHA256 не совпадает. Альтернативный пакет автоматически не выбирается.");
         string verifiedPath=path;
         var result=await Task.Run(()=>ServiceFirmware.InspectFile(verifiedPath));
+        serviceFirmwareFolder=Path.GetDirectoryName(verifiedPath);
         await WriteServiceFirmwareUsb(result,model);
     }
     async Task WriteServiceFirmwareUsb(ServiceInspection result,ServiceModel model)

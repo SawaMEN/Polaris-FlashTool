@@ -7,28 +7,26 @@ internal sealed partial class MainWindow
         var report=await Task.Run(()=>PartitionHealth.Scan(path,model,()=>readStopRequested,s=>Append(s+"\r\n")));
         string destination=Path.Combine(ReportsRoot(),"partition-health-"+Guid.NewGuid().ToString("N")+".json");
         File.WriteAllText(destination,JsonSerializer.Serialize(report,new JsonSerializerOptions{WriteIndented=true,Converters={new System.Text.Json.Serialization.JsonStringEnumConverter()}}));
-        DisplayPartitionHealth(report,path);
-        Append(report.Summary()+"\r\nОтчёт: "+destination+"\r\n");if(IsSpecialist)ShowJournal(true);else ShowPage(0);
+        DisplayPartitionHealth(report,path,destination);
+        Append(report.Summary()+"\r\nОтчёт: "+destination+"\r\n");
+        ShowPage(WorkPage.Overview);
         return report;
     }
-    async Task AnalyzePartitionHealth()
+    Task AnalyzePartitionHealth()=>AnalyzePartitionHealth(null);
+    async Task AnalyzePartitionHealth(BackupListEntry? entry)
     {
+        string? path=entry?.Image;
+        if(path!=null&&entry!=null&&Models.Supported.Contains(entry.Model))modelSelect.SelectedItem=entry.Model;
         string model=SelectedModel();
-        using var file=new OpenFileDialog{Title="Выберите полный RAW дамп робота",Filter="Логический RAW|*.img;*.bin;*.raw|Все файлы|*.*"};
-        if(file.ShowDialog(this)!=DialogResult.OK)return;
+        if(path==null)
+        {
+            using var file=new OpenFileDialog{Title="Выберите полный RAW дамп робота",Filter="Логический RAW|*.img;*.bin;*.raw|Все файлы|*.*"};
+            if(file.ShowDialog(this)!=DialogResult.OK){SetOutcome("Анализ отменён.");return;}
+            path=file.FileName;
+        }
         stopRead.Enabled=true;
-        PartitionHealth.Report report;
-        try{report=await SavePartitionHealth(file.FileName,model);}
+        try{await SavePartitionHealth(path,model);}
         finally{stopRead.Enabled=false;}
-        if(!IsSpecialist)
-        {
-            SetOutcome("Анализ завершён. Доступное восстановление показано на главной.");
-            return;
-        }
-        if(report.Exact5004Source&&report.Rows.Any(x=>x.Status==PartitionHealth.State.KnownDamage))
-        {
-            if(Ask("Обнаружены известные повреждения boot/home. Открыть проверенный мастер точечного восстановления 5004? Он заново проверит живые диапазоны, пропустит уже исправленные и запросит отдельное подтверждение каждой записи."))await Run5004RepairTrialCore(file.FileName);
-        }
-        else SetOutcome("Анализ завершён. Для неизвестных повреждений требуется совместимый источник; автоматической записи нет.");
+        SetOutcome("Анализ завершён. Результат и доступные действия показаны на обзоре.");
     }
 }

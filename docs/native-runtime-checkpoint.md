@@ -32,8 +32,8 @@
 - [DDR и RockUSB](pvcr5001-ddr-rockusb.md)
 - [SPL placement](pvcr5001-spl-placement.md)
 - [MS OS 2.0 / WinUSB](pvcr5001-msos-winusb.md)
-- [Исходная память и BL31](pvcr5001-ram-bl31.md)
-- [Device Tree и Linux 6.12](pvcr5001-linux612-bindings.md)
+- [Исходная память и BL31](https://github.com/SawaMEN/Polaris-FlashTool/blob/b31e693f1c976ba716e80ee95a2d9f6f2e257aed/docs/pvcr5001-ram-bl31.md)
+- [Device Tree и Linux 6.12](https://github.com/SawaMEN/Polaris-FlashTool/blob/b31e693f1c976ba716e80ee95a2d9f6f2e257aed/docs/pvcr5001-linux612-bindings.md)
 - [Windows preview](https://github.com/SawaMEN/Polaris-FlashTool/releases/tag/windows-full-preview)
 
 Существующие параметры автоподключения и автодиагностики не менялись. Экспериментальные функции отмечены в карточках, названиях действий и предупреждениях; все прежние ограничения и подтверждения сохранены.

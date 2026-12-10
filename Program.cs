@@ -38,7 +38,12 @@ internal static class Program
             catch(Exception e){Environment.ExitCode=1;MessageBox.Show(e.Message,"PolarisFlashTool: драйвер");}
             return;
         }
-        if(args.Length>=1&&args[0]=="--self-test"){try{RecoveryPackage.SelfTest();RockUsbProtocol.SelfTest();RockUsbRamProtocol.SelfTest();RamReadLimitProfiles.SelfTest();LoaderAnalyzer.SelfTest();LoaderRamCorrelation.SelfTest();LoaderRamEvidence.SelfTest();LoaderDdrEvidence.SelfTest();FlashGeometry.SelfTest();PermanentLoader.SelfTest();PermanentIdbEvidence.SelfTest();PartitionLayout.SelfTest();SparseImage.SelfTest();BootArea.SelfTest();ComLogExport.SelfTest();ComLogCapture.SelfTest();PhysicalNand.SelfTest();PhysicalNandProfiles.SelfTest();RockchipContainer.SelfTest();ServiceFirmware.SelfTest();ServiceHardwareProfiles.SelfTest();RecoveryPlan.SelfTest();MaskromBoot.SelfTest();NewIdb.SelfTest();DonorArchive.SelfTest();DonorPlugins.SelfTest();Models.SelfTest();LoaderCatalog.SelfTest();CliBootState.SelfTest();DonorCliWrite.SelfTest();BootEvidenceCapture.SelfTest();CliReadProbePolicy.SelfTest();ParameterDump.SelfTest();FileAnalysis.SelfTest();DiagnosticDump.SelfTest();ExtMetadata.SelfTest();ExtReader.SelfTest();OperationLimits.SelfTest();LegacyIdbReader.SelfTest();LegacyIdbEvidence.SelfTest();DeviceDiagnostic.SelfTest();NandRuntimeProtocol.SelfTest();PrebootReport.SelfTest();PrebootWinUsb.SelfTest();RuntimeUsbProfile.SelfTest();RuntimeCdcPort.SelfTest();BootUartReport.SelfTest();LogicalReadMap.SelfTest();ReadComparison.SelfTest();ReadLimitExperimentPolicy.SelfTest();NativeResearch.SelfTest();AutomaticDiagnosticGate.SelfTest();NativeReadSelection.SelfTest();NativeDonorPolicy.SelfTest();CaptureComparison.SelfTest();RecoveryDraft.SelfTest();CheckedMetadataRead.SelfTest();RawImageGuard.SelfTest();BoundedOutput.SelfTest();WindowsUsbInventory.SelfTest();NativeCapture.SelfTest();DumpExport.SelfTest();ReadLimitUserdataExport.SelfTest();Pvcr5004CaptureReview.SelfTest();LegacyAndroidBoot.SelfTest();Pvcr5004RepairReview.SelfTest();Pvcr5004OemReport.SelfTest();Pvcr5004AlignedReview.SelfTest();Pvcr5004FastProfile.SelfTest();Pvcr5004GuardEvidence.SelfTest();Pvcr5004WriteTrialPolicy.SelfTest();Pvcr5004FullRepair.SelfTest();Pvcr5004Source.SelfTest();Pvcr5004NativeComparison.SelfTest();PartitionHealth.SelfTest();Pvcr5004PostRepair.SelfTest();SftlRuntimeEvidence.SelfTest();ReadTransportSelector.SelfTest();StagedUsbDriver.SelfTest();DriverInstaller.SelfTest();WinUsbTransport.SelfTest();VerifiedWrite.SelfTest();BackupRecord.SelfTest();LegacyIdbEcc.SelfTest();DonorHardwareEvidence.SelfTest();DonorRecoveryReview.SelfTest();RecoveryHints.SelfTest();CompatibilityReview.SelfTest();FirmwareConfiguration.SelfTest();ModelIdentityEvidence.SelfTest();ModelIdentityCandidate.SelfTest();AccessPointIdentity.SelfTest();ApplicationUpdate.SelfTest();Environment.ExitCode=0;}catch(Exception e){if(args.Length==2)File.WriteAllText(args[1],e.ToString());Environment.ExitCode=1;}return;}
+        if(args.Length>=1&&args[0]=="--self-test")
+        {
+            try{RunSelfTests();Environment.ExitCode=0;}
+            catch(Exception e){if(args.Length==2)File.WriteAllText(args[1],e.ToString());Environment.ExitCode=1;}
+            return;
+        }
         if(args.Length>=1&&(args[0]=="--asset-test"||args[0]=="--full-asset-test"))
         {
             try{EmbeddedAssetAudit.Check(args[0]=="--full-asset-test");Environment.ExitCode=0;}
@@ -91,7 +96,7 @@ internal static class Program
             cleanup=true;
             using var window=new MainWindow(runtime);
             if(args.Length==1&&args[0]=="--continue-5004-repair")window.ResumeKnown5004();
-            else if(args.Length==1&&args[0]=="--continue-5004-emergency")window.ResumeEmergency5004();
+            else if(args.Length==1&&args[0] is ("--open-5004-recovery" or "--continue-5004-emergency"))window.Open5004Recovery();
             try { Application.Run(window); }
             finally { cleanup=window.CanCleanupResources; }
         }
@@ -100,6 +105,103 @@ internal static class Program
         {
             if(cleanup&&runtime!=null)try{runtime.Cleanup();}catch{}
         }
+    }
+
+    static void RunSelfTests()
+    {
+        RecoveryPackage.SelfTest();
+        RockUsbProtocol.SelfTest();
+        RockUsbRamProtocol.SelfTest();
+        RamReadLimitProfiles.SelfTest();
+        LoaderAnalyzer.SelfTest();
+        LoaderRamCorrelation.SelfTest();
+        LoaderRamEvidence.SelfTest();
+        LoaderDdrEvidence.SelfTest();
+        FlashGeometry.SelfTest();
+        PermanentLoader.SelfTest();
+        PermanentIdbEvidence.SelfTest();
+        PartitionLayout.SelfTest();
+        SparseImage.SelfTest();
+        BootArea.SelfTest();
+        ComLogExport.SelfTest();
+        ComLogCapture.SelfTest();
+        PhysicalNand.SelfTest();
+        PhysicalNandProfiles.SelfTest();
+        RockchipContainer.SelfTest();
+        ServiceFirmware.SelfTest();
+        ServiceHardwareProfiles.SelfTest();
+        RecoveryPlan.SelfTest();
+        MaskromBoot.SelfTest();
+        NewIdb.SelfTest();
+        DonorArchive.SelfTest();
+        DonorPlugins.SelfTest();
+        Models.SelfTest();
+        LoaderCatalog.SelfTest();
+        CliBootState.SelfTest();
+        DonorCliWrite.SelfTest();
+        BootEvidenceCapture.SelfTest();
+        CliReadProbePolicy.SelfTest();
+        ParameterDump.SelfTest();
+        FileAnalysis.SelfTest();
+        DiagnosticDump.SelfTest();
+        ExtMetadata.SelfTest();
+        ExtReader.SelfTest();
+        OperationLimits.SelfTest();
+        LegacyIdbReader.SelfTest();
+        LegacyIdbEvidence.SelfTest();
+        DeviceDiagnostic.SelfTest();
+        NandRuntimeProtocol.SelfTest();
+        PrebootReport.SelfTest();
+        PrebootWinUsb.SelfTest();
+        RuntimeUsbProfile.SelfTest();
+        RuntimeCdcPort.SelfTest();
+        BootUartReport.SelfTest();
+        LogicalReadMap.SelfTest();
+        ReadComparison.SelfTest();
+        ReadLimitExperimentPolicy.SelfTest();
+        NativeResearch.SelfTest();
+        AutomaticDiagnosticGate.SelfTest();
+        NativeReadSelection.SelfTest();
+        NativeDonorPolicy.SelfTest();
+        CaptureComparison.SelfTest();
+        RecoveryDraft.SelfTest();
+        CheckedMetadataRead.SelfTest();
+        RawImageGuard.SelfTest();
+        BoundedOutput.SelfTest();
+        WindowsUsbInventory.SelfTest();
+        NativeCapture.SelfTest();
+        DumpExport.SelfTest();
+        ReadLimitUserdataExport.SelfTest();
+        Pvcr5004CaptureReview.SelfTest();
+        LegacyAndroidBoot.SelfTest();
+        Pvcr5004RepairReview.SelfTest();
+        Pvcr5004OemReport.SelfTest();
+        Pvcr5004AlignedReview.SelfTest();
+        Pvcr5004FastProfile.SelfTest();
+        Pvcr5004GuardEvidence.SelfTest();
+        Pvcr5004WriteTrialPolicy.SelfTest();
+        Pvcr5004FullRepair.SelfTest();
+        Pvcr5004Source.SelfTest();
+        Pvcr5004NativeComparison.SelfTest();
+        PartitionHealth.SelfTest();
+        Pvcr5004PostRepair.SelfTest();
+        SftlRuntimeEvidence.SelfTest();
+        ReadTransportSelector.SelfTest();
+        StagedUsbDriver.SelfTest();
+        DriverInstaller.SelfTest();
+        WinUsbTransport.SelfTest();
+        VerifiedWrite.SelfTest();
+        BackupRecord.SelfTest();
+        LegacyIdbEcc.SelfTest();
+        DonorHardwareEvidence.SelfTest();
+        DonorRecoveryReview.SelfTest();
+        RecoveryHints.SelfTest();
+        CompatibilityReview.SelfTest();
+        FirmwareConfiguration.SelfTest();
+        ModelIdentityEvidence.SelfTest();
+        ModelIdentityCandidate.SelfTest();
+        AccessPointIdentity.SelfTest();
+        ApplicationUpdate.SelfTest();
     }
 }
 internal sealed partial class MainWindow : Form
@@ -213,9 +315,9 @@ internal sealed partial class MainWindow : Form
     }
     static FlowLayoutPanel Flow()=>new(){Dock=DockStyle.Top,AutoSize=true,WrapContents=true,Padding=new Padding(0,5,0,5)};
     static void Field(FlowLayoutPanel p,string name,TextBox t){p.Controls.Add(new Label{Text=name,AutoSize=true});p.Controls.Add(t);}
-    Button Make(string title,Func<Task> action)
+    Button Make(string title,Func<Task> action,bool primary=false)
     {
-        var b=StyledButton(title);buttons.Add(b);
+        var b=StyledButton(title,primary);buttons.Add(b);
         b.Click+=async(_,_)=>await ExecuteOperation(b.Text,action);
         return b;
     }
@@ -225,21 +327,23 @@ internal sealed partial class MainWindow : Form
         busy=true;operationOutcomeSet=false;readStopRequested=false;EnableInputs(false);
         operationProgress.Style=ProgressBarStyle.Marquee;operationProgress.Visible=true;status.Text=title+"…";
         try{await action();if(!operationOutcomeSet)status.Text="Завершено. Проверьте результат.";}
-        catch(OperationCanceledException){status.Text="Операция остановлена";Append("Операция остановлена оператором. Если запись уже началась, проверьте журнал; не повторяйте её и не перезагружайте устройство до анализа результата.\r\n");}
+        catch(OperationCanceledException){status.Text="Операция остановлена";Append("Операция остановлена оператором.\r\n");}
         catch(Exception e){InvalidateUsb();confirmed.Checked=false;status.Text="Остановлено";Append("ОШИБКА: "+e.Message+"\r\n");ShowJournal(true);MessageBox.Show(this,e.Message,"Операция остановлена",MessageBoxButtons.OK,MessageBoxIcon.Warning);}
         finally
         {
             busy=false;stopRead.Enabled=false;stopRead.Visible=false;operationProgress.Visible=false;EnableInputs(true);
             if(updateExitRequested)Close();
-            else if(restartForRepair||restartForEmergency)
+            else if(restartForRepair||reopenRecovery)
             {
-                bool emergency=restartForEmergency;
-                restartForRepair=false;restartForEmergency=false;
+                bool knownRepair=restartForRepair;
+                restartForRepair=false;
+                reopenRecovery=false;
                 try
                 {
-                    if(emergency?!CanRestartForEmergency:!CanRestartForKnownRepair)throw new IOException("Переход к новому сеансу не подтверждён.");
+                    if(!(knownRepair?CanRestartForKnownRepair:CanReopenRecovery))
+                        throw new IOException("Переход к новому сеансу не подтверждён.");
                     var info=new ProcessStartInfo(Environment.ProcessPath??throw new IOException("Не найден путь EXE")){UseShellExecute=true};
-                    info.ArgumentList.Add(emergency?"--continue-5004-emergency":"--continue-5004-repair");
+                    info.ArgumentList.Add(knownRepair?"--continue-5004-repair":"--open-5004-recovery");
                     using var next=Process.Start(info)??throw new IOException("Не удалось запустить новый сеанс.");
                     Close();
                 }
@@ -253,11 +357,12 @@ internal sealed partial class MainWindow : Form
         foreach(var t in new[]{start,count,capacity})t.ReadOnly=!v;
         confirmed.Enabled=v;modelSelect.Enabled=v;autoLoaderSelect.Enabled=v;automaticFolder.Enabled=v;loaderSelect.Enabled=v&&!autoLoaderSelect.Checked;
         driverSelect.Enabled=v;automaticConnection.Enabled=v;automaticDiagnostic.Enabled=v;
-        foreach(var selector in taskSelectors)selector.Enabled=v;
+        if(toolSearch!=null)toolSearch.Enabled=v;
+        if(toolResults!=null)toolResults.Enabled=v;
+        if(openToolResult!=null)openToolResult.Enabled=v;
         if(backupList!=null)backupList.Enabled=v;
         if(pluginList!=null)pluginList.Enabled=v;
-        foreach(var b in navigation)b.Enabled=v;
-        specialistMode.Enabled=v;if(moreActions!=null)moreActions.Enabled=v;
+        foreach(var b in navigation.Values)b.Enabled=v;
         capacity.ReadOnly=true;
         if(v)RefreshActionState();
     }
