@@ -181,6 +181,7 @@ internal sealed partial class MainWindow
         actions5004.Controls.Add(retry5004Action);
         emergency5004Action=Destructive("Аварийная прошивка разделов",Run5004Emergency);
         actions5004.Controls.Add(emergency5004Action);
+        actions5004.Controls.Add(Make("Проверить userdata после записи",ReviewEmergencyUserdata));
 
         donorFlashCard=Card(page,"Донорские образы для PVCR 5001",
             "Восстановление с разделами PVCR 6001 проходило на одной плате. После записи имя Wi-Fi и настройки могут измениться.");

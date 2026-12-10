@@ -1,0 +1,26 @@
+{
+  "schema": 1,
+  "date": "2026-12-10",
+  "source": "operator log",
+  "trial": "363a5238e9b544718f37060b26976271",
+  "reference_sha256": "F42E29DAC299054691726DE21B3D00CE0EE30665FC6F5E7EAE5555FB70920B5E",
+  "before_write_sha256": "611BE6204A8E97C266FB3F437F08D70E552104E73ED2CD410C41AC1049F9E6C5",
+  "selected": [
+    "rootfs",
+    "recovery",
+    "home"
+  ],
+  "sectors_written": 286720,
+  "commands_completed": 9,
+  "immediate_readback_match": 9,
+  "gpt_agreed": true,
+  "final_verification_complete": false,
+  "first_mismatch": {
+    "lba": 327680,
+    "sectors": 32768,
+    "partition": "userdata",
+    "explicitly_written": false
+  },
+  "reboot_confirmed": false,
+  "physical_cause_proven": false
+}
