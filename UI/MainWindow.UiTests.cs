@@ -59,8 +59,11 @@ internal sealed partial class MainWindow
         }
         void PageVisible(WorkPage page)
         {
-            if(window.activePage!=page||!window.pages[(int)page].Visible||window.pages.Count(p=>p.Visible)!=1)
+            var content=window.pages[(int)page];
+            if(window.activePage!=page||!content.Visible||window.pages.Count(p=>p.Visible)!=1)
                 throw new Exception("Active page: "+page);
+            if(((Panel)content.Parent!).HorizontalScroll.Visible)
+                throw new Exception("Horizontal scrolling on page: "+page);
             var active=IsToolPage(page)?WorkPage.Tools:page;
             if(window.navigation[active].BackColor!=AccentLight||
                 window.navigation.Count(pair=>pair.Value.BackColor==AccentLight)!=1)
@@ -79,6 +82,13 @@ internal sealed partial class MainWindow
         window.Size=window.MinimumSize;
         Application.DoEvents();
         Snapshot("01-overview-minimum");
+        PageVisible(WorkPage.Overview);
+        var usbStatus=window.headerDevice;
+        var statusSize=TextRenderer.MeasureText(usbStatus.Text,usbStatus.Font);
+        var lastTab=window.navigation[WorkPage.Tools];
+        if(!usbStatus.Parent!.ClientRectangle.Contains(usbStatus.Bounds)||usbStatus.Height<statusSize.Height||
+            usbStatus.Width<statusSize.Width||lastTab.Parent!.Bounds.Right>usbStatus.Left||lastTab.Right>lastTab.Parent.ClientSize.Width)
+            throw new Exception($"USB status or tabs are clipped: {usbStatus.Bounds} / {usbStatus.Parent.ClientSize}, last tab {lastTab.Bounds}");
         if(window.dashboardTasks!.Right>window.pageHost.ClientSize.Width||window.dashboardTasks.Bottom>window.pageHost.ClientSize.Height)
             throw new Exception($"Dashboard task cards {window.dashboardTasks.Bounds} overflow {window.pageHost.ClientSize}");
 
@@ -204,6 +214,9 @@ internal sealed partial class MainWindow
             throw new Exception("Connected status");
         window.Size=window.MinimumSize;
         Application.DoEvents();
+        PageVisible(WorkPage.Connection);
+        if(!((Panel)window.pages[(int)WorkPage.Connection].Parent!).VerticalScroll.Visible)
+            throw new Exception("Connection settings must scroll vertically at the minimum window size");
         if(window.driverSelect.Width>window.driverSelect.Parent!.ClientSize.Width||
             window.loaderSelect.Width>window.loaderSelect.Parent!.ClientSize.Width)
             throw new Exception("Connection selectors exceed minimum-width card");

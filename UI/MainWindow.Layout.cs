@@ -70,22 +70,25 @@ internal sealed partial class MainWindow
 
     FlowLayoutPanel Page(string title,string description)
     {
+        var viewport=new Panel{Dock=DockStyle.Fill,BackColor=Canvas,AutoScroll=true,Visible=false};
         var panel=new FlowLayoutPanel
         {
-            Dock=DockStyle.Fill,FlowDirection=FlowDirection.TopDown,WrapContents=false,AutoScroll=true,
-            BackColor=Canvas,Padding=new Padding(24,18,24,16),Visible=false,Tag=title
+            Dock=DockStyle.Top,FlowDirection=FlowDirection.TopDown,WrapContents=false,
+            AutoSize=true,AutoSizeMode=AutoSizeMode.GrowAndShrink,
+            BackColor=Canvas,Padding=new Padding(24,18,24,16),Tag=title
         };
         pages.Add(panel);
-        pageHost.Controls.Add(panel);
+        viewport.Controls.Add(panel);
+        pageHost.Controls.Add(viewport);
         if(title.Length!=0)panel.Controls.Add(TextLabel(title,20,true));
         Hint(panel,description);
-        panel.SizeChanged+=(_,_)=>FitCards(panel);
+        viewport.SizeChanged+=(_,_)=>FitCards(panel);
         return panel;
     }
 
     static void FitCards(FlowLayoutPanel parent)
     {
-        int width=Math.Max(280,parent.ClientSize.Width-parent.Padding.Horizontal-SystemInformation.VerticalScrollBarWidth);
+        int width=Math.Max(280,parent.Parent!.Width-parent.Padding.Horizontal-SystemInformation.VerticalScrollBarWidth);
         parent.SuspendLayout();
         try
         {
@@ -194,14 +197,15 @@ internal sealed partial class MainWindow
     void ShowPage(WorkPage page)
     {
         var target=pages[(int)page];
+        var viewport=(Panel)target.Parent!;
         activePage=page;
         pageHost.SuspendLayout();
         try
         {
-            foreach(var panel in pages)panel.Visible=panel==target;
-            target.BringToFront();
+            foreach(var panel in pages)panel.Parent!.Visible=panel==target;
+            viewport.BringToFront();
             FitCards(target);
-            target.AutoScrollPosition=Point.Empty;
+            viewport.AutoScrollPosition=Point.Empty;
             foreach(var (destination,button) in navigation)
             {
                 bool active=destination==page||destination==WorkPage.Tools&&IsToolPage(page);
@@ -262,15 +266,12 @@ internal sealed partial class MainWindow
         return header;
     }
 
-    TableLayoutPanel BuildNavigation()
+    Panel BuildNavigation()
     {
-        var bar=new TableLayoutPanel
+        var bar=new Panel
         {
-            Dock=DockStyle.Fill,ColumnCount=2,RowCount=1,BackColor=Color.White,
-            Padding=new Padding(20,5,24,5),Margin=new Padding(0)
+            Dock=DockStyle.Fill,BackColor=Color.White,Padding=new Padding(20,5,24,5),Margin=new Padding(0)
         };
-        bar.ColumnStyles.Add(new ColumnStyle(SizeType.Percent,100));
-        bar.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
         var tabs=new FlowLayoutPanel{Dock=DockStyle.Fill,WrapContents=false,Margin=new Padding(0)};
         foreach(var (title,page) in new[]{
             ("Обзор",WorkPage.Overview),("Резервные копии",WorkPage.Backups),
@@ -282,10 +283,11 @@ internal sealed partial class MainWindow
             navigation.Add(page,button);
             tabs.Controls.Add(button);
         }
-        bar.Controls.Add(tabs,0,0);
-        headerDevice.Anchor=AnchorStyles.Right;
-        headerDevice.Margin=new Padding(8,3,0,3);
-        bar.Controls.Add(headerDevice,1,0);
+        headerDevice.Dock=DockStyle.Right;
+        headerDevice.TextAlign=ContentAlignment.MiddleRight;
+        headerDevice.Padding=new Padding(8,0,0,0);
+        bar.Controls.Add(tabs);
+        bar.Controls.Add(headerDevice);
         return bar;
     }
 
