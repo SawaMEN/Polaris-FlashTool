@@ -6,14 +6,14 @@ namespace PolarisFlashTool;
 // A fresh double-read backup is mandatory; no partition table/IDB write.
 internal static class Pvcr5004FullRepair
 {
-    internal sealed record Group(string Name,uint Lba,uint Sectors,bool Mutable);
+    internal sealed record Group(string Name,uint Lba,uint Sectors);
     // misc and boot share a 0x200-sector alignment boundary; always group
     // them. Write system data first, mutable data next, boot chain last.
     internal static IReadOnlyList<Group> Groups {get;}=Array.AsReadOnly(new[]{
-        new Group("rootfs",0x9000,0x20000,false),new Group("recovery",0x29000,0x6000,false),
-        new Group("home",0x30000,0x20000,false),new Group("userdata",0x50000,0x97fdf,true),
-        new Group("misc+boot",0x4000,0x5000,false),new Group("trust",0x3000,0x1000,false),
-        new Group("uboot",0x2000,0x1000,false)});
+        new Group("rootfs",0x9000,0x20000),new Group("recovery",0x29000,0x6000),
+        new Group("home",0x30000,0x20000),new Group("userdata",0x50000,0x97fdf),
+        new Group("misc+boot",0x4000,0x5000),new Group("trust",0x3000,0x1000),
+        new Group("uboot",0x2000,0x1000)});
     internal const uint Chunk=32768;
     internal static IEnumerable<(uint Lba,uint Count)> Ranges(Group g)
     {
@@ -75,13 +75,16 @@ internal static class Pvcr5004FullRepair
             throw new IOException("Исправленный эталон SHA256 не совпадает.");
         return dest;
     }
-    internal static IReadOnlyList<Pvcr5004AlignedReview.Window> Prepare(Stream reference,Stream backup,string dir,bool all,Func<bool> cancelled,Action<string> log)
+    internal static IReadOnlyList<Pvcr5004AlignedReview.Window> Prepare(Stream reference,Stream backup,string dir,
+        IReadOnlyList<string> selected,Func<bool> cancelled,Action<string> log)
     {
         void Stop(){if(cancelled())throw new OperationCanceledException();}
         if(reference.Length!=Pvcr5004CaptureReview.Capacity*512L||backup.Length!=reference.Length)
             throw new IOException("Размеры исходных данных не совпадают.");
         var plan=new List<Pvcr5004AlignedReview.Window>();
-        foreach(var g in Groups)
+        if(selected.Count==0||selected.Distinct().Count()!=selected.Count||selected.Any(name=>!Groups.Any(g=>g.Name==name)))
+            throw new IOException("Некорректный выбор разделов.");
+        foreach(var g in Groups.Where(g=>selected.Contains(g.Name)))
         {
             var group=new List<Pvcr5004AlignedReview.Window>();
             bool different=false;
@@ -92,10 +95,7 @@ internal static class Pvcr5004FullRepair
                 different|=a!=b;
                 group.Add(new(g.Name,lba,n,0,a,b));
             }
-            bool selected=all||(!g.Mutable&&different&&
-                (g.Name!="misc+boot"||!Read(reference,0x4100,0x4f00).AsSpan().SequenceEqual(Read(backup,0x4100,0x4f00))));
-            log($"EMERGENCY PLAN {g.Name}: {(different?"DIFFERENT":"MATCH")}; {(selected?"SELECTED":"SKIPPED")}");
-            if(!selected)continue;
+            log($"EMERGENCY PLAN {g.Name}: {(different?"DIFFERENT":"MATCH")}; SELECTED");
             foreach(var w in group)
             {
                 Stop();byte[] data=Read(reference,w.Lba,w.Sectors);

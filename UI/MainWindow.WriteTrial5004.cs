@@ -15,6 +15,23 @@ internal sealed partial class MainWindow
     }
 
     Task Run5004Emergency()=>Run5004RepairTrialCore(null,full:true);
+    string[] Pick5004EmergencyGroups()
+    {
+        using var form=new Form{Text="PVCR 5004 — аварийная прошивка",Width=455,Height=335,
+            StartPosition=FormStartPosition.CenterParent,FormBorderStyle=FormBorderStyle.FixedDialog,MaximizeBox=false,MinimizeBox=false};
+        var choices=new CheckedListBox{Dock=DockStyle.Fill,CheckOnClick=true};
+        foreach(var group in Pvcr5004FullRepair.Groups)
+            choices.Items.Add(group.Name,group.Name is "rootfs" or "recovery" or "home");
+        var buttons=new FlowLayoutPanel{Dock=DockStyle.Bottom,AutoSize=true};
+        var all=new Button{Text="Выбрать все 8 разделов",AutoSize=true};
+        all.Click+=(_,_)=>{for(int i=0;i<choices.Items.Count;i++)choices.SetItemChecked(i,true);};
+        var next=new Button{Text="Подготовить",AutoSize=true,DialogResult=DialogResult.OK};
+        var cancel=new Button{Text="Отмена",AutoSize=true,DialogResult=DialogResult.Cancel};
+        buttons.Controls.AddRange([all,next,cancel]);
+        form.Controls.Add(choices);form.Controls.Add(buttons);form.AcceptButton=next;form.CancelButton=cancel;
+        return form.ShowDialog(this)==DialogResult.OK?choices.CheckedItems.Cast<string>().ToArray():[];
+    }
+
     async Task Run5004RepairTrialCore(string? selectedDump,bool retry=false,bool full=false)
     {
         if(SelectedModel()!="PVCR 5004")throw new IOException("Выберите PVCR 5004.");
@@ -22,11 +39,11 @@ internal sealed partial class MainWindow
             throw new IOException("Для записи необходим новый запуск программы и холодный MaskROM.");
         string root=AutomaticBackupRoot();Directory.CreateDirectory(root);
         using var exclusive=new FileStream(Path.Combine(root,"PVCR-5004-write.lock"),FileMode.OpenOrCreate,FileAccess.Write,FileShare.None);
-        bool all=false;
+        string[] groupsSelected=[];
         if(full)
         {
-            var mode=MessageBox.Show(this,"Аварийная прошивка PVCR 5004.\r\nДа — все 8 разделов, включая возврат старого userdata и настроек.\r\nНет — целые отличающиеся системные разделы (userdata сохраняется).\r\nОтмена — выйти.\r\nВ обоих случаях возможен повторный отказ или потеря доступа к NAND. GPT и IDB не записываются намеренно.","Выберите режим восстановления",MessageBoxButtons.YesNoCancel,MessageBoxIcon.Warning,MessageBoxDefaultButton.Button3);
-            if(mode==DialogResult.Cancel)return;all=mode==DialogResult.Yes;
+            groupsSelected=Pick5004EmergencyGroups();
+            if(groupsSelected.Length==0)return;
             if(new DriveInfo(Path.GetPathRoot(root)!).AvailableFreeSpace<3L*Pvcr5004CaptureReview.Capacity*512+64L*1024*1024)
                 throw new IOException("Для аварийного режима нужно минимум 1,5 ГиБ свободного места.");
         }
@@ -79,7 +96,7 @@ internal sealed partial class MainWindow
             string? referencePath=null;
             if(full)
             {
-                Log("PVCR 5004 EMERGENCY FULL PARTITIONS; explicit operator mode="+(all?"ALL":"DIFFERENT SYSTEM")+"; no erase or IDB/GPT write");
+                Log("PVCR 5004 EMERGENCY FULL PARTITIONS; selected="+string.Join(", ",groupsSelected));
                 Directory.CreateDirectory(offline);
                 referencePath=await Task.Run(()=>Pvcr5004FullRepair.BuildReference(dump,service,offline,()=>readStopRequested));
                 Log("EMERGENCY CORRECTED REFERENCE VERIFIED "+Pvcr5004AlignedReview.CorrectedSha);
@@ -98,7 +115,8 @@ internal sealed partial class MainWindow
             }
             var syntax=DonorCliWrite.Select(await Run(["-h"],quietSuccess:true));
             Need(!syntax.Named,"Нужен прямой WL, не WLX.");
-            if(full&&all)Need(syntax.ExplicitLength,"Для полного userdata требуется WL с явной длиной последнего диапазона.");
+            bool restoreUserdata=groupsSelected.Contains("userdata");
+            if(restoreUserdata)Need(syntax.ExplicitLength,"Для полного userdata требуется WL с явной длиной последнего диапазона.");
             string loader=Path.Combine(dir,"OEM-2024-read-limit480M-RAM-EXPERIMENT.bin");
             using(var f=new FileStream(loader,FileMode.CreateNew,FileAccess.Write,FileShare.None))
             {await f.WriteAsync(candidate.Bytes);f.Flush(true);}
@@ -190,16 +208,17 @@ internal sealed partial class MainWindow
                 Need(Local(reference,0,64).AsSpan().SequenceEqual(Local(backup,0,64))&&
                     Local(reference,0xe7fdf,33).AsSpan().SequenceEqual(Local(backup,0xe7fdf,33)),
                     "GPT/идентификатор исходного диска не совпадает; источник не подтверждён.");
-                var plan=await Task.Run(()=>Pvcr5004FullRepair.Prepare(reference,backup,offline,all,()=>readStopRequested,Log));
-                if(plan.Count==0){complete=true;SetOutcome("Системные разделы совпадают с эталоном. Запись не требуется.");return;}
+                var plan=await Task.Run(()=>Pvcr5004FullRepair.Prepare(reference,backup,offline,groupsSelected,()=>readStopRequested,Log));
                 writeTrial5004!.SelectPlan(plan);
                 string groups=string.Join(", ",plan.Select(x=>x.Partition).Distinct());
                 long sectors=plan.Sum(x=>(long)x.Sectors);
                 Log($"EMERGENCY PLAN VERIFIED {groups}; {plan.Count} commands; {sectors} sectors");
                 if(!Ask($"АВАРИЙНАЯ ЗАПИСЬ: {groups}. Всего {sectors*512.0/1048576:F2} МиБ, {plan.Count} команд. "+
-                    "Двойная копия текущего состояния сохранена. Возможна потеря загрузки или доступа к NAND; FTL не ремонтируется. "+
-                    (all?"userdata и настройки будут возвращены к старому состоянию; последняя команда userdata имеет точную длину и примыкает к резервной GPT. ":"userdata не выбирается; misc и boot записываются вместе только при отличии boot. ")+
-                    "Любая ошибка чтения/записи останавливает мастер. Подтвердить запись?"))return;
+                    "Двойная копия текущего состояния сохранена. Возможна потеря загрузки или доступа к NAND. "+
+                    (restoreUserdata?"Userdata и настройки будут возвращены к ранней копии. ":"")+
+                    "Подтвердить запись?"))return;
+                int written=0;
+                bool continueOnMismatch=false;
                 foreach(var window in plan)
                 {
                     await Check();
@@ -210,12 +229,31 @@ internal sealed partial class MainWindow
                     started=true;donorWriteAttempted=true;
                     writeTrial5004.Arm(syntax,window,path);
                     await Run(Target(writeTrial5004.WriteArgs(syntax,window,path)));
-                    Need(DeviceDiagnostic.Digest(await Read(window.Lba,window.Sectors))==window.ReplacementSha256,"Обратное чтение отличается; запись остановлена.");
-                    await Check();verified++;
-                    Log($"TRIAL READBACK MATCH {window.Partition} 0x{window.Lba:X}; {verified}/{plan.Count}");
-                    ReportRead((uint)verified,(uint)plan.Count,"диапазонов записи");
+                    written++;
+                    byte[] data=await session.Read(window.Lba,window.Sectors);
+                    await Check();
+                    Need(data.LongLength==window.Sectors*512L,"Неполное контрольное чтение.");
+                    string actual=DeviceDiagnostic.Digest(data);
+                    if(actual==window.ReplacementSha256)
+                    {
+                        verified++;
+                        Log($"TRIAL READBACK MATCH {window.Partition} 0x{window.Lba:X}; {verified}/{plan.Count}");
+                    }
+                    else
+                    {
+                        Log($"EMERGENCY READBACK MISMATCH {window.Partition} 0x{window.Lba:X}; expected {window.ReplacementSha256}; actual {actual}");
+                        await Gpt();
+                        if(written<plan.Count&&!continueOnMismatch)
+                        {
+                            if(!Ask($"Команда записи {window.Partition} 0x{window.Lba:X} завершилась, но SHA-256 при чтении разошлась. Продолжить запись оставшихся диапазонов при таких расхождениях?"))
+                            {SetOutcome("Аварийная запись остановлена после контрольного чтения.");return;}
+                            continueOnMismatch=true;
+                        }
+                    }
+                    ReportRead((uint)written,(uint)plan.Count,"диапазонов записи");
                 }
                 await Gpt();
+                Log($"EMERGENCY WRITE COMMANDS COMPLETE {written}/{plan.Count}; readback matched {verified}/{written}");
                 string finalHash=await Pvcr5004FullRepair.Verify(reference,backup,plan,Read,Check,()=>readStopRequested,
                     (done,total)=>ReportRead(done,total,"секторов итоговой проверки"));
                 await Gpt();complete=true;
