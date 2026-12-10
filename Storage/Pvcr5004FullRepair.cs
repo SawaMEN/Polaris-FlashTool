@@ -110,7 +110,7 @@ internal static class Pvcr5004FullRepair
     // Verify selected and unselected bytes, including GPT, gaps and tail.
     // Use the full-capture command boundaries which worked on this board.
     internal static async Task<string> Verify(Stream reference,Stream backup,IReadOnlyList<Pvcr5004AlignedReview.Window> plan,
-        Func<uint,uint,Task<byte[]>> read,Func<Task> check,Func<bool> cancelled,Action<uint,uint> progress)
+        Func<uint,uint,Task<byte[]>> read,Func<Task> check,Func<bool> cancelled,Action<uint,uint> progress,Action<uint,uint>? reportMismatch=null)
     {
         if(!ValidPlan(plan))throw new IOException("Invalid verification plan.");
         using var hash=IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
@@ -125,13 +125,21 @@ internal static class Pvcr5004FullRepair
                 if(end>first)Read(reference,first,end-first).CopyTo(expected,checked((int)(first-lba)*512));
             }
             byte[] actual=await read(lba,n);
-            if(!actual.AsSpan().SequenceEqual(expected))
-                throw new IOException($"Итоговое чтение отличается: LBA 0x{lba:X} / {n}. Не перезагружайте.");
+            CheckReadback(lba,n,actual,expected,reportMismatch);
             hash.AppendData(actual);lba+=n;progress(lba,Pvcr5004CaptureReview.Capacity);
             if(lba%131072==0||lba==Pvcr5004CaptureReview.Capacity)await check();
         }
         return Convert.ToHexString(hash.GetHashAndReset());
     }
+
+    static void CheckReadback(uint lba,uint n,byte[] actual,byte[] expected,Action<uint,uint>? reportMismatch)
+    {
+        if(actual.LongLength!=n*512L)throw new IOException($"Итоговое чтение неполное: LBA 0x{lba:X} / {n}.");
+        if(actual.AsSpan().SequenceEqual(expected))return;
+        if(reportMismatch==null)throw new IOException($"Итоговое чтение отличается: LBA 0x{lba:X} / {n}. Не перезагружайте.");
+        reportMismatch(lba,n);
+    }
+
     internal static void SelfTest()
     {
         string hash=new string('A',64);
@@ -157,5 +165,13 @@ internal static class Pvcr5004FullRepair
             p.Arm(syntax,w,"x.bin");p.Check(["-s","212",..p.WriteArgs(syntax,w,"x.bin")]);
         }
         p.Finish();
+        byte[] expected=new byte[512],different=new byte[512];different[0]=1;
+        var differences=new List<(uint,uint)>();
+        void Record(uint lba,uint n)=>differences.Add((lba,n));
+        CheckReadback(0x9000,1,expected,expected,Record);
+        CheckReadback(0x9001,1,different,expected,Record);
+        if(!differences.SequenceEqual(new[]{(0x9001u,1u)}))throw new Exception("Forced readback did not record the changed range.");
+        try{CheckReadback(0x9001,1,different,expected,null);throw new Exception("Strict verification accepted different bytes.");}catch(IOException){}
+        try{CheckReadback(0x9001,1,new byte[511],expected,Record);throw new Exception("Forced verification accepted a truncated response.");}catch(IOException){}
     }
 }

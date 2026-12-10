@@ -346,7 +346,7 @@ internal sealed partial class MainWindow
             if(native)warning=warning.Replace("Успех CLI","Успех USB-команды")+
                 "\r\nНативный эксперимент использует логические сектора, а не физические страницы NAND/OOB; совместимость не доказана.";
             if(combinedPath!=null)warning+="\r\nWL: misc и boot записываются одним выровненным диапазоном (7 команд для 8 разделов), проверяются раздельно.";
-            if(!Ask(warning+"\r\n\r\nПродолжить запись?"))
+            if(!ConfirmNandWrite(force?"Принудительная запись PVCR 5001":"Запись PVCR 5001",warning))
             {SetOutcome("Запись отменена; частичный бэкап и донорские IMG сохранены.");return;}
             Journal("OPERATOR CONFIRMED "+(force?"FORCED ":"")+"EXPERIMENTAL CROSS-MODEL FLASH OF ALL 8 PARTITIONS");
             operationProgress.Style=ProgressBarStyle.Continuous;

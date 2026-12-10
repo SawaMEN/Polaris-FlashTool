@@ -55,7 +55,7 @@ internal sealed partial class MainWindow
         comLogAction=Make("Журнал контроллера USB",ExportComLog);connectionTests.Controls.Add(comLogAction);
         connectionTests.Controls.Add(Make("Анализ обмена ComLog (PCAP)",AnalyzeComLogCapture));
 
-        var backup=Page("Резервные копии","");
+        var backup=Page("Резервные копии","Сохраняйте копии до записи и проверяйте их перед восстановлением.");
         BuildBackupPage(backup);
 
         var recovery=Page("Восстановление","");
@@ -165,48 +165,4 @@ internal sealed partial class MainWindow
         CardActions(guarded).Controls.Add(ForRecovery(DeviceButton("Записать постоянный Loader",InstallPermanentLoader,ReadBackend.RockchipCli,recheck:false)));
     }
 
-    void BuildRecoveryPage(FlowLayoutPanel page)
-    {
-        var startCard=Card(page,"Подготовка");
-        recoveryNote=TextLabel("",10,false,Muted);
-        startCard.Controls.Add(recoveryNote);
-        var steps=CardActions(startCard);
-        guidedRestoreAction=Primary("Подготовить восстановление",RunSimpleRestore);
-        steps.Controls.Add(guidedRestoreAction);
-        restartRecoveryAction=Primary("Перезапустить программу",RestartForRecovery);
-        steps.Controls.Add(restartRecoveryAction);
-        steps.Controls.Add(ForModel(Make("Подготовить сервисный USB",PrepareServiceFirmwareAutomatically)));
-
-        recovery5004Card=Card(page,"Память PVCR 5004");
-        Hint(recovery5004Card,"Дополнительные способы: точечный ремонт, повторное восстановление и ручной выбор разделов. Основной сценарий — кнопка выше.");
-        var actions5004=CardActions(recovery5004Card);
-        point5004Action=Make("Точечный ремонт boot/home",Run5004RepairTrial);
-        actions5004.Controls.Add(point5004Action);
-        retry5004Action=Make("Повторное восстановление",()=>Run5004RepairTrialCore(null,retry:true));
-        actions5004.Controls.Add(retry5004Action);
-        emergency5004Action=Destructive("Аварийная прошивка разделов",Run5004Emergency);
-        actions5004.Controls.Add(emergency5004Action);
-
-        donorFlashCard=Card(page,"Донорские образы для PVCR 5001",
-            "Восстановление с разделами PVCR 6001 проходило на одной плате. После записи имя Wi-Fi и настройки могут измениться.");
-        donorFlashCard.Controls.Add(donorAvailability);
-        CardActions(donorFlashCard).Controls.Add(ForModel(Make("Проверить комплект 6001",Review6001For5001)));
-
-        nativeDonorCard=Card(page,"Экспериментальная запись через WinUSB","Сначала подготовьте подключение в «Инструменты → Подключение».");
-        nativeDonorAction=Destructive("Прошить 6001 через WinUSB",NativeDonor6001To5001);
-        CardActions(nativeDonorCard).Controls.Add(nativeDonorAction);
-
-        donorToolsCard=Card(page,"Дополнительные операции 5001");
-        var donor=CardActions(donorToolsCard);
-        pilotDonorAction=DeviceButton("Пробная запись misc (128 КиБ)",PilotDonor6001Misc,ReadBackend.RockchipCli,recheck:false);
-        donor.Controls.Add(pilotDonorAction);
-        donor.Controls.Add(DeviceButton("Строгая запись 8 разделов (WLX)",FlashDonor6001To5001,ReadBackend.RockchipCli,recheck:false));
-
-        compatibleRestoreCard=Card(page,"Восстановление из проверенного пакета");
-        compatibleRestoreCard.Controls.Add(modelStatus);
-        var alternatives=CardActions(compatibleRestoreCard);
-        alternatives.Controls.Add(DeviceButton("Проверить совместимость",CheckCompatibility));
-        alternatives.Controls.Add(ForRecovery(DeviceButton("Восстановить из пакета",()=>RecoverCore(true),recheck:false)));
-        alternatives.Controls.Add(ForRecovery(DeviceButton("Восстановить отдельный раздел",()=>RecoverCore(true,true),recheck:false)));
-    }
 }

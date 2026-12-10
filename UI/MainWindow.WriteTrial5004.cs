@@ -43,46 +43,80 @@ internal sealed partial class MainWindow
 
     Task Run5004Emergency()=>Run5004RepairTrialCore(null,full:true);
 
-    string[] Pick5004EmergencyGroups()
+    sealed record EmergencyOptions(string[] Groups,bool ContinueOnReadbackMismatch);
+
+    EmergencyOptions? Pick5004EmergencyGroups()
     {
-        using var form=new Form
+        using var form=Build5004EmergencyPicker(out var choices,out var force);
+        return form.ShowDialog(this)==DialogResult.OK
+            ?new(choices.CheckedItems.Cast<Pvcr5004FullRepair.Group>().Select(g=>g.Name).ToArray(),force.Checked)
+            :null;
+    }
+
+    Form Build5004EmergencyPicker(out CheckedListBox partitionList,out CheckBox forceOption)
+    {
+        var form=new Form
         {
-            Text="Аварийная прошивка PVCR 5004",ClientSize=new Size(490,357),StartPosition=FormStartPosition.CenterParent,
+            Text="Аварийная прошивка PVCR 5004",ClientSize=new Size(560,440),StartPosition=FormStartPosition.CenterParent,
             FormBorderStyle=FormBorderStyle.FixedDialog,MaximizeBox=false,MinimizeBox=false,Font=Font,BackColor=Canvas
         };
-        var layout=new TableLayoutPanel{Dock=DockStyle.Fill,ColumnCount=1,RowCount=4,Padding=new Padding(17,12,17,12)};
+        var layout=new TableLayoutPanel{Dock=DockStyle.Fill,ColumnCount=1,RowCount=7,Padding=new Padding(18,13,18,13)};
+        layout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
         layout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
         layout.RowStyles.Add(new RowStyle(SizeType.Percent,100));
         layout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
         layout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
-        layout.Controls.Add(TextLabel("Выберите разделы",15,true),0,0);
+        layout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+        layout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+        layout.Controls.Add(TextLabel("Разделы для записи",17,true),0,0);
+        var intro=TextLabel("По умолчанию выбраны rootfs, recovery и home. Исходная копия должна быть с этой платы.",10,false,Muted);
+        intro.MaximumSize=new Size(504,0);
+        layout.Controls.Add(intro,0,1);
         var choices=new CheckedListBox
         {
-            Dock=DockStyle.Fill,CheckOnClick=true,IntegralHeight=false,AccessibleName="Разделы для аварийной прошивки",
+            Dock=DockStyle.Fill,CheckOnClick=true,IntegralHeight=false,DisplayMember=nameof(Pvcr5004FullRepair.Group.Name),AccessibleName="Разделы для аварийной прошивки",
             Margin=new Padding(0,5,0,6),ForeColor=Ink,BorderStyle=BorderStyle.FixedSingle
         };
         foreach(var group in Pvcr5004FullRepair.Groups)
-            choices.Items.Add(group.Name,group.Name is "rootfs" or "recovery" or "home");
-        layout.Controls.Add(choices,0,1);
-        var detail=TextLabel("При выборе userdata настройки вернутся к состоянию исходной копии.",9,false,Muted);
-        detail.MaximumSize=new Size(446,0);
-        layout.Controls.Add(detail,0,2);
+            choices.Items.Add(group,Pvcr5004FullRepair.RecommendedGroups.Contains(group.Name));
+        layout.Controls.Add(choices,0,2);
+        var detail=TextLabel("",10,true);
+        detail.MaximumSize=new Size(504,0);
+        layout.Controls.Add(detail,0,3);
+        var force=new CheckBox{Text="Принудительно продолжать при несовпадении обратного чтения",AutoSize=true,ForeColor=Danger};
+        layout.Controls.Add(force,0,4);
+        var checks=TextLabel("Проверки источника, устройства, GPT и копии обязательны. Расхождения попадут в журнал.",9,false,Muted);
+        checks.MaximumSize=new Size(504,0);
+        layout.Controls.Add(checks,0,5);
+
         var buttons=Flow();
         buttons.Padding=new Padding(0);
-        var all=StyledButton("Выбрать все 8 разделов");
+        var all=StyledButton("Все 8 разделов");
+        all.Name="SelectAllPartitions";
         all.Click+=(_,_)=>{for(int i=0;i<choices.Items.Count;i++)choices.SetItemChecked(i,true);};
         var next=StyledButton("Подготовить",primary:true);
         next.DialogResult=DialogResult.OK;
-        choices.ItemCheck+=(_,e)=>next.Enabled=choices.CheckedItems.Count+
-            (e.NewValue==CheckState.Checked?1:0)-(e.CurrentValue==CheckState.Checked?1:0)>0;
+        void RefreshSelection(ItemCheckEventArgs? pending=null)
+        {
+            var groups=choices.Items.Cast<Pvcr5004FullRepair.Group>().Where((_,i)=>
+                pending is { } change&&change.Index==i?change.NewValue==CheckState.Checked:choices.GetItemChecked(i)).ToArray();
+            int count=groups.Sum(g=>g.Name=="misc+boot"?2:1);
+            detail.Text=$"Выбрано {count} из 8 · {groups.Sum(g=>(long)g.Sectors)*512.0/1048576:F1} МиБ"+
+                (groups.Any(g=>g.Name=="userdata")?" · настройки вернутся к исходной копии":"");
+            next.Enabled=count>0;
+        }
+        choices.ItemCheck+=(_,e)=>RefreshSelection(e);
+        RefreshSelection();
         var cancel=StyledButton("Отмена");
         cancel.DialogResult=DialogResult.Cancel;
         buttons.Controls.AddRange([all,next,cancel]);
-        layout.Controls.Add(buttons,0,3);
+        layout.Controls.Add(buttons,0,6);
         form.Controls.Add(layout);
         form.AcceptButton=next;
         form.CancelButton=cancel;
-        return form.ShowDialog(this)==DialogResult.OK?choices.CheckedItems.Cast<string>().ToArray():[];
+        partitionList=choices;
+        forceOption=force;
+        return form;
     }
 
     async Task Run5004RepairTrialCore(string? selectedDump,bool retry=false,bool full=false,bool recommended=false)
@@ -94,10 +128,13 @@ internal sealed partial class MainWindow
         string root=AutomaticBackupRoot();Directory.CreateDirectory(root);
         using var exclusive=new FileStream(Path.Combine(root,"PVCR-5004-write.lock"),FileMode.OpenOrCreate,FileAccess.Write,FileShare.None);
         string[] groupsSelected=[];
+        bool forceReadback=false;
         if(full)
         {
-            groupsSelected=recommended?Pvcr5004FullRepair.RecommendedGroups.ToArray():Pick5004EmergencyGroups();
-            if(groupsSelected.Length==0)return;
+            var options=recommended?new EmergencyOptions(Pvcr5004FullRepair.RecommendedGroups.ToArray(),false):Pick5004EmergencyGroups();
+            if(options==null){SetOutcome("Подготовка отменена.");return;}
+            groupsSelected=options.Groups;
+            forceReadback=options.ContinueOnReadbackMismatch;
             if(new DriveInfo(Path.GetPathRoot(root)!).AvailableFreeSpace<3L*Pvcr5004CaptureReview.Capacity*512+64L*1024*1024)
                 throw new IOException("Для аварийного режима нужно минимум 1,5 ГиБ свободного места.");
         }
@@ -150,7 +187,8 @@ internal sealed partial class MainWindow
             string? referencePath=null;
             if(full)
             {
-                Log("PVCR 5004 EMERGENCY FULL PARTITIONS; selected="+string.Join(", ",groupsSelected));
+                Log("PVCR 5004 EMERGENCY FULL PARTITIONS; selected="+string.Join(", ",groupsSelected)+
+                    "; force_readback_mismatch="+forceReadback);
                 if(recommended)Log("RECOMMENDED 5004 PROFILE; fixed system groups; no userdata or boot write; corrected boot required");
                 Directory.CreateDirectory(offline);
                 referencePath=await Task.Run(()=>Pvcr5004FullRepair.BuildReference(dump,service,offline,()=>readStopRequested));
@@ -178,6 +216,7 @@ internal sealed partial class MainWindow
             Stop();
             // The operator may start this wizard with no cable attached.
             // No stock Loader or auto diagnostic is run while Make holds busy.
+            Progress(1,"Подключение и проверка GPT");
             var nodes=await Task.Run(WindowsUsbInventory.ScanFast);
             if(nodes.Count>0)
             {
@@ -193,8 +232,7 @@ internal sealed partial class MainWindow
                 }
                 Need(absent>=3,"Отключение RK3308 не подтверждено.");
             }
-            if(!Ask("Подключите именно ранее исследованный PVCR 5004 в исходном холодном MaskROM к прежнему USB-порту. Мастер сам предложит Rockusb при необходимости. Убедитесь в стабильном питании. Нажмите «Да» для проверки и загрузки временного Loader.")){SetOutcome("Отменено; записи нет.");return;}
-            Stop();var fresh=await WaitNative5004Node(Log);
+            Stop();var fresh=WaitForUsbGuide("Подключите тот же PVCR 5004 к прежнему USB-порту в холодном MaskROM. Проверьте питание. После обнаружения мастер проверит режим и подготовит временный Loader.",Log);
             fresh=await Ensure5004WizardDriver(fresh,"Rockusb","trial before boot",Log);
             Need(ReadTransportSelector.Select(fresh)==ReadBackend.RockchipCli,"Для записи нужен Rockusb.");
             await Identify();
@@ -248,6 +286,7 @@ internal sealed partial class MainWindow
             await Gpt();
             if(full)
             {
+                Progress(2,"Двойная резервная копия");
                 string backupDir=Path.Combine(dir,"before-write");Directory.CreateDirectory(backupDir);
                 using(var map=new StreamWriter(Path.Combine(backupDir,"logical-read-map.csv")))
                 {
@@ -274,12 +313,16 @@ internal sealed partial class MainWindow
                 string groups=string.Join(", ",plan.Select(x=>x.Partition).Distinct());
                 long sectors=plan.Sum(x=>(long)x.Sectors);
                 Log($"EMERGENCY PLAN VERIFIED {groups}; {plan.Count} commands; {sectors} sectors");
-                if(!Ask($"АВАРИЙНАЯ ЗАПИСЬ: {groups}. Всего {sectors*512.0/1048576:F2} МиБ, {plan.Count} команд. "+
-                    "Двойная копия текущего состояния сохранена. Возможна потеря загрузки или доступа к NAND. "+
-                    (restoreUserdata?"Userdata и настройки будут возвращены к ранней копии. ":"")+
-                    "Подтвердить запись?"))return;
+                if(!ConfirmNandWrite(forceReadback?"Принудительная запись PVCR 5004":"Запись PVCR 5004",
+                    $"Разделы: {groups}. Всего {sectors*512.0/1048576:F2} МиБ, {plan.Count} команд.\r\n\r\n"+
+                    "Двойная копия текущего состояния сохранена. Возможна потеря загрузки или доступа к NAND.\r\n"+
+                    (restoreUserdata?"Настройки из userdata будут возвращены к ранней копии.\r\n":"")+
+                    (forceReadback?"При несовпадении данных мастер продолжит запись после повторной сверки GPT. Итоговое чтение покажет все найденные расхождения.\r\n":"")+
+                    "Оставьте питание и USB подключёнными до завершения."))
+                {SetOutcome("Запись отменена. Двойная копия сохранена.");return;}
                 int written=0;
-                bool continueOnMismatch=false;
+                bool continueOnMismatch=forceReadback;
+                Progress(3,"Запись выбранных разделов");
                 foreach(var window in plan)
                 {
                     await Check();
@@ -311,13 +354,26 @@ internal sealed partial class MainWindow
                             continueOnMismatch=true;
                         }
                     }
-                    ReportRead((uint)written,(uint)plan.Count,"диапазонов записи");
+                    ReportRead((uint)written,(uint)plan.Count,"диапазонов","Запись");
                 }
                 await Gpt();
                 Log($"EMERGENCY WRITE COMMANDS COMPLETE {written}/{plan.Count}; readback matched {verified}/{written}");
+                int finalDifferences=0;
+                Progress(4,"Контрольное чтение памяти");
                 string finalHash=await Pvcr5004FullRepair.Verify(reference,backup,plan,Read,Check,()=>readStopRequested,
-                    (done,total)=>ReportRead(done,total,"секторов итоговой проверки"));
-                await Gpt();complete=true;
+                    (done,total)=>ReportRead(done,total,"секторов итоговой проверки"),forceReadback?(lba,n)=>{
+                        finalDifferences++;
+                        Log($"EMERGENCY FINAL READBACK MISMATCH LBA 0x{lba:X} / {n}");
+                    }:null);
+                await Gpt();
+                Progress(5,"Контрольное чтение завершено");
+                if(finalDifferences>0)
+                {
+                    Log($"TRIAL UNVERIFIED; {written}/{plan.Count} commands returned, {verified}/{written} immediate matches, {finalDifferences} final differences; read SHA256 {finalHash}");
+                    SetOutcome($"Команд записи {written}/{plan.Count}. Расхождений в итоговом чтении: {finalDifferences}. Проверьте журнал.");
+                    return;
+                }
+                complete=true;
                 Log($"TRIAL COMPLETE; EMERGENCY {verified}/{plan.Count}; final logical SHA256 {finalHash}; no reboot; FTL and durable boot unproven");
                 SetOutcome("Аварийная запись и итоговое чтение завершены. Запуск и устойчивость ещё не проверены.");
                 return;

@@ -159,8 +159,7 @@ internal sealed partial class MainWindow
     {
         if(!uiReady)return;
         string? model=modelSelect.SelectedItem as string;
-        bool has=model!=null&&File.Exists(Path.Combine(Models.DirectoryFor(assets.Firmware,model),"manifest.json"))&&
-            File.Exists(Path.Combine(Models.DirectoryFor(assets.Firmware,model),"loader-profile.json"));
+        bool has=HasRecoveryPackage(model);
         modelStatus.Text=model==null?"Выберите модель":has?"Пакет требует проверки":"Нет проверенной прошивки";
         modelStatus.ForeColor=has?Ink:Muted;
         bool modelSelected=model!=null;
@@ -211,6 +210,8 @@ internal sealed partial class MainWindow
         };
         headerDevice.ForeColor=canOperate?suspectMemory?Danger:Success:usbState is
             RecoveryHints.UsbState.Multiple or RecoveryHints.UsbState.DriverError or RecoveryHints.UsbState.Unsupported?Danger:Muted;
+        headerDevice.BackColor=headerDevice.ForeColor==Danger?Color.FromArgb(252,237,237):
+            canOperate?Color.FromArgb(228,245,237):Canvas;
         flashSummary.Text=preparedIdentity!=null?$"Память: {(double)preparedIdentity.Capacity*512/1048576:F0} МиБ · Flash ID {preparedIdentity.FlashId}":"";
         // Do not present donor actions for another model or after a RAM patch.
         bool donorReady=!busy&&canOperate&&model=="PVCR 5001"&&activeBackend==ReadBackend.RockchipCli&&

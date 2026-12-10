@@ -7,10 +7,10 @@ internal sealed partial class MainWindow
     // A Loader can re-enumerate with the same VID/PID but a different
     // PnP instance and driver. Wait for a single stable present node, even
     // if Windows has not bound the requested driver yet.
-    async Task<IReadOnlyList<WindowsUsbDevice>> WaitNative5004Node(Action<string> log)
+    async Task<IReadOnlyList<WindowsUsbDevice>> WaitNative5004Node(Action<string> log,int polls=60)
     {
         string? previous=null;int stable=0;
-        for(int i=0;i<60;i++)
+        for(int i=0;i<polls;i++)
         {
             if(readStopRequested)throw new OperationCanceledException();
             var nodes=await Task.Run(WindowsUsbInventory.ScanFast);

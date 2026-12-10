@@ -20,7 +20,7 @@
 
 Запустите `build.cmd` в Windows. Скрипт проверяет ресурсы, собирает автономный EXE для x64 и запускает самотесты, проверку интерфейса и комплектации. Для отдельных тестов с большими данными доступна команда `./build.ps1 -TestDonors`. Она скачивает два донорских архива из релиза по тому же каталогу. [Ресурсы сборки](../assets/README.md) · [Windows CI](https://github.com/SawaMEN/Polaris-FlashTool/actions/workflows/windows.yml)
 
-Публикация обновляет один Windows-релиз, на который ведёт кнопка загрузки проекта. Скрипт сверяет опубликованные данные с `assets/downloads.json` по размеру и SHA-256. При отсутствии сервисных IMG он восстанавливает только точные файлы из ранее опубликованного архива исследования. [Пакеты в Releases](https://github.com/SawaMEN/Polaris-FlashTool/releases/tag/data-plugins)
+Публикация обновляет один Windows-релиз, на который ведёт кнопка загрузки проекта. Скрипт сверяет опубликованные данные `data-plugins` с `assets/downloads.json` по размеру и SHA-256. Если файл пропал, загрузите в `data-plugins` экземпляр с указанной контрольной суммой. [Пакеты в Releases](https://github.com/SawaMEN/Polaris-FlashTool/releases/tag/data-plugins)
 
 Проверка интерфейса проходит на синтетических состояниях USB. Тесты сверяют навигацию, доступность операций и поведение окна на минимальном размере. Для проверки на Linux используйте `tests/FilesystemReader/fixtures.sh` с .NET 8 и e2fsprogs. QEMU и cross-build проверяют программный Runtime.
 

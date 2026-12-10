@@ -136,6 +136,16 @@ internal sealed partial class MainWindow
     async Task PrepareServiceFirmwareAutomatically()
     {
         var model=ChooseServiceModel(ServiceFirmware.Models.ToArray(),null);if(model==null)return;
+        await PrepareServiceUsb(model);
+    }
+    Task PrepareServiceFirmwareForSelection()
+    {
+        string model=SelectedModel();
+        var profile=ServiceFirmware.Models.Single(m=>m.Name==model);
+        return PrepareServiceUsb(profile);
+    }
+    async Task PrepareServiceUsb(ServiceModel model)
+    {
         var result=await GetServiceFirmware(model.Name);
         if(result!=null)await WriteServiceFirmwareUsb(result,model);
     }

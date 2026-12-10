@@ -306,12 +306,12 @@ internal sealed partial class MainWindow : Form
             if(location!=null||usbMode!=null){autoProbedNode=null;InvalidateUsb();confirmed.Checked=false;Append("USB-конфигурация изменилась. Режим будет проверен автоматически.\r\n");}
         }
     }
-    void ReportRead(uint done,uint total,string unit="секторов")
+    void ReportRead(uint done,uint total,string unit="секторов",string operation="Чтение")
     {
-        if(InvokeRequired){BeginInvoke(new Action<uint,uint,string>(ReportRead),done,total,unit);return;}
+        if(InvokeRequired){BeginInvoke(new Action<uint,uint,string,string>(ReportRead),done,total,unit,operation);return;}
         operationProgress.Style=ProgressBarStyle.Continuous;
         operationProgress.Value=OperationLimits.Percent(done,total);
-        if(!readStopRequested)status.Text=$"Чтение: {done:N0} / {total:N0} {unit}; осталось {total-done:N0}";
+        if(!readStopRequested)status.Text=$"{operation} · {done:N0} из {total:N0} {unit}, осталось {total-done:N0}";
     }
     static FlowLayoutPanel Flow()=>new(){Dock=DockStyle.Top,AutoSize=true,WrapContents=true,Padding=new Padding(0,5,0,5)};
     static void Field(FlowLayoutPanel p,string name,TextBox t){p.Controls.Add(new Label{Text=name,AutoSize=true});p.Controls.Add(t);}

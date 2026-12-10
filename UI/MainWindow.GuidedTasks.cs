@@ -46,8 +46,7 @@ internal sealed partial class MainWindow
         var nodes=await Task.Run(WindowsUsbInventory.ScanFast);
         if(nodes.Count==0)
         {
-            if(!Ask("Подключите один робот в RockUSB/MaskROM, по проверенной инструкции для его платы. Продолжить подготовку?"))throw new OperationCanceledException();
-            await WaitNative5004Node(s=>Append(s+"\r\n"));
+            WaitForUsbGuide("Подключите один пылесос в RockUSB или MaskROM по инструкции для его платы. Мастер продолжит, когда Windows обнаружит устройство.",s=>Append(s+"\r\n"));
         }
         else if(nodes.Count!=1)throw new IOException("Подключите только один робот.");
     }
@@ -84,8 +83,7 @@ internal sealed partial class MainWindow
             stopRead.Enabled=true;await WaitSimpleConnection();await PrepareAndForceDonor6001();return;
         }
         // No arbitrary donor fallback for unqualified models.
-        string package=Models.DirectoryFor(assets.Firmware,model);
-        if(!File.Exists(Path.Combine(package,"manifest.json"))||!File.Exists(Path.Combine(package,"loader-profile.json")))
+        if(!HasRecoveryPackage(model))
         {
             SetOutcome("Нет квалифицированного пакета восстановления для "+model+". Создайте резервную копию или подготовьте штатный USB-образ.");
             return;
@@ -128,8 +126,7 @@ internal sealed partial class MainWindow
                 }
                 if(absent<3)throw new IOException("Отключение не подтверждено.");
             }
-            if(!Ask("Подключите выбранный PVCR 5004 в холодном MaskROM. Мастер сам подготовит Rockusb и загрузит OEM только в RAM. Запись NAND исключена. Продолжить?"))return;
-            nodes=await WaitNative5004Node(Log);
+            nodes=WaitForUsbGuide("Подключите выбранный PVCR 5004 в холодном MaskROM. Мастер подготовит Rockusb и временный Loader для чтения памяти.",Log);
             nodes=await Ensure5004WizardDriver(nodes,"Rockusb","simple capture before boot",Log);
             await Identify();
             if(usbMode!="MaskROM"||cliUsbPlugCandidate||location==null)throw new IOException("Нужен исходный MaskROM.");

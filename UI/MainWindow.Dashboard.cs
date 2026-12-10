@@ -11,10 +11,7 @@ internal sealed partial class MainWindow
     FlowLayoutPanel? healthPanel;
     TableLayoutPanel? dashboardTasks;
     DataGridView? simpleResults;
-    Button? simpleScan, reportAction, backupAction, guidedRestoreAction, quickRestoreAction;
-    FlowLayoutPanel? recovery5004Card, donorFlashCard, nativeDonorCard, donorToolsCard, compatibleRestoreCard;
-    Label? recoveryNote;
-    Button? restartRecoveryAction, retry5004Action, emergency5004Action, point5004Action;
+    Button? simpleScan, reportAction, backupAction, quickRestoreAction;
     bool resume5004, restartForRepair, reopenRecovery;
     PartitionHealth.Report? lastHealth;
     string? lastHealthPath, lastHealthReport;
@@ -32,28 +29,27 @@ internal sealed partial class MainWindow
     {
         var overview=Page("","");
         var intro=Card(overview,"");
-        intro.Padding=new Padding(23,18,23,17);
+        intro.BackColor=Spotlight;
+        intro.Padding=new Padding(22,18,22,17);
         intro.Controls.Add(simpleStatus);
         simpleHint.Margin=new Padding(0,0,0,9);
         intro.Controls.Add(simpleHint);
         var actions=CardActions(intro);
-        simpleScan=Primary("Начать проверку",RunUnifiedWizard);
+        simpleScan=Explain(Primary("Начать проверку",RunUnifiedWizard),"Мастер подготовит подключение и прочитает память для проверки.");
         simpleScan.MinimumSize=new Size(176,42);
         actions.Controls.Add(simpleScan);
-        actions.Controls.Add(Make("Как подключить",ConnectionHelp));
+        quickRestoreAction=Explain(Make("Восстановить",RunSimpleRestore),"Готовый сценарий для PVCR 5001 или 5004. Запись подтверждается после проверок.");
+        actions.Controls.Add(quickRestoreAction);
 
         dashboardTasks=new TableLayoutPanel
         {
-            Tag="wide",AutoSize=true,AutoSizeMode=AutoSizeMode.GrowAndShrink,ColumnCount=3,RowCount=1,Margin=new Padding(0,3,0,8)
+            Tag="wide",AutoSize=true,AutoSizeMode=AutoSizeMode.GrowAndShrink,ColumnCount=2,RowCount=1,Margin=new Padding(0,3,0,8)
         };
-        for(int i=0;i<3;i++)dashboardTasks.ColumnStyles.Add(new ColumnStyle(SizeType.Percent,100f/3));
+        for(int i=0;i<2;i++)dashboardTasks.ColumnStyles.Add(new ColumnStyle(SizeType.Percent,50));
         dashboardTasks.RowStyles.Add(new RowStyle(SizeType.AutoSize));
-        AddDashboardTask(dashboardTasks,0,"Резервная копия","Сохраните содержимое памяти для диагностики и ремонта.",
+        AddDashboardTask(dashboardTasks,0,"Резервные копии","Создайте копию или откройте сохранённую.",
             Navigate("Открыть копии",WorkPage.Backups));
-        quickRestoreAction=Make("Восстановить",RunSimpleRestore);
-        AddDashboardTask(dashboardTasks,1,"Восстановление","Мастер для PVCR 5001 и 5004.",
-            quickRestoreAction);
-        AddDashboardTask(dashboardTasks,2,"Анализ на ПК","Проверьте сохранённый дамп или образ.",
+        AddDashboardTask(dashboardTasks,1,"Анализ файла","Проверьте сохранённый дамп, IMG или пакет.",
             Make("Открыть файл",AnalyzeFileAuto));
         overview.Controls.Add(dashboardTasks);
 
@@ -83,7 +79,7 @@ internal sealed partial class MainWindow
         var tile=new TableLayoutPanel
         {
             Dock=DockStyle.Fill,AutoSize=true,AutoSizeMode=AutoSizeMode.GrowAndShrink,ColumnCount=1,RowCount=3,
-            BackColor=Color.White,Padding=new Padding(14,12,12,10),Margin=new Padding(0,0,column==2?0:10,0)
+            BackColor=Color.White,Padding=new Padding(16,12,14,10),Margin=new Padding(0,0,column==0?10:0,0)
         };
         tile.ColumnStyles.Add(new ColumnStyle(SizeType.Percent,100));
         tile.RowStyles.Add(new RowStyle(SizeType.AutoSize));
@@ -114,47 +110,25 @@ internal sealed partial class MainWindow
             (confirmedDamage?"Найдены повреждённые разделы":"Результат проверки памяти"):
             model==null?"Проверка робота":usbState==RecoveryHints.UsbState.Multiple?"Подключено несколько устройств":
             connectionReady?"Робот готов к проверке":usbState==RecoveryHints.UsbState.Ready?"Робот обнаружен":"Проверка и резервная копия";
-        simpleHint.Text=model==null?"Выберите модель по наклейке робота.":
+        simpleHint.Text=model==null?"Выберите модель пылесоса сверху. Её можно найти на наклейке корпуса.":
             resume5004?"Мастер проверит холодный MaskROM и исходные диапазоны перед записью.":
             repair?(locked?(recoveryAvailable?"Можно продолжить точечный ремонт в новом сеансе.":"Сначала проверьте журнал текущего сеанса."):
                 "Для повреждённых разделов доступно точечное восстановление."):
             locked?"Проверьте журнал и завершите текущий сеанс перед следующей операцией.":
             usbState==RecoveryHints.UsbState.Multiple?"Отключите лишние устройства и оставьте один робот.":
-            "Мастер подготовит подключение, сохранит копию и проверит доступные разделы.";
+            usbState==RecoveryHints.UsbState.Missing?"Запустите мастер. Он подскажет, когда подключить пылесос, и подготовит резервную копию.":
+            "Мастер подготовит драйвер и Loader, сохранит копию и проверит доступные разделы.";
         simpleStatus.ForeColor=confirmedDamage?Danger:Ink;
         simpleScan.Text=resume5004?"Продолжить восстановление":repair?
             (locked?"Перезапустить для ремонта":"Подготовить ремонт"):"Начать проверку";
         simpleScan.AccessibleName=simpleScan.Text;
         simpleScan.Enabled=!busy&&model!=null&&usbState!=RecoveryHints.UsbState.Multiple&&(!locked||recoveryAvailable);
 
-        bool model5004=model=="PVCR 5004";
         bool canStart=!busy&&model!=null&&usbState!=RecoveryHints.UsbState.Multiple&&!locked;
         if(backupAction!=null)backupAction.Enabled=canStart;
         bool guidedAvailable=canStart||!busy&&CanReopenRecovery&&usbState!=RecoveryHints.UsbState.Multiple;
         if(quickRestoreAction!=null)quickRestoreAction.Enabled=guidedAvailable&&(model is "PVCR 5001" or "PVCR 5004");
-        if(guidedRestoreAction!=null)
-        {
-            guidedRestoreAction.Enabled=guidedAvailable;
-            guidedRestoreAction.Text=model is "PVCR 5001" or "PVCR 5004"?"Простое восстановление":"Подготовить восстановление";
-        }
-        if(recovery5004Card!=null)recovery5004Card.Visible=model5004;
-        if(donorFlashCard!=null)donorFlashCard.Visible=model=="PVCR 5001";
-        if(nativeDonorCard!=null)nativeDonorCard.Visible=model=="PVCR 5001";
-        if(donorToolsCard!=null)donorToolsCard.Visible=model=="PVCR 5001";
-        if(compatibleRestoreCard!=null)compatibleRestoreCard.Visible=model!=null&&!model5004;
-        if(point5004Action!=null)point5004Action.Enabled=canStart&&model5004;
-        if(retry5004Action!=null)retry5004Action.Enabled=canStart&&model5004;
-        if(emergency5004Action!=null)emergency5004Action.Enabled=canStart&&model5004;
-        if(restartRecoveryAction!=null)
-        {
-            restartRecoveryAction.Visible=CanReopenRecovery;
-            restartRecoveryAction.Enabled=!busy&&CanReopenRecovery;
-        }
-        if(recoveryNote!=null)recoveryNote.Text=model==null?"Выберите модель робота, чтобы увидеть доступные способы восстановления.":locked?
-            (CanReopenRecovery?"Перезапустите программу, чтобы начать новый сеанс восстановления после диагностики.":"Изучите журнал перед новой операцией."):
-            model5004?"Рекомендуемый сценарий: rootfs, recovery и home из проверенного собственного эталона. Другие способы — ниже.":
-            model=="PVCR 5001"?"Рекомендуемый сценарий: донорский комплект 6001. Модель и имя Wi-Fi могут измениться.":
-            "Мастер проверит источник и совместимость для выбранной модели.";
+        RefreshRecoveryOptions(model,canStart,guidedAvailable,locked);
         if(reportAction!=null)reportAction.Enabled=!busy&&lastHealthReport!=null;
     }
 

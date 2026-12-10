@@ -5,11 +5,12 @@ namespace PolarisFlashTool;
 
 internal sealed partial class MainWindow
 {
-    static readonly Color Canvas=Color.FromArgb(242,246,251), Ink=Color.FromArgb(22,39,58),
-        Muted=Color.FromArgb(76,95,116), Line=Color.FromArgb(211,222,235),
-        Accent=Color.FromArgb(31,91,201), AccentLight=Color.FromArgb(229,238,255),
-        Nav=Color.FromArgb(23,43,66), Success=Color.FromArgb(15,106,76),
-        Danger=Color.FromArgb(161,48,48);
+    static readonly Color Canvas=Color.FromArgb(239,244,247), Ink=Color.FromArgb(23,39,52),
+        Muted=Color.FromArgb(74,96,112), Line=Color.FromArgb(208,222,231),
+        Accent=Color.FromArgb(21,86,159), AccentLight=Color.FromArgb(224,237,251),
+        Spotlight=Color.FromArgb(228,240,250), Nav=Color.FromArgb(19,35,50),
+        RailSelected=Color.FromArgb(41,71,94), RailText=Color.FromArgb(223,234,244),
+        Success=Color.FromArgb(13,102,73), Danger=Color.FromArgb(161,48,48);
 
     enum WorkPage { Overview, Connection, Backups, Recovery, Images, Diagnostics, Files, Advanced, Tools }
     WorkPage activePage;
@@ -17,6 +18,7 @@ internal sealed partial class MainWindow
     readonly List<FlowLayoutPanel> pages=new();
     readonly Dictionary<WorkPage,Button> navigation=new();
     readonly Label headerDevice=TextLabel("Проверка USB…",10,true,Muted);
+    readonly ToolTip controlHints=new(){AutoPopDelay=9000,InitialDelay=380,ReshowDelay=160};
     SplitContainer? workspace;
     Button? journalToggle;
     bool operationOutcomeSet;
@@ -49,6 +51,13 @@ internal sealed partial class MainWindow
     }
 
     Button Primary(string title,Func<Task> action)=>Make(title,action,primary:true);
+
+    Button Explain(Button button,string hint)
+    {
+        controlHints.SetToolTip(button,hint);
+        button.AccessibleDescription=hint;
+        return button;
+    }
 
     Button Destructive(string title,Func<Task> action)
     {
@@ -209,9 +218,8 @@ internal sealed partial class MainWindow
             foreach(var (destination,button) in navigation)
             {
                 bool active=destination==page||destination==WorkPage.Tools&&IsToolPage(page);
-                button.BackColor=active?AccentLight:Color.White;
-                button.ForeColor=active?Accent:Ink;
-                button.FlatAppearance.BorderColor=active?AccentLight:Color.White;
+                button.BackColor=active?RailSelected:Nav;
+                button.ForeColor=active?Color.White:RailText;
             }
         }
         finally{pageHost.ResumeLayout();}
@@ -236,59 +244,98 @@ internal sealed partial class MainWindow
     {
         var header=new TableLayoutPanel
         {
-            Dock=DockStyle.Fill,AutoSize=true,ColumnCount=2,RowCount=1,Padding=new Padding(24,9,24,9),
-            BackColor=Nav,Margin=new Padding(0)
+            Dock=DockStyle.Fill,ColumnCount=4,RowCount=1,Padding=new Padding(23,9,19,9),
+            BackColor=Color.White,Margin=new Padding(0)
         };
+        header.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
         header.ColumnStyles.Add(new ColumnStyle(SizeType.Percent,100));
         header.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
-        var brand=new FlowLayoutPanel{AutoSize=true,WrapContents=false,Padding=new Padding(0,6,0,0),Margin=new Padding(0)};
-        if(Icon!=null)
-        {
-            var image=Icon.ToBitmap();
-            var mark=new PictureBox{Width=34,Height=34,Image=image,SizeMode=PictureBoxSizeMode.Zoom,Margin=new Padding(0,0,9,0),TabStop=false};
-            mark.Disposed+=(_,_)=>image.Dispose();
-            brand.Controls.Add(mark);
-        }
-        var name=TextLabel("Polaris Flash Tool",17,true,Color.White);
-        name.Margin=new Padding(0,2,0,0);
-        brand.Controls.Add(name);
-        header.Controls.Add(brand,0,0);
-
-        var modelRow=new FlowLayoutPanel{AutoSize=true,FlowDirection=FlowDirection.TopDown,WrapContents=false,Margin=new Padding(0)};
-        var caption=TextLabel("Модель робота",9,true,Color.FromArgb(212,224,241));
+        header.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+        header.RowStyles.Add(new RowStyle(SizeType.Percent,100));
+        var modelRow=new FlowLayoutPanel{AutoSize=true,Anchor=AnchorStyles.Left,FlowDirection=FlowDirection.TopDown,WrapContents=false,Margin=new Padding(0)};
+        var caption=TextLabel("Модель пылесоса",9,true,Muted);
         caption.Margin=new Padding(0,0,0,3);
         modelRow.Controls.Add(caption);
-        modelSelect.Width=156;
-        modelSelect.AccessibleName="Модель робота";
+        modelSelect.Width=166;
+        modelSelect.Margin=new Padding(0);
+        modelSelect.AccessibleName="Модель пылесоса";
+        modelSelect.AccessibleDescription="Сверьте модель с наклейкой на корпусе.";
+        controlHints.SetToolTip(modelSelect,modelSelect.AccessibleDescription);
         modelSelect.Items.AddRange(Models.Supported.Cast<object>().ToArray());
         modelRow.Controls.Add(modelSelect);
-        header.Controls.Add(modelRow,1,0);
+        header.Controls.Add(modelRow,0,0);
+        headerDevice.Anchor=AnchorStyles.Right;
+        headerDevice.BackColor=Canvas;
+        headerDevice.Margin=new Padding(0,0,9,0);
+        headerDevice.Padding=new Padding(9,6,9,6);
+        header.Controls.Add(headerDevice,2,0);
+        var connect=Explain(Navigate("Подключение",WorkPage.Connection),"Состояние драйвера, USB и временного Loader.");
+        connect.Anchor=AnchorStyles.Right;
+        connect.Margin=new Padding(0);
+        header.Controls.Add(connect,3,0);
         return header;
     }
 
-    Panel BuildNavigation()
+    static Button RailButton(string title)
     {
-        var bar=new Panel
+        var button=new Button
         {
-            Dock=DockStyle.Fill,BackColor=Color.White,Padding=new Padding(20,5,24,5),Margin=new Padding(0)
+            Text=title,AccessibleName=title,Dock=DockStyle.Fill,Margin=new Padding(0,2,0,3),
+            Padding=new Padding(11,0,5,0),FlatStyle=FlatStyle.Flat,BackColor=Nav,ForeColor=RailText,
+            UseVisualStyleBackColor=false,TextAlign=ContentAlignment.MiddleLeft,Cursor=Cursors.Hand
         };
-        var tabs=new FlowLayoutPanel{Dock=DockStyle.Fill,WrapContents=false,Margin=new Padding(0)};
+        button.FlatAppearance.BorderSize=0;
+        button.FlatAppearance.MouseOverBackColor=RailSelected;
+        button.FlatAppearance.MouseDownBackColor=RailSelected;
+        return button;
+    }
+
+    TableLayoutPanel BuildSidebar()
+    {
+        var rail=new TableLayoutPanel
+        {
+            Dock=DockStyle.Fill,BackColor=Nav,Padding=new Padding(12,12,12,11),Margin=new Padding(0),
+            ColumnCount=1,RowCount=7
+        };
+        rail.ColumnStyles.Add(new ColumnStyle(SizeType.Percent,100));
+        rail.RowStyles.Add(new RowStyle(SizeType.Absolute,68));
+        for(int i=0;i<4;i++)rail.RowStyles.Add(new RowStyle(SizeType.Absolute,45));
+        rail.RowStyles.Add(new RowStyle(SizeType.Percent,100));
+        rail.RowStyles.Add(new RowStyle(SizeType.Absolute,44));
+
+        var brand=new FlowLayoutPanel{Dock=DockStyle.Fill,WrapContents=false,Margin=new Padding(0),Padding=new Padding(5,8,0,0)};
+        if(Icon!=null)
+        {
+            var image=Icon.ToBitmap();
+            var mark=new PictureBox{Width=34,Height=34,Image=image,SizeMode=PictureBoxSizeMode.Zoom,Margin=new Padding(0,3,9,0),TabStop=false};
+            mark.Disposed+=(_,_)=>image.Dispose();
+            brand.Controls.Add(mark);
+        }
+        var name=new FlowLayoutPanel{AutoSize=true,FlowDirection=FlowDirection.TopDown,WrapContents=false,Margin=new Padding(0)};
+        var wordmark=TextLabel("Polaris",16,true,Color.White);
+        wordmark.Margin=new Padding(0);
+        var subtitle=TextLabel("Flash Tool",9,false,RailText);
+        subtitle.Margin=new Padding(1,0,0,0);
+        name.Controls.Add(wordmark);
+        name.Controls.Add(subtitle);
+        brand.Controls.Add(name);
+        rail.Controls.Add(brand,0,0);
+
+        int row=1;
         foreach(var (title,page) in new[]{
-            ("Обзор",WorkPage.Overview),("Резервные копии",WorkPage.Backups),
+            ("Главная",WorkPage.Overview),("Резервные копии",WorkPage.Backups),
             ("Восстановление",WorkPage.Recovery),("Инструменты",WorkPage.Tools)})
         {
-            var button=StyledButton(title);
-            button.FlatAppearance.BorderSize=0;
+            var button=RailButton(title);
             button.Click+=(_,_)=>{if(!busy)ShowPage(page);};
             navigation.Add(page,button);
-            tabs.Controls.Add(button);
+            rail.Controls.Add(button,0,row++);
         }
-        headerDevice.Dock=DockStyle.Right;
-        headerDevice.TextAlign=ContentAlignment.MiddleRight;
-        headerDevice.Padding=new Padding(8,0,0,0);
-        bar.Controls.Add(tabs);
-        bar.Controls.Add(headerDevice);
-        return bar;
+        var help=Explain(RailButton("Справка"),"Подсказки по USB, MaskROM и результатам проверки.");
+        help.Click+=async(_,_)=>await ConnectionHelp();
+        buttons.Add(help);
+        rail.Controls.Add(help,0,6);
+        return rail;
     }
 
     Panel BuildJournal()
@@ -362,23 +409,25 @@ internal sealed partial class MainWindow
     void BuildInterface()
     {
         Text=$"Polaris Flash Tool · {typeof(MainWindow).Assembly.GetName().Version?.ToString(3)}";
-        MinimumSize=new Size(820,585);
-        Size=new Size(1060,730);
+        MinimumSize=new Size(860,600);
+        Size=new Size(1090,740);
         StartPosition=FormStartPosition.CenterScreen;
         Font=new Font("Segoe UI",10);
         AutoScaleMode=AutoScaleMode.Dpi;
         BackColor=Canvas;
         ForeColor=Ink;
 
-        var root=new TableLayoutPanel{Dock=DockStyle.Fill,ColumnCount=1,RowCount=4,Margin=new Padding(0)};
+        var root=new TableLayoutPanel{Dock=DockStyle.Fill,ColumnCount=2,RowCount=3,Margin=new Padding(0)};
+        root.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute,184));
         root.ColumnStyles.Add(new ColumnStyle(SizeType.Percent,100));
-        root.RowStyles.Add(new RowStyle(SizeType.AutoSize));
-        root.RowStyles.Add(new RowStyle(SizeType.Absolute,54));
+        root.RowStyles.Add(new RowStyle(SizeType.Absolute,74));
         root.RowStyles.Add(new RowStyle(SizeType.Percent,100));
         root.RowStyles.Add(new RowStyle(SizeType.AutoSize));
         Controls.Add(root);
-        root.Controls.Add(BuildHeader(),0,0);
-        root.Controls.Add(BuildNavigation(),0,1);
+        var rail=BuildSidebar();
+        root.Controls.Add(rail,0,0);
+        root.SetRowSpan(rail,3);
+        root.Controls.Add(BuildHeader(),1,0);
         workspace=new SplitContainer
         {
             Dock=DockStyle.Fill,Orientation=Orientation.Horizontal,Size=new Size(860,410),SplitterWidth=6,
@@ -386,8 +435,9 @@ internal sealed partial class MainWindow
         };
         workspace.Panel1.Controls.Add(pageHost);
         workspace.Panel2.Controls.Add(BuildJournal());
-        root.Controls.Add(workspace,0,2);
-        root.Controls.Add(BuildFooter(),0,3);
+        root.Controls.Add(workspace,1,1);
+        root.Controls.Add(BuildFooter(),1,2);
+        Disposed+=(_,_)=>controlHints.Dispose();
 
         BuildDashboard();
         BuildTools();
@@ -415,7 +465,7 @@ internal sealed partial class MainWindow
             "Не создавайте GPT автоматически. Если доступны чтения, сохраните полный дамп и выполните диагностику GPT/Parameter. Команда wlx ищет раздел по существующей разметке, а не восстанавливает её. Адреса на скриншотах другой платы не являются эталоном.",
             "Сохраните журнал и проверьте, на каком этапе остановилась загрузка. Если журнал показывает ошибку лидара или ИК-датчиков, сверьте модель и ревизию платы и проверьте указанный узел. Для PVCR 5004 описана ошибка лидара после записи образов 6001. Перед повторной записью проверьте совместимость исходных образов и обратное чтение.",
             "Не прошивайте весь NAND ради Wi-Fi или парковки. На 5001 после замены платы описана проблема Robot_type в /home/robot/config/run/.sys.conf. Сначала сохраните собственные настройки и выясните тип корпуса/станции. Не переносите чужие home/userdata; неверная конфигурация может повлиять на движение и зарядку.",
-            "Для USB-обновления робот должен запускаться. Для анализа донорских архивов 5004/6001 откройте раздел «Прошивки». В архиве отдельные образы разделов без адресов записи. Если робот не загружается, сначала проверьте Loader и снимите двойной дамп памяти. Проверенный пакет восстановления для 5003 пока отсутствует."
+            "Для штатного USB-обновления робот должен запускаться. Проверьте файл через «Инструменты → Образы и плагины». Если робот не загружается, начните с проверки подключения и резервной копии. Для PVCR 5003 доступен сервисный USB."
         };
         select.Items.AddRange(options.Cast<object>().ToArray());root.Controls.Add(select,0,1);
         var answer=new TextBox{Multiline=true,ReadOnly=true,Dock=DockStyle.Fill,ScrollBars=ScrollBars.Vertical,BackColor=Color.White,BorderStyle=BorderStyle.FixedSingle};

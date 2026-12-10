@@ -49,14 +49,15 @@ internal sealed partial class MainWindow
             throw new Exception("Unsafe defaults.");
         window.Show();
         Application.DoEvents();
-        void Snapshot(string name)
+        void Snapshot(string name,Form? form=null)
         {
             if(string.IsNullOrWhiteSpace(screenshots))return;
             Directory.CreateDirectory(screenshots);
-            window.PerformLayout();
+            form??=window;
+            form.PerformLayout();
             Application.DoEvents();
-            using var bitmap=new Bitmap(window.Width,window.Height);
-            window.DrawToBitmap(bitmap,new Rectangle(Point.Empty,bitmap.Size));
+            using var bitmap=new Bitmap(form.Width,form.Height);
+            form.DrawToBitmap(bitmap,new Rectangle(Point.Empty,bitmap.Size));
             bitmap.Save(Path.Combine(screenshots,name+".png"),System.Drawing.Imaging.ImageFormat.Png);
         }
         void PageVisible(WorkPage page)
@@ -67,8 +68,8 @@ internal sealed partial class MainWindow
             if(((Panel)content.Parent!).HorizontalScroll.Visible)
                 throw new Exception("Horizontal scrolling on page: "+page);
             var active=IsToolPage(page)?WorkPage.Tools:page;
-            if(window.navigation[active].BackColor!=AccentLight||
-                window.navigation.Count(pair=>pair.Value.BackColor==AccentLight)!=1)
+            if(window.navigation[active].BackColor!=RailSelected||
+                window.navigation.Count(pair=>pair.Value.BackColor==RailSelected)!=1)
                 throw new Exception("Active navigation: "+page);
         }
 
@@ -93,10 +94,10 @@ internal sealed partial class MainWindow
         PageVisible(WorkPage.Overview);
         var usbStatus=window.headerDevice;
         var statusSize=TextRenderer.MeasureText(usbStatus.Text,usbStatus.Font);
-        var lastTab=window.navigation[WorkPage.Tools];
+        var rail=window.navigation[WorkPage.Tools].Parent!;
         if(!usbStatus.Parent!.ClientRectangle.Contains(usbStatus.Bounds)||usbStatus.Height<statusSize.Height||
-            usbStatus.Width<statusSize.Width||lastTab.Parent!.Bounds.Right>usbStatus.Left||lastTab.Right>lastTab.Parent.ClientSize.Width)
-            throw new Exception($"USB status or tabs are clipped: {usbStatus.Bounds} / {usbStatus.Parent.ClientSize}, last tab {lastTab.Bounds}");
+            usbStatus.Width<statusSize.Width||window.navigation.Values.Any(button=>!rail.ClientRectangle.Contains(button.Bounds)))
+            throw new Exception($"USB status or sidebar entries are clipped: {usbStatus.Bounds} / {usbStatus.Parent.ClientSize}");
         if(window.dashboardTasks!.Right>window.pageHost.ClientSize.Width||window.dashboardTasks.Bottom>window.pageHost.ClientSize.Height)
             throw new Exception($"Dashboard task cards {window.dashboardTasks.Bounds} overflow {window.pageHost.ClientSize}");
 
@@ -120,16 +121,44 @@ internal sealed partial class MainWindow
         window.Open5004Recovery();
         Application.DoEvents();
         PageVisible(WorkPage.Recovery);
-        if(window.retry5004Action?.Visible!=true||window.emergency5004Action?.Visible!=true||
-            window.guidedRestoreAction?.Text!="Простое восстановление"||window.guidedRestoreAction.Enabled!=true||
-            window.point5004Action?.Enabled!=true||!window.emergency5004Action.Enabled||window.donorFlashCard?.Visible!=false)
-            throw new Exception("5004 repair actions before connecting USB");
+        if(window.guidedRestoreAction?.Text!="Простое восстановление"||window.guidedRestoreAction.Enabled!=true||
+            window.serviceForModelAction?.Visible!=true||window.recoveryChecks?.Visible!=true||window.recovery5004Card?.Visible!=false)
+            throw new Exception("Guided and service tasks should be prominent before connecting USB.");
         Snapshot("03-recovery-5004");
+        window.recoveryDetailsAction!.PerformClick();
+        Application.DoEvents();
+        if(window.retry5004Action?.Visible!=true||window.emergency5004Action?.Visible!=true||
+            window.point5004Action?.Enabled!=true||!window.emergency5004Action.Enabled||window.donorFlashCard?.Visible!=false)
+            throw new Exception("5004 manual recovery modes must remain available when expanded.");
+        Snapshot("08-recovery-advanced");
+        using(var picker=window.Build5004EmergencyPicker(out var sections,out var force))
+        {
+            picker.Show(window);
+            Application.DoEvents();
+            if(force.Checked||!sections.CheckedItems.Cast<Pvcr5004FullRepair.Group>().Select(group=>group.Name)
+                .SequenceEqual(Pvcr5004FullRepair.RecommendedGroups))
+                throw new Exception("Emergency picker must start with the recommended groups and force off.");
+            var all=(Button)picker.Controls.Find("SelectAllPartitions",true).Single();
+            all.PerformClick();
+            force.Checked=true;
+            if(sections.CheckedItems.Count!=Pvcr5004FullRepair.Groups.Count||!force.Visible)
+                throw new Exception("All partitions and opt-in force must remain available.");
+            Snapshot("09-recovery-partitions",picker);
+            picker.Close();
+        }
         window.ramRepairWriteLock=true;
         window.RefreshActionState();
         if(window.retry5004Action.Enabled||window.emergency5004Action.Enabled||window.guidedRestoreAction!.Enabled||window.point5004Action!.Enabled)
             throw new Exception("5004 session lock");
         window.ramRepairWriteLock=false;
+        window.modelSelect.SelectedItem="PVCR 5001";
+        window.RefreshActionState();
+        if(window.recovery5004Card?.Visible!=false||window.donorFlashCard?.Visible!=true||window.guidedRestoreAction?.Enabled!=true)
+            throw new Exception("5001 donor recovery must remain separate from 5004 write options.");
+        window.modelSelect.SelectedItem="PVCR 5003";
+        if(window.guidedRestoreAction?.Visible!=false||window.serviceForModelAction?.Enabled!=true)
+            throw new Exception("Service USB must remain available for other supported models.");
+        window.modelSelect.SelectedItem="PVCR 5004";
 
         window.ShowPage(WorkPage.Backups);
         window.RefreshActionState();
