@@ -41,6 +41,10 @@ internal sealed partial class MainWindow
         b.FlatAppearance.MouseOverBackColor=primary?Color.FromArgb(25,74,164):AccentLight;
         b.FlatAppearance.MouseDownBackColor=primary?Color.FromArgb(20,62,136):Color.FromArgb(211,225,249);
         b.TextChanged+=(_,_)=>b.AccessibleName=b.Text;
+        if(primary)b.EnabledChanged+=(_,_)=>{
+            b.BackColor=b.Enabled?Accent:AccentLight;
+            b.FlatAppearance.BorderColor=b.Enabled?Accent:Line;
+        };
         return b;
     }
 
@@ -262,12 +266,12 @@ internal sealed partial class MainWindow
     {
         var bar=new TableLayoutPanel
         {
-            Dock=DockStyle.Fill,AutoSize=true,ColumnCount=2,RowCount=1,BackColor=Color.White,
+            Dock=DockStyle.Fill,ColumnCount=2,RowCount=1,BackColor=Color.White,
             Padding=new Padding(20,5,24,5),Margin=new Padding(0)
         };
         bar.ColumnStyles.Add(new ColumnStyle(SizeType.Percent,100));
         bar.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
-        var tabs=new FlowLayoutPanel{Dock=DockStyle.Fill,AutoSize=true,WrapContents=true,Margin=new Padding(0)};
+        var tabs=new FlowLayoutPanel{Dock=DockStyle.Fill,WrapContents=false,Margin=new Padding(0)};
         foreach(var (title,page) in new[]{
             ("Обзор",WorkPage.Overview),("Резервные копии",WorkPage.Backups),
             ("Восстановление",WorkPage.Recovery),("Инструменты",WorkPage.Tools)})
@@ -346,6 +350,7 @@ internal sealed partial class MainWindow
         footer.SetColumnSpan(operationProgress,2);
         footer.Layout+=(_,_)=>{
             var columns=footer.GetColumnWidths();
+            if(columns.Length==0)return;
             var max=new Size(Math.Max(135,columns[0]-12),0);
             if(status.MaximumSize!=max)status.MaximumSize=max;
         };
@@ -365,8 +370,10 @@ internal sealed partial class MainWindow
 
         var root=new TableLayoutPanel{Dock=DockStyle.Fill,ColumnCount=1,RowCount=4,Margin=new Padding(0)};
         root.ColumnStyles.Add(new ColumnStyle(SizeType.Percent,100));
-        foreach(var size in new[]{SizeType.AutoSize,SizeType.AutoSize,SizeType.Percent,SizeType.AutoSize})
-            root.RowStyles.Add(new RowStyle(size,size==SizeType.Percent?100:0));
+        root.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+        root.RowStyles.Add(new RowStyle(SizeType.Absolute,54));
+        root.RowStyles.Add(new RowStyle(SizeType.Percent,100));
+        root.RowStyles.Add(new RowStyle(SizeType.AutoSize));
         Controls.Add(root);
         root.Controls.Add(BuildHeader(),0,0);
         root.Controls.Add(BuildNavigation(),0,1);

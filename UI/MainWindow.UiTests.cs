@@ -78,9 +78,9 @@ internal sealed partial class MainWindow
         if(!window.simpleScan.Enabled||window.simpleScan.Text!="Начать проверку")throw new Exception("Guided start before USB");
         window.Size=window.MinimumSize;
         Application.DoEvents();
-        if(window.dashboardTasks!.Right>window.pageHost.ClientSize.Width||window.dashboardTasks.Bottom>window.pageHost.ClientSize.Height)
-            throw new Exception("Dashboard task cards overflow");
         Snapshot("01-overview-minimum");
+        if(window.dashboardTasks!.Right>window.pageHost.ClientSize.Width||window.dashboardTasks.Bottom>window.pageHost.ClientSize.Height)
+            throw new Exception($"Dashboard task cards {window.dashboardTasks.Bounds} overflow {window.pageHost.ClientSize}");
 
         var row=new PartitionHealth.Row("boot",0x4100,0x4f00,new string('0',64),PartitionHealth.State.KnownDamage,"fixture","fixture");
         var report=new PartitionHealth.Report("PVCR 5004",Pvcr5004CaptureReview.ObservedHash,"fixture",new[]{row},true);
