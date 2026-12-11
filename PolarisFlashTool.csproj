@@ -7,7 +7,7 @@
     <Nullable>enable</Nullable>
     <AssemblyName>PolarisFlashTool</AssemblyName>
     <ApplicationIcon>assets/polaris.ico</ApplicationIcon>
-    <Version>0.50.0</Version>
+    <Version>0.50.1</Version>
     <SatelliteResourceLanguages>ru;en</SatelliteResourceLanguages>
   </PropertyGroup>
   <ItemGroup>

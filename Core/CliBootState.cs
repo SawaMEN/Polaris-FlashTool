@@ -8,6 +8,10 @@ internal static class CliBootState
 {
     internal static bool IsUsbPlugCandidate(string line)=>Regex.IsMatch(line,@"(?i)\bMode\s*=\s*Maskrom\b")&&
         Regex.IsMatch(line,@"(?i)\bSerialNo\s*=\s*rockchip(?:\s|,|$)");
+    internal static bool IsOriginalMaskrom(string line)=>Regex.IsMatch(line,@"(?i)\bMode\s*=\s*Maskrom\b")&&
+        Regex.IsMatch(line,@"(?i)\bSerialNo\s*=\s*$");
+    internal static bool CanTryDonorFallback(LoaderChoice choice,bool transferConfirmed,int consecutiveOriginalProbes)=>
+        choice==LoaderCatalog.ForumCandidate&&transferConfirmed&&consecutiveOriginalProbes>=3;
     internal static bool CanRead(string? mode,bool candidate)=>mode=="Loader"||mode=="MaskROM"&&candidate;
     internal static bool CanWrite(string? mode,bool candidate)=>mode=="Loader"&&!candidate;
     // A confirmed same-session RAM download may re-enumerate as Mode=Maskrom/SerialNo=rockchip.
@@ -57,6 +61,14 @@ internal static class CliBootState
         const string prefix="DevNo=1 Vid=0x2207,Pid=0x330e,LocationID=212 Mode=Maskrom SerialNo=";
         if(IsUsbPlugCandidate(prefix)||!IsUsbPlugCandidate(prefix+"rockchip")||IsUsbPlugCandidate(prefix+"rockchip-other")||
             IsUsbPlugCandidate(prefix.Replace("Maskrom","Loader")+"rockchip"))throw new Exception("USB plug marker");
+        if(!IsOriginalMaskrom(prefix)||!IsOriginalMaskrom(prefix+"\t")||IsOriginalMaskrom(prefix+"rockchip")||
+            IsOriginalMaskrom(prefix+"other")||IsOriginalMaskrom(prefix.Replace("Maskrom","Loader"))||
+            IsOriginalMaskrom(prefix.Replace("SerialNo=",""))||
+            !CanTryDonorFallback(LoaderCatalog.ForumCandidate,true,3)||
+            CanTryDonorFallback(LoaderCatalog.ForumCandidate,true,2)||
+            CanTryDonorFallback(LoaderCatalog.ForumCandidate,false,3)||
+            CanTryDonorFallback(LoaderCatalog.Choices[0],true,3))
+            throw new Exception("Guided donor loader fallback policy");
         if(CanRead("MaskROM",false)||!CanRead("MaskROM",true)||CanWrite("MaskROM",true)||!CanWrite("Loader",false))
             throw new Exception("USB plug access policy");
         if(!CanContinueAfterRamTransfer(true,ReadBackend.RockchipCli,"MaskROM",true)||

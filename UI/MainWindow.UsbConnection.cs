@@ -61,6 +61,7 @@ internal sealed partial class MainWindow
         var m=Regex.Match(d,@"(?i)LocationID\s*=\s*(\S+)");
         if(!m.Success)throw new IOException("Нет LocationID; безопасный выбор невозможен.");
         location=m.Groups[1].Value.TrimEnd(',');usbMode=Regex.IsMatch(d,@"(?i)\bMaskrom\b")?"MaskROM":"Loader";cliUsbPlugCandidate=CliBootState.IsUsbPlugCandidate(d);
+        cliOriginalMaskrom=CliBootState.IsOriginalMaskrom(d);
         if(!quiet){usbStatus.Text="USB: RK3308 / "+usbMode+(cliUsbPlugCandidate?" (USB plug, требуется проверка)":"");Append("Цель: "+d.Trim()+"\r\n");}
     }
     async Task<IReadTransport> OpenReadTransport(string temp,ReadBackend? required=null,bool allowWrite=false,bool allowRamPatch=false)

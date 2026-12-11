@@ -13,6 +13,7 @@ internal sealed partial class MainWindow
     Task NativeDonor6001To5001()=>FlashDonor6001To5001Core(false,true,true);
     async Task FlashDonor6001To5001Core(bool pilot,bool force,bool native=false)
     {
+        if(readStopRequested)throw new OperationCanceledException();
         string engine=native?"WinUSB WRITE_LBA":"upgrade_tool";
         DonorCliWrite? cliWrite=null;
         ReadBackend required=native?ReadBackend.WinUsb:ReadBackend.RockchipCli;
@@ -59,7 +60,7 @@ internal sealed partial class MainWindow
             Append("Команда записи выбрана до эксперимента: "+engine+"\r\n");
         }
         var loader=await Task.Run(()=>{using var f=File.OpenRead(selected.Path);return LoaderCatalog.Validate(f,selected.Choice);});
-        readStopRequested=false;
+        if(readStopRequested)throw new OperationCanceledException();
         Append("RAM Loader для эксперимента:\r\n"+loader.Summary()+"\r\n");
         string? zip=await EnsurePlugin("PVCR 6001");
         if(zip==null)return;
@@ -336,15 +337,13 @@ internal sealed partial class MainWindow
                 Journal("ALIGNED WL PLAN misc+boot LBA=0x4000 sectors=0x5000 SHA256="+combinedHash);
                 Append("WL: misc и boot объединены без заполнения и изменения GPT; LBA 0x4000, 0x5000 секторов.\r\n");
             }
-            string warning=
-                "Будут записаны ВСЕ 8 разделов PVCR 6001 в PVCR 5001 через wlx: uboot, trust, misc, boot, rootfs, recovery, userdata, home.\r\n"+
-                "Полной резервной копии нет: в предыдущих тестах выше 32 МиБ чтение возвращало 0xCC. Частичный файл не позволяет восстановить всю NAND.\r\n"+
-                "В исходном частичном дампе rootfs определялся как EXT, донорский rootfs — SquashFS; DTB boot также отличается. Вы ранее сообщали, что похожая запись через macOS wlx запускала PVCR 5001 с приветствием, но точный SHA256 использованного тогда ZIP не подтверждён.\r\n"+
-                "userdata и home будут заменены. Автоматического erase всей NAND и reboot нет. При обрыве питания устройство может перестать загружаться.";
-            if(force)warning="ПРИНУДИТЕЛЬНЫЙ РЕЖИМ: отсутствующие флаги адресации и известный 0xCC за 32 МиБ не блокируют восемь команд wlx. Это может безвозвратно повредить NAND, включая индивидуальные данные. Обратное чтение за границей может оказаться недоступным. Успех CLI не равен доказанной записи.\r\n\r\n"+warning;
-            warning=warning.Replace("через wlx","через "+engine).Replace("команд wlx","команд "+engine);
-            if(native)warning=warning.Replace("Успех CLI","Успех USB-команды")+
-                "\r\nНативный эксперимент использует логические сектора, а не физические страницы NAND/OOB; совместимость не доказана.";
+            string partitions=string.Join(", ",matched.Select(x=>x.Range.Part.Name));
+            string warning=$"Цель: PVCR 5001, Flash ID {identity.FlashId}, {identity.Capacity*512L/1048576} МиБ.\r\n"+
+                $"Источник: комплект PVCR 6001. Через {engine} будут записаны 8 разделов: {partitions}.\r\n"+
+                "Сохранена частичная копия первых 32 МиБ.\r\n"+
+                "Будут заменены userdata и home. Имя Wi-Fi и настройки могут измениться. Держите питание и USB подключёнными до завершения.";
+            if(force)warning+="\r\n\r\nКомплект 6001 восстановил один исследованный PVCR 5001 через Rockusb. Обратное чтение после границы 32 МиБ может оказаться недоступным. Замена разделов может привести к потере исходных данных за пределами частичной копии.";
+            if(native)warning+="\r\nНативная запись использует логические сектора. Совместимость с вашей ревизией платы требует проверки.";
             if(combinedPath!=null)warning+="\r\nWL: misc и boot записываются одним выровненным диапазоном (7 команд для 8 разделов), проверяются раздельно.";
             if(!ConfirmNandWrite(force?"Принудительная запись PVCR 5001":"Запись PVCR 5001",warning))
             {SetOutcome("Запись отменена; частичный бэкап и донорские IMG сохранены.");return;}

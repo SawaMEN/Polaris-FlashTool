@@ -226,7 +226,7 @@ internal sealed partial class MainWindow : Form
     readonly Label modelStatus=new(){AutoSize=true,Text="Модель не выбрана",Margin=new Padding(8,8,4,4)};
     string? location;
     string? usbMode;
-    bool cliUsbPlugCandidate;
+    bool cliUsbPlugCandidate,cliOriginalMaskrom;
     uint liveCapacity;
     bool permanentAttempted;
     bool busy;
@@ -294,7 +294,7 @@ internal sealed partial class MainWindow : Form
         if(d.ShowDialog(this)==DialogResult.OK)File.WriteAllText(d.FileName,log.Text);
         return Task.CompletedTask;
     }
-    void InvalidateUsb(){location=null;usbMode=null;cliUsbPlugCandidate=false;liveCapacity=0;connectionReady=false;preparedIdentity=null;usbStatus.Text="Режим не проверен";if(!busy)RefreshActionState();}
+    void InvalidateUsb(){location=null;usbMode=null;cliUsbPlugCandidate=false;cliOriginalMaskrom=false;liveCapacity=0;connectionReady=false;preparedIdentity=null;usbStatus.Text="Режим не проверен";if(!busy)RefreshActionState();}
     protected override void WndProc(ref Message m)
     {
         base.WndProc(ref m);

@@ -130,9 +130,9 @@ internal sealed partial class MainWindow
     (LoaderChoice Choice,string Path) SelectedLoader()
     {
         string model=SelectedModel();
-        var choice=operationLoaderOverride??(autoLoaderSelect.Checked
+        var choice=autoLoaderSelect.Checked
             ?AutomaticLoaderChoice()??throw new IOException("Нет доступного проверенного исходного Loader для этой модели. Исследовательский вариант доступен только при ручном выборе.")
-            :loaderSelect.SelectedItem as LoaderChoice??throw new IOException("Выберите RAM Loader."));
+            :loaderSelect.SelectedItem as LoaderChoice??throw new IOException("Выберите RAM Loader.");
         if(choice.RejectedOn5003&&model=="PVCR 5003")
             throw new IOException("Этот Loader уже не подошёл PVCR 5003. Выберите другой.");
         if(choice==LoaderCatalog.ForumCandidate)
@@ -155,7 +155,7 @@ internal sealed partial class MainWindow
                 return selected;
             }
             catch(Exception e) when((e is IOException or UnauthorizedAccessException or InvalidDataException)&&
-                autoLoaderSelect.Checked&&operationLoaderOverride==null)
+                autoLoaderSelect.Checked)
             {
                 rejectedAutomaticLoaders.Add(selected.Choice.File);
                 Append("Loader исключён до передачи USB: "+selected.Choice.Label+"; "+e.Message+"\r\n");
@@ -163,7 +163,8 @@ internal sealed partial class MainWindow
             }
         }
     }
-    async Task LoadRam(bool confirmedReadPath=false,(LoaderChoice Choice,string Path)? candidate=null)
+    async Task LoadRam(bool confirmedReadPath=false,(LoaderChoice Choice,string Path)? candidate=null,
+        (WindowsUsbDevice Node,string Location)? guidedTarget=null)
     {
         ramLoaderTransferConfirmed=false;
         var selected=candidate??SelectedLoader();
@@ -174,8 +175,15 @@ internal sealed partial class MainWindow
         await Identify();
         if(usbMode!="MaskROM"||cliUsbPlugCandidate)throw new IOException("RAM Loader передаётся только в исходном MaskROM. Для USB plug сначала проверьте чтение.");
         bool known=confirmedReadPath&&LoaderCatalog.KnownRamReadPath(SelectedModel(),selected.Choice,ReadBackend.RockchipCli);
-        if(known)Append("Автоподготовка: проверенный исходник 2.11.143 для временного подключения "+SelectedModel()+".\r\n");
-        if(!known&&!Ask("Загрузить выбранный Loader в RAM? Совместимость не проверена. "+selected.Choice.Label))
+        if(guidedTarget is { } target)
+        {
+            if(location!=target.Location||!cliOriginalMaskrom)
+                throw new IOException("До передачи временного Loader исходный MaskROM или USB-порт изменился.");
+            ReadTransportSelector.CheckNode(target.Node,await Task.Run(WindowsUsbInventory.ScanFast));
+            if(readStopRequested)throw new OperationCanceledException();
+        }
+        else if(known)Append("Автоподготовка: проверенный исходник 2.11.143 для временного подключения "+SelectedModel()+".\r\n");
+        else if(!Ask("Загрузить выбранный Loader в RAM? Совместимость не проверена. "+selected.Choice.Label))
             throw new OperationCanceledException();
         {
             confirmed.Checked=false;capacity.Clear();liveCapacity=0;
