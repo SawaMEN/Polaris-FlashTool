@@ -128,7 +128,12 @@ internal sealed partial class MainWindow
         bool canStart=!busy&&model!=null&&usbState!=RecoveryHints.UsbState.Multiple&&!locked;
         if(backupAction!=null)backupAction.Enabled=canStart;
         bool guidedAvailable=canStart||!busy&&CanReopenRecovery&&usbState!=RecoveryHints.UsbState.Multiple;
-        if(quickRestoreAction!=null)quickRestoreAction.Enabled=guidedAvailable&&(model is "PVCR 5001" or "PVCR 5004");
+        if(quickRestoreAction!=null)
+        {
+            quickRestoreAction.Text=model=="PVCR 6001"?"Подготовить восстановление":"Восстановить";
+            quickRestoreAction.AccessibleName=quickRestoreAction.Text;
+            quickRestoreAction.Enabled=model=="PVCR 6001"?!busy:guidedAvailable&&(model is "PVCR 5001" or "PVCR 5004");
+        }
         RefreshRecoveryOptions(model,canStart,guidedAvailable,locked);
         if(reportAction!=null)reportAction.Enabled=!busy&&lastHealthReport!=null;
     }

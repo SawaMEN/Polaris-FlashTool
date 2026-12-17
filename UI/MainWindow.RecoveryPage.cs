@@ -94,19 +94,23 @@ internal sealed partial class MainWindow
     {
         if(recoveryNote==null)return;
         bool is5001=model=="PVCR 5001",is5004=model=="PVCR 5004";
-        bool canGuide=is5001||is5004||HasRecoveryPackage(model);
+        bool is6001=model=="PVCR 6001";
+        bool canGuide=is5001||is5004||is6001||HasRecoveryPackage(model);
         bool restart=CanReopenRecovery;
         recoveryNote.Text=model==null?"Выберите модель сверху. Для 5001 и 5004 доступны готовые сценарии восстановления.":
+            is6001?"Мастер найдёт и проверит сохранённую двойную копию 6001, затем подготовит сервисный USB или сравнит донор. Запись NAND не выполняется.":
             locked?(restart?"Для перехода от чтения к записи нужен новый сеанс подключения.":"Откройте журнал текущего сеанса перед новой операцией."):
             is5004?"Мастер восстановит rootfs, recovery и home. Подготовьте первоначальный полный дамп этой платы.":
             is5001?"Мастер настроит подключение и после проверки памяти скачает комплект 6001. Имя Wi-Fi и настройки могут измениться.":
             canGuide?"Мастер проверит локальный пакет и снимет копию перед записью.":"Для этой модели доступна подготовка штатного USB. В расширенных операциях можно проверить совместимость пакета.";
-        recoveryChecks!.Text=is5001?"При необходимости мастер попросит переподключить плату для проверки второго Loader. Перед записью появится план операции.":
+        recoveryChecks!.Text=is6001?"Повторное USB-чтение не требуется, если есть подходящая проверенная копия.":is5001?"При необходимости мастер попросит переподключить плату для проверки второго Loader. Перед записью появится план операции.":
             is5004?"До записи мастер сверит источник, плату и GPT, проверит boot и сохранит двойную копию.":
             "До записи мастер сверит пакет с платой и сохранит двойную копию.";
-        recoveryChecks.Visible=canGuide&&!locked;
+        recoveryChecks.Visible=canGuide&&(!locked||is6001);
         guidedRestoreAction!.Visible=canGuide&&!restart;
-        guidedRestoreAction.Enabled=canGuide&&guidedAvailable;
+        guidedRestoreAction.Text=is6001?"Подготовить восстановление":"Простое восстановление";
+        guidedRestoreAction.AccessibleName=guidedRestoreAction.Text;
+        guidedRestoreAction.Enabled=is6001?!busy:canGuide&&guidedAvailable;
         restartRecoveryAction!.Visible=restart;
         restartRecoveryAction.Enabled=!busy&&restart;
         serviceForModelAction!.Visible=model!=null;

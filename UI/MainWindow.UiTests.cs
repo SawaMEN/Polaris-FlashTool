@@ -87,6 +87,13 @@ internal sealed partial class MainWindow
         if(window.quickRestoreAction?.Enabled!=true)throw new Exception("5001 quick recovery");
         window.modelSelect.SelectedItem="PVCR 5003";window.RefreshActionState();
         if(window.quickRestoreAction?.Enabled!=false)throw new Exception("Unqualified quick recovery");
+        window.modelSelect.SelectedItem="PVCR 6001";window.RefreshActionState();
+        if(window.quickRestoreAction?.Enabled!=true||window.quickRestoreAction.Text!="Подготовить восстановление"||
+            window.guidedRestoreAction?.Enabled!=true)throw new Exception("6001 offline recovery wizard");
+        window.ramRepairWriteLock=true;window.RefreshActionState();
+        if(window.quickRestoreAction?.Enabled!=true||window.simpleScan.Enabled||window.guidedRestoreAction?.Enabled!=true)
+            throw new Exception("6001 offline plan must remain available during read-only lock");
+        window.ramRepairWriteLock=false;
         window.modelSelect.SelectedItem="PVCR 5004";window.RefreshActionState();
         window.Size=window.MinimumSize;
         Application.DoEvents();

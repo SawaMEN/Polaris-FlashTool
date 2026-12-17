@@ -122,7 +122,9 @@ internal sealed partial class MainWindow
                 throw new IOException("Отключение RK3308 не подтверждено.");
             InvalidateUsb();confirmed.Checked=false;
             loadedRamChoice=null;loadedRamNode=null;loadedRamUsbPlug=false;displayedRamChoice=null;displayedRamNode=null;
-            if(!Ask("Подключите ту же плату в исходном MaskROM ранее проверенным для этой платы способом, к тому же USB-порту с Rockusb. Нажмите «Да» после обнаружения Windows."))return;
+            if(model=="PVCR 6001")
+                WaitForUsbGuide("Подключите ту же полностью обесточенную плату в исходном MaskROM к прежнему USB-порту. Мастер продолжит автоматически после обнаружения Windows.",Log);
+            else if(!Ask("Подключите ту же плату в исходном MaskROM ранее проверенным для этой платы способом, к тому же USB-порту с Rockusb. Нажмите «Да» после обнаружения Windows."))return;
             var fresh=await StableUsbNodes();
             if(fresh.Count!=1||ReadTransportSelector.Select(fresh)!=ReadBackend.RockchipCli)
                 throw new IOException("Нужен Rockusb в исходном MaskROM.");
@@ -232,7 +234,18 @@ internal sealed partial class MainWindow
             // Optional offline derivative. A failure here never invalidates
             // the already verified full capture or authorizes another USB read.
             SetOutcome("Полное двойное чтение подтверждено. Экспериментальный дамп сохранён.");
-            try{await SavePartitionHealth(Path.Combine(dir,"experimental-read-limit-verified.img"),model);}
+            try
+            {
+                var health=await SavePartitionHealth(Path.Combine(dir,"experimental-read-limit-verified.img"),model);
+                if(model=="PVCR 6001")
+                {
+                    var snapshot=new Pvcr6001RecoveryReview.Snapshot(Path.Combine(dir,Pvcr6001RecoveryReview.ImageName),result.Sha256);
+                    Pvcr6001RecoveryReview.Validate(snapshot,health);
+                    string summary=Pvcr6001RecoveryReview.Summary(health);
+                    File.WriteAllText(Path.Combine(dir,"6001-recovery-plan.txt"),summary);
+                    Log(summary+"\r\nДля продолжения откройте «Подготовить восстановление»; повторное чтение необязательно.");
+                }
+            }
             catch(Exception e) when(e is IOException or InvalidDataException or UnauthorizedAccessException or OperationCanceledException)
             {Log("PARTITION HEALTH STOPPED: "+e.Message+"; verified dump retained");}
             if(model=="PVCR 5004")

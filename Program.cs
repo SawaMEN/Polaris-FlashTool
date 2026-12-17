@@ -173,6 +173,7 @@ internal static class Program
         DumpExport.SelfTest();
         ReadLimitUserdataExport.SelfTest();
         Pvcr5004CaptureReview.SelfTest();
+        Pvcr6001RecoveryReview.SelfTest();
         LegacyAndroidBoot.SelfTest();
         Pvcr5004RepairReview.SelfTest();
         Pvcr5004OemReport.SelfTest();

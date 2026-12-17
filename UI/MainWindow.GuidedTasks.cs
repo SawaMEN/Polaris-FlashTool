@@ -73,6 +73,7 @@ internal sealed partial class MainWindow
     async Task RunSimpleRestore()
     {
         string model=SelectedModel();
+        if(model=="PVCR 6001"){await Run6001RecoveryWizard();return;}
         if(model=="PVCR 5004"&&CanReopenRecovery){await RestartForRecovery();return;}
         RequireSimpleSession();
         if(model=="PVCR 5004")

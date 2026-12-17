@@ -1,0 +1,106 @@
+using System.Security.Cryptography;
+using System.Text;
+namespace PolarisFlashTool;
+
+// A complete, independently read logical image is research evidence, not
+// permission to write NAND. Do not mix model layouts or historical snapshots.
+internal static class Pvcr6001RecoveryReview
+{
+    internal const uint Capacity=950272;
+    internal const string Candidate="18F0A66C8F876D34306B9F9758181E21C0486D0F8A18F76FE3FC66D6C5CCBECB";
+    internal const string ObservedHash="8AF4500E7FFC00F3EE4DEB6CCB80A18D3917DD188AD825CC5F1EE07837299976";
+    internal const string ImageName="experimental-read-limit-verified.img";
+    internal sealed record Snapshot(string Image,string Sha256);
+    internal static IReadOnlyList<LayoutPartition> Layout {get;}=Array.AsReadOnly(new[]{
+        new LayoutPartition("uboot",0x2000,0x1000),new LayoutPartition("trust",0x3000,0x1000),
+        new LayoutPartition("misc",0x4000,0x100),new LayoutPartition("boot",0x4100,0x4f00),
+        new LayoutPartition("rootfs",0x9000,0x40000),new LayoutPartition("recovery",0x49000,0x6000),
+        new LayoutPartition("userdata",0x50000,0x5000),new LayoutPartition("home",0x55000,0x92fdf)});
+    internal static bool Matches(PartitionHealth.Report report)=>report.Model=="PVCR 6001"&&report.Rows.Count==Layout.Count&&
+        Layout.All(p=>report.Rows.Count(x=>x.Name==p.Name&&x.Lba==p.Start&&x.Sectors==p.Sectors)==1);
+    internal static bool HasDamage(PartitionHealth.Report report)=>report.Rows.Any(x=>x.Status is PartitionHealth.State.KnownDamage or PartitionHealth.State.IntegrityFailed);
+    internal static string? JournalDigest(string[] lines)
+    {
+        if(!lines.Any(x=>x.StartsWith("EXPERIMENTAL READ ONLY; operator-selected model PVCR 6001; candidate SHA256 "+Candidate+"; source=patched 2.11.143;",StringComparison.Ordinal))||
+            !lines.Contains("BASELINE OK: two distinct low ranges; four repeatable CC ranges above boundary")||
+            !lines.Contains("CANDIDATE CAPABILITIES 330E000000000000")||
+            !lines.Contains("PROBES PASS; starting two independent full logical reads"))return null;
+        const string prefix="PASS 1 SHA256 ";
+        var hashes=lines.Where(x=>x.StartsWith(prefix,StringComparison.Ordinal)).ToArray();
+        if(hashes.Length!=1)return null;
+        string hash=hashes[0][prefix.Length..];
+        if(hash.Length!=64||!hash.All(Uri.IsHexDigit))return null;
+        if(!lines.Contains("PASS 2 SHA256 "+hash)||!lines.Contains("DISK SHA256 "+hash)||
+            !lines.Contains("CAPTURE COMPLETE; two USB passes and disk SHA256 match "+hash)||
+            !lines.Contains("EXPERIMENTAL CAPTURE VERIFIED; bytes="+(Capacity*512L)+"; SHA256="+hash+"; no recovery authority"))return null;
+        return hash;
+    }
+    internal static Snapshot? FromDirectory(string directory)
+    {
+        string image=Path.Combine(directory,ImageName),journal=Path.Combine(directory,"capture.txt");
+        if(!File.Exists(image)||!File.Exists(journal)||new FileInfo(image).Length!=Capacity*512L||
+            new FileInfo(journal).Length>2*1024*1024)return null;
+        string? sha=JournalDigest(File.ReadAllLines(journal));
+        return sha==null?null:new Snapshot(image,sha);
+    }
+    internal static Snapshot? Latest(string root)
+    {
+        if(!Directory.Exists(root))return null;
+        foreach(string dir in Directory.EnumerateDirectories(root,"PVCR-6001-read-limit-experiment-*").OrderByDescending(Directory.GetLastWriteTimeUtc))
+        {
+            try{var item=FromDirectory(dir);if(item!=null)return item;}
+            catch(IOException){}catch(UnauthorizedAccessException){}
+        }
+        return null;
+    }
+    internal static void Validate(Snapshot snapshot,PartitionHealth.Report health)
+    {
+        if(!Matches(health)||!health.DumpSha256.Equals(snapshot.Sha256,StringComparison.OrdinalIgnoreCase))
+            throw new InvalidDataException("PVCR 6001: SHA256 или согласованная разметка восьми разделов не подтверждены. Используйте свежую копию.");
+    }
+    internal static string Summary(PartitionHealth.Report health,DonorCatalog? catalog=null)
+    {
+        if(!Matches(health))throw new InvalidDataException("Ожидается точная согласованная GPT PVCR 6001.");
+        if(catalog!=null&&(catalog.Model!="PVCR 6001"||catalog.Entries.Length!=8||
+            health.Rows.Any(r=>catalog.Entries.Count(e=>e.File==r.Name+".img"&&e.Sectors==r.Sectors&&e.Bytes==(long)r.Sectors*512)!=1)))
+            throw new InvalidDataException("Донор и разметка PVCR 6001 не согласованы.");
+        var result=new StringBuilder("PVCR 6001: подготовка восстановления (офлайн, без записи NAND).\r\n");
+        result.AppendLine("SHA256 исходной копии: "+health.DumpSha256);
+        result.AppendLine("Разделов: 8; повреждений по проверке: "+health.Rows.Count(r=>r.Status is PartitionHealth.State.KnownDamage or PartitionHealth.State.IntegrityFailed));
+        foreach(var row in health.Rows)
+        {
+            var donor=catalog?.Entries.Single(e=>e.File==row.Name+".img");
+            bool same=donor!=null&&donor.Sha256.Equals(row.Sha256,StringComparison.OrdinalIgnoreCase);
+            bool system=row.Name is "boot" or "rootfs" or "recovery";
+            bool damaged=row.Status is PartitionHealth.State.KnownDamage or PartitionHealth.State.IntegrityFailed;
+            string action=!system?"Сохранить (загрузчик, служебные или индивидуальные данные)":
+                damaged&&!same?"Кандидат для проверки совместимости, не разрешение записи":"Сохранить; различие версии само по себе не повреждение";
+            result.AppendLine($"{row.Name}: {row.Status}; SHA256 {(donor==null?"донора не проверен":same?"совпадает с донором":"отличается от донора")}; {action}");
+        }
+        result.AppendLine(HasDamage(health)?"Нужна отдельная проверка источника и транспорта записи.":"Доказанного повреждения нет. Если робот загружается — штатный сервисный USB; иначе диагностика запуска/UART.");
+        result.AppendLine("Ни один раздел не выбран для автоматической записи. GPT, home, userdata, misc, uboot и trust сохраняются.");
+        return result.ToString();
+    }
+    internal static void SelfTest()
+    {
+        string hash=ObservedHash;
+        string[] lines=[
+            "EXPERIMENTAL READ ONLY; operator-selected model PVCR 6001; candidate SHA256 "+Candidate+"; source=patched 2.11.143; current NAND contents, not original pre-flash firmware.",
+            "BASELINE OK: two distinct low ranges; four repeatable CC ranges above boundary","CANDIDATE CAPABILITIES 330E000000000000",
+            "PROBES PASS; starting two independent full logical reads","PASS 1 SHA256 "+hash,"PASS 2 SHA256 "+hash,"DISK SHA256 "+hash,
+            "CAPTURE COMPLETE; two USB passes and disk SHA256 match "+hash,
+            "EXPERIMENTAL CAPTURE VERIFIED; bytes=486539264; SHA256="+hash+"; no recovery authority"];
+        if(JournalDigest(lines)!=hash||JournalDigest(lines.Take(lines.Length-1).ToArray())!=null||
+            JournalDigest(lines.Select(x=>x.Replace("PASS 2 SHA256 "+hash,"PASS 2 SHA256 "+new string('0',64))).ToArray())!=null||
+            JournalDigest(lines.Select(x=>x.Replace("model PVCR 6001","model PVCR 5001")).ToArray())!=null)
+            throw new Exception("6001 snapshot journal policy");
+        var rows=Layout.Select(p=>new PartitionHealth.Row(p.Name,p.Start,p.Sectors,hash,PartitionHealth.State.Readable,"fixture","")).ToArray();
+        var report=new PartitionHealth.Report("PVCR 6001",hash,"agreed",rows,false);
+        if(!Matches(report)||HasDamage(report)||!Summary(report).Contains("Доказанного повреждения нет")||
+            Matches(report with{Model="PVCR 5001"})||Matches(report with{Rows=rows.Take(7).ToArray()})||
+            Matches(report with{Rows=rows.Select(r=>r.Name=="home"?r with{Sectors=r.Sectors-1}:r).ToArray()}))
+            throw new Exception("6001 layout and no-damage policy");
+        Validate(new Snapshot("fixture",hash),report);
+        try{Validate(new Snapshot("fixture",new string('0',64)),report);throw new Exception("mismatched hash accepted");}catch(InvalidDataException){}
+    }
+}
