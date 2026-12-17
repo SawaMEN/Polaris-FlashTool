@@ -82,7 +82,17 @@ internal sealed partial class MainWindow
             if(suspectMemory||ramRepairWriteLock||!connectionReady||preparedIdentity==null||
                 !CliBootState.CanWrite(usbMode,cliUsbPlugCandidate)||!Pvcr6001RecoveryReview.WriteIdentity(preparedIdentity))
                 throw new IOException("Не подтверждён рабочий Loader с полным доступом на запись. Результат RAM-чтения не разрешает запись.");
-            using var read=await OpenReadTransport(temp,allowWrite:true);
+            // CLI WL has an observed 0x200-sector alignment requirement; boot starts at 0x4100.
+            // Never use unaligned WL, nor rewrite the adjacent misc just to align it.
+            if(activeBackend!=ReadBackend.WinUsb)
+            {
+                driverSelect.SelectedIndex=Array.IndexOf(StagedUsbDriver.Services,"WinUSB")+1;
+                await PrepareDeviceAutomatically();
+                if(activeBackend!=ReadBackend.WinUsb||suspectMemory||ramRepairWriteLock||!connectionReady||preparedIdentity==null||
+                    !CliBootState.CanWrite(usbMode,cliUsbPlugCandidate)||!Pvcr6001RecoveryReview.WriteIdentity(preparedIdentity))
+                    throw new IOException("WinUSB и квалифицированный Loader после смены драйвера не подтверждены.");
+            }
+            using var read=await OpenReadTransport(temp,required:ReadBackend.WinUsb,allowWrite:true);
             if(read is not IWriteTransport session||session.Mode!="Loader")throw new IOException("Транспорт не поддерживает проверенную запись.");
             var identity=await session.Identity();
             if(!Pvcr6001RecoveryReview.WriteIdentity(identity))throw new IOException("Ёмкость, FlashID, ChipInfo или обязательные флаги не совпадают.");
