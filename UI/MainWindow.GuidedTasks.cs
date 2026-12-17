@@ -50,7 +50,8 @@ internal sealed partial class MainWindow
         }
         else if(nodes.Count!=1)throw new IOException("Подключите только один робот.");
     }
-    async Task RunSimpleRead()
+    Task RunSimpleRead()=>RunSimpleRead(false);
+    async Task RunSimpleRead(bool fullVerification)
     {
         RequireSimpleSession();
         ClearSimpleHealth();
@@ -62,13 +63,13 @@ internal sealed partial class MainWindow
         if(SelectedModel()=="PVCR 6001"&&suspectMemory)
         {
             if(!CanPrepare6001ReadLimit())throw new IOException("PVCR 6001: эксперимент чтения не подтверждён. Нужен холодный MaskROM, оригинальный 2.11.143, совпадение аппаратного профиля и контрольных выборок.");
-            await RunReadLimitCandidate(null);return;
+            await RunReadLimitCandidate(null,fullCapture:fullVerification);return;
         }
         if(boundaryReadLimitDetected&&SelectedModel()=="PVCR 5001"&&loadedRamChoice==LoaderCatalog.ForumCandidate&&activeBackend==ReadBackend.RockchipCli)
         {
             await RunReadLimitCandidate(null);return;
         }
-        await RunWizard();
+        await RunWizard(fullVerification);
     }
     async Task RunSimpleRestore()
     {

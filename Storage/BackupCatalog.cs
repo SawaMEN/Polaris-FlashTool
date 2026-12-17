@@ -18,6 +18,7 @@ internal sealed record BackupRecord(int Schema,string Model,DateTimeOffset Creat
     }
     internal static BackupRecord Create(string dir,string model,RecoveryIdentity id,ReadBackend backend,NativeCaptureResult result)
     {
+        if(!result.DoubleRead)throw new IOException("Диагностический дамп с выборочной проверкой не является двойной резервной копией.");
         var record=new BackupRecord(1,model,DateTimeOffset.UtcNow,backend.ToString(),id.Capacity,id.FlashId,id.ChipInfo,Convert.ToHexString(id.Capabilities.Raw),result.Sha256);
         record.Validate();
         if(result.Bytes!=(long)id.Capacity*512||new FileInfo(Path.Combine(dir,"full-dump.img")).Length!=result.Bytes)throw new IOException("Размер дампа не совпадает.");
@@ -57,6 +58,12 @@ internal sealed record BackupRecord(int Schema,string Model,DateTimeOffset Creat
             string image=Path.Combine(dir,"full-dump.img"),partial=image+".partial";
             if(!File.Exists(Path.Combine(dir,Manifest))&&!File.Exists(image)&&!File.Exists(partial))
             {
+                var diagnostic=new FileInfo(Path.Combine(dir,"diagnostic-read.img"));
+                if(diagnostic.Exists&&(diagnostic.Attributes&FileAttributes.ReparsePoint)==0&&diagnostic.Length>0&&diagnostic.Length%512==0)
+                {
+                    string? modelName=Models.Supported.FirstOrDefault(x=>Path.GetFileName(dir).StartsWith(Models.DirectoryName(x)+"-",StringComparison.OrdinalIgnoreCase));
+                    rows.Add(new(dir,modelName??"—",diagnostic.LastWriteTime.ToString("yyyy-MM-dd HH:mm"),$"{diagnostic.Length/1048576.0:F1} МиБ","Диагностика • 1 проход + выборки",false,diagnostic.FullName));continue;
+                }
                 var experimental=new FileInfo(Path.Combine(dir,"experimental-read-limit-verified.img"));
                 if(!experimental.Exists||(experimental.Attributes&FileAttributes.ReparsePoint)!=0||
                     experimental.Length==0||experimental.Length%512!=0)continue;

@@ -23,7 +23,7 @@ internal sealed partial class MainWindow
     {
         var creation=Card(page,"");
         var create=CardActions(creation);
-        backupAction=Primary("Создать копию",RunSimpleRead);
+        backupAction=Primary("Создать копию",()=>RunSimpleRead(true));
         create.Controls.Add(backupAction);
         create.Controls.Add(ForModel(Make("Проверить файл дампа",AnalyzePartitionHealth)));
         create.Controls.Add(Make("Открыть папку копий",OpenAutomaticBackups));
@@ -280,7 +280,7 @@ internal sealed partial class MainWindow
         Process.Start(new ProcessStartInfo(root){UseShellExecute=true});
         SetOutcome("Папка резервных копий открыта.");return Task.CompletedTask;
     }
-    async Task CaptureUnified(RecoveryIdentity expected)
+    async Task CaptureUnified(RecoveryIdentity expected,bool fullVerification=false)
     {
         string model=SelectedModel(),root;
         if(useDefaultBackupFolder){root=AutomaticBackupRoot();Directory.CreateDirectory(root);}
@@ -295,6 +295,8 @@ internal sealed partial class MainWindow
         string temp=Path.Combine(dir,"transport-temp");
         Directory.CreateDirectory(temp);
         string journal=Path.Combine(dir,"capture.txt");
+        string capturedImage=Path.Combine(dir,"full-dump.img");
+        bool adaptive=false;
         confirmed.Checked=false;InvalidateUsb();
         try
         {
@@ -316,7 +318,7 @@ internal sealed partial class MainWindow
                 ulong all=(ulong)total*2,completed=(ulong)(phase-1)*total+done;
                 operationProgress.Style=ProgressBarStyle.Continuous;
                 operationProgress.Value=(int)(completed*100/all);
-                if(!readStopRequested)status.Text=$"Проход {phase}/2: {completed:N0} / {all:N0} сект.; осталось {all-completed:N0}";
+                if(!readStopRequested)status.Text=adaptive?(phase==1?$"Чтение NAND: {done:N0}/{total:N0}; осталось {total-done:N0} сект.":$"SHA-256 файла и контрольные LBA: {done:N0}/{total:N0}"):$"Проход {phase}/2: {completed:N0} / {all:N0} сект.; осталось {all-completed:N0}";
             }
             // Test alternate addressing only when there is already suspect read evidence,
             // on a native read-only handle. Never switch method during a capture.
@@ -332,13 +334,15 @@ internal sealed partial class MainWindow
                     captureRead=(lba,sectors)=>methods.Read(lba,sectors,1);
             }
             File.AppendAllText(journal,"Capture method: "+(selectedMethod==1?"LBA (experimental)":"IMAGE/default")+"\r\n");
-            // Both ordinary and post-repair captures now require a full map.
+            adaptive=!fullVerification&&!suspectMemory&&selectedMethod==0;
+            Append(adaptive?"Быстрое чтение: один полный проход, SHA-256 файла и контрольные LBA.\r\n":"Полная независимая перепроверка USB.\r\n");
             NativeCaptureResult result;
             string mapPath=Path.Combine(dir,"logical-read-map.csv");
             using(var stream=new FileStream(mapPath+".partial",FileMode.CreateNew,FileAccess.Write,FileShare.None))
             using(var map=new StreamWriter(stream))
             {
-                result=await NativeCapture.RunAsync(dir,initial.Capacity,session.ChunkSectors,captureRead,Check,()=>readStopRequested,Progress,s=>File.AppendAllText(journal,s+"\r\n"),map);
+                result=adaptive?await NativeCapture.RunAdaptiveAsync(dir,initial.Capacity,session.ChunkSectors,captureRead,Check,()=>readStopRequested,Progress,s=>File.AppendAllText(journal,s+"\r\n"),map):
+                    await NativeCapture.RunAsync(dir,initial.Capacity,session.ChunkSectors,captureRead,Check,()=>readStopRequested,Progress,s=>File.AppendAllText(journal,s+"\r\n"),map);
                 map.Flush();stream.Flush(true);
             }
             File.Move(mapPath+".partial",mapPath);
@@ -355,14 +359,20 @@ internal sealed partial class MainWindow
                 SetOutcome("Экспериментальный LBA-дамп сохранён; восстановление не разрешено.");
                 ShowJournal(true);return;
             }
-            BackupRecord.Create(dir,model,initial,session.Backend,result);
-            Append($"Два прохода и файл совпадают. SHA256: {result.Sha256}\r\nРазмер: {result.Bytes:N0} байт.\r\nЧтение: {result.ReadSeconds:F1} с; повторная проверка: {result.VerifySeconds:F1} с.\r\nДамп: {dir}\r\n");
+            if(result.DoubleRead)BackupRecord.Create(dir,model,initial,session.Backend,result);
+            else
+            {
+                capturedImage=Path.Combine(dir,"diagnostic-read.img");
+                File.Move(Path.Combine(dir,"full-dump.img"),capturedImage);
+                File.AppendAllText(journal,"DIAGNOSTIC ONLY; NO BACKUP MANIFEST; NO WRITE AUTHORITY\r\n");
+            }
+            Append($"{(result.DoubleRead?"Два прохода и файл совпадают.":"Один проход, SHA-256 файла и контрольные выборки совпали. Только диагностика.")} SHA256: {result.Sha256}\r\nРазмер: {result.Bytes:N0} байт.\r\nЧтение: {result.ReadSeconds:F1} с; повторная проверка: {result.VerifySeconds:F1} с.\r\nДамп: {dir}\r\n");
         }
         catch(SuspectPaddingException)
         {
             // Two complete matching reads, but rejected content: keep the original partial file.
             suspectMemory=true;stopRead.Enabled=false;
-            Append("Два прохода совпали, но обнаружен заполнитель CC. Сохраняем доступные части для диагностики.\r\n");
+            Append("Обнаружен заполнитель CC. Сохраняем доступные части для диагностики.\r\n");
             try{Append(await Task.Run(()=>DiagnosticDump.Export(Path.Combine(dir,"full-dump.img.partial"),Path.Combine(dir,"diagnostic-parts"),s=>Append(s+"\r\n")))+"\r\n");}
             catch(Exception e) when(e is IOException or InvalidDataException or UnauthorizedAccessException){Append("Диагностическое извлечение недоступно: "+e.Message+"\r\n");}
             SetOutcome("Чтение завершено, дамп непригоден для записи. Сохранён .partial.");ShowJournal(true);
@@ -382,13 +392,13 @@ internal sealed partial class MainWindow
             CleanupEmptyCaptureDirectories(temp,dir);
         }
         operationProgress.Style=ProgressBarStyle.Marquee;
-        try{Append(await Task.Run(()=>DumpExport.Split(Path.Combine(dir,"full-dump.img"),Path.Combine(dir,"blocks"),s=>Append(s+"\r\n")))+"\r\n");}
+        try{Append(await Task.Run(()=>DumpExport.Split(capturedImage,Path.Combine(dir,"blocks"),s=>Append(s+"\r\n")))+"\r\n");}
         catch(InvalidDataException e){Append("GPT не подтверждена: "+e.Message+"\r\nПолный дамп сохранён; для Parameter используйте отдельные функции.\r\n");}
         stopRead.Enabled=true;
-        try{await SavePartitionHealth(Path.Combine(dir,"full-dump.img"),model);}
+        try{await SavePartitionHealth(capturedImage,model);}
         catch(Exception e) when(e is IOException or InvalidDataException or UnauthorizedAccessException or OperationCanceledException){Append("Анализ разделов не завершён: "+e.Message+"\r\n");}
         finally{stopRead.Enabled=false;}
-        SetOutcome("Логический дамп и карта сохранены; два чтения совпали.");ShowJournal(true);
+        SetOutcome(adaptive?"Диагностический дамп сохранён: один проход и контрольные выборки.":"Логический дамп и карта сохранены; два чтения совпали.");ShowJournal(true);
         await RefreshBackupInventoryQuietly();
     }
 }

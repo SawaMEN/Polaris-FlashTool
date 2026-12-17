@@ -10,7 +10,7 @@ internal sealed partial class MainWindow
         var snapshot=await Task.Run(()=>Pvcr6001RecoveryReview.Latest(AutomaticBackupRoot()));
         if(snapshot!=null)
         {
-            var choice=MessageBox.Show(this,"Найдена сохранённая двойная копия PVCR 6001:\r\n"+snapshot.Image+
+            var choice=MessageBox.Show(this,(snapshot.DoubleRead?"Найдена сохранённая двойная копия PVCR 6001:\r\n":"Найден диагностический дамп PVCR 6001 (один проход + выборки, не копия перед записью):\r\n")+snapshot.Image+
                 "\r\nSHA256 "+snapshot.Sha256+"\r\n\r\nЭто копия нужного робота? Да — повторно проверить файл без чтения USB; Нет — снять свежую копию; Отмена — выход. Старый снимок не подтверждает текущее состояние платы.",
                 "Подготовка восстановления 6001",MessageBoxButtons.YesNoCancel,MessageBoxIcon.Question,MessageBoxDefaultButton.Button1);
             if(choice==DialogResult.Cancel)return;
@@ -23,7 +23,7 @@ internal sealed partial class MainWindow
             await RunSimpleRead();
             if(lastHealthPath==null)return;
             snapshot=Pvcr6001RecoveryReview.FromDirectory(Path.GetDirectoryName(lastHealthPath)!);
-            if(snapshot==null){SetOutcome("Нет подтверждённой двойной копии 6001. Изучите журнал.");return;}
+            if(snapshot==null){SetOutcome("Нет завершённого диагностического чтения 6001. Изучите журнал.");return;}
             freshHealth=lastHealth;
         }
         stopRead.Enabled=true;

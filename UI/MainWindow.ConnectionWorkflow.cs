@@ -404,12 +404,13 @@ internal sealed partial class MainWindow
         if(connectionReady){SetOutcome(suspectMemory?"Подключено • есть ограничения чтения":"Подключено. Выберите задачу.");await RunAutomaticDiagnostic();return;}
         if(readLimitExperiment==null)SetOutcome("Подключение не подтверждено. Проверьте журнал.");
     }
-    async Task RunWizard()
+    Task RunWizard()=>RunWizard(false);
+    async Task RunWizard(bool fullVerification)
     {
         var identity=preparedIdentity??throw new IOException("Сначала подтвердите подключение.");
         if(suspectMemory&&!Ask("Память возвращает подозрительные данные 0xCC. Полный дамп может оказаться непригодным для восстановления. Рекомендуется сначала «Проверка памяти». Продолжить экспериментальное чтение?")){SetOutcome("Чтение отменено.");return;}
-        status.Text="Создание резервной копии…";
-        await CaptureUnified(identity);
+        status.Text=fullVerification?"Создание резервной копии…":"Диагностическое чтение…";
+        await CaptureUnified(identity,fullVerification);
     }
     Task PrepareConnection()=>PrepareConnectionCore(true,null);
     async Task<ConnectionPreparation> PrepareConnectionCore(bool allowLoader,RecoveryIdentity? expected,bool modeAlreadyDetected=false,

@@ -10,7 +10,7 @@ internal static class Pvcr6001RecoveryReview
     internal const string Candidate="18F0A66C8F876D34306B9F9758181E21C0486D0F8A18F76FE3FC66D6C5CCBECB";
     internal const string ObservedHash="8AF4500E7FFC00F3EE4DEB6CCB80A18D3917DD188AD825CC5F1EE07837299976";
     internal const string ImageName="experimental-read-limit-verified.img";
-    internal sealed record Snapshot(string Image,string Sha256);
+    internal sealed record Snapshot(string Image,string Sha256,bool DoubleRead=true);
     internal static IReadOnlyList<LayoutPartition> Layout {get;}=Array.AsReadOnly(new[]{
         new LayoutPartition("uboot",0x2000,0x1000),new LayoutPartition("trust",0x3000,0x1000),
         new LayoutPartition("misc",0x4000,0x100),new LayoutPartition("boot",0x4100,0x4f00),
@@ -50,13 +50,32 @@ internal static class Pvcr6001RecoveryReview
             !lines.Contains("EXPERIMENTAL CAPTURE VERIFIED; bytes="+(Capacity*512L)+"; SHA256="+hash+"; no recovery authority"))return null;
         return hash;
     }
+    internal static string? AdaptiveJournalDigest(string[] lines)
+    {
+        if(!lines.Any(x=>x.StartsWith("EXPERIMENTAL READ ONLY; operator-selected model PVCR 6001; candidate SHA256 "+Candidate+"; source=patched 2.11.143;",StringComparison.Ordinal))||
+            !lines.Contains("BASELINE OK: two distinct low ranges; four repeatable CC ranges above boundary")||
+            !lines.Contains("CANDIDATE CAPABILITIES 330E000000000000")||
+            !lines.Contains("PROBES PASS; starting adaptive diagnostic logical read")||
+            lines.Any(x=>x.StartsWith("ADAPTIVE CAPTURE INCOMPLETE",StringComparison.Ordinal)))return null;
+        const string prefix="PASS 1 SHA256 ";
+        var hashes=lines.Where(x=>x.StartsWith(prefix,StringComparison.Ordinal)).ToArray();
+        if(hashes.Length!=1)return null;
+        string hash=hashes[0][prefix.Length..];
+        if(hash.Length!=64||!hash.All(Uri.IsHexDigit))return null;
+        if(!lines.Contains("DISK SHA256 "+hash)||!lines.Contains(NativeCapture.AdaptiveComplete+hash)||
+            !lines.Any(x=>x.StartsWith("ADAPTIVE CONTROL SECTORS ",StringComparison.Ordinal)&&x.EndsWith("; no recovery authority",StringComparison.Ordinal)&&
+                ulong.TryParse(x.Substring("ADAPTIVE CONTROL SECTORS ".Length,x.Length-"ADAPTIVE CONTROL SECTORS ".Length-"; no recovery authority".Length),out ulong count)&&count>=1920)||
+            !lines.Contains("EXPERIMENTAL DIAGNOSTIC CAPTURE; bytes="+(Capacity*512L)+"; SHA256="+hash+"; no recovery authority"))return null;
+        return hash;
+    }
     internal static Snapshot? FromDirectory(string directory)
     {
         string image=Path.Combine(directory,ImageName),journal=Path.Combine(directory,"capture.txt");
-        if(!File.Exists(image)||!File.Exists(journal)||new FileInfo(image).Length!=Capacity*512L||
-            new FileInfo(journal).Length>2*1024*1024)return null;
-        string? sha=JournalDigest(File.ReadAllLines(journal));
-        return sha==null?null:new Snapshot(image,sha);
+        if(!File.Exists(journal)||new FileInfo(journal).Length>2*1024*1024)return null;
+        var lines=File.ReadAllLines(journal);
+        if(File.Exists(image)&&new FileInfo(image).Length==Capacity*512L&&JournalDigest(lines) is string sha)return new Snapshot(image,sha);
+        image=Path.Combine(directory,"diagnostic-read.img");
+        return File.Exists(image)&&new FileInfo(image).Length==Capacity*512L&&AdaptiveJournalDigest(lines) is string fastSha?new Snapshot(image,fastSha,false):null;
     }
     internal static Snapshot? Latest(string root)
     {
@@ -109,6 +128,12 @@ internal static class Pvcr6001RecoveryReview
             JournalDigest(lines.Select(x=>x.Replace("PASS 2 SHA256 "+hash,"PASS 2 SHA256 "+new string('0',64))).ToArray())!=null||
             JournalDigest(lines.Select(x=>x.Replace("model PVCR 6001","model PVCR 5001")).ToArray())!=null)
             throw new Exception("6001 snapshot journal policy");
+        var fastLines=lines.Take(3).Concat(new[]{
+            "PROBES PASS; starting adaptive diagnostic logical read","PASS 1 SHA256 "+hash,"DISK SHA256 "+hash,
+            NativeCapture.AdaptiveComplete+hash,"ADAPTIVE CONTROL SECTORS 1920; no recovery authority",
+            "EXPERIMENTAL DIAGNOSTIC CAPTURE; bytes=486539264; SHA256="+hash+"; no recovery authority"}).ToArray();
+        if(AdaptiveJournalDigest(fastLines)!=hash||JournalDigest(fastLines)!=null||AdaptiveJournalDigest(fastLines.Take(fastLines.Length-1).ToArray())!=null)
+            throw new Exception("6001 adaptive diagnostic journal");
         var rows=Layout.Select(p=>new PartitionHealth.Row(p.Name,p.Start,p.Sectors,hash,PartitionHealth.State.Readable,"fixture","")).ToArray();
         var report=new PartitionHealth.Report("PVCR 6001",hash,"agreed",rows,false);
         if(!Matches(report)||HasDamage(report)||!Summary(report).Contains("Доказанного повреждения нет")||

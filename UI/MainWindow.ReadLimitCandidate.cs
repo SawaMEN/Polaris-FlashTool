@@ -5,7 +5,7 @@ internal sealed partial class MainWindow
     ReadLimitExperimentPolicy? readLimitExperiment;
     // Do not register this candidate as an original catalog Loader.
     Task TestReadLimitCandidate()=>RunReadLimitCandidate(null);
-    async Task RunReadLimitCandidate(ServiceInspection? service,bool probeOnly=false,bool oemExpanded=false,string? alignedDump=null,bool homeMatrix=false)
+    async Task RunReadLimitCandidate(ServiceInspection? service,bool probeOnly=false,bool oemExpanded=false,string? alignedDump=null,bool homeMatrix=false,bool fullCapture=false)
     {
         string model=SelectedModel();
         if(!ReadLimitExperimentPolicy.SupportsModel(model)||cliQuarantined||ramRepairWriteLock||donorWriteAttempted)
@@ -210,36 +210,38 @@ internal sealed partial class MainWindow
                 await Pvcr5004RepairReview.Probe(session.Read,Check,()=>readStopRequested,Log,oem:oem);
                 SetOutcome("Точечная диагностика завершена. Отправьте capture.txt; NAND не записывалась.");return;
             }
-            Log("PROBES PASS; starting two independent full logical reads");
+            bool adaptive=model=="PVCR 6001"&&!fullCapture;
+            Log(adaptive?"PROBES PASS; starting adaptive diagnostic logical read":"PROBES PASS; starting two independent full logical reads");
             void Progress(int phase,uint done,uint total)
             {
                 ulong all=(ulong)total*2,completed=(ulong)(phase-1)*total+done;
                 operationProgress.Style=ProgressBarStyle.Continuous;operationProgress.Value=(int)(completed*100/all);
-                status.Text=$"Чтение {phase}/2: {completed:N0}/{all:N0}; осталось {all-completed:N0} сект.";
+                status.Text=adaptive?(phase==1?$"Чтение NAND: {done:N0}/{total:N0}; осталось {total-done:N0} сект.":$"SHA-256 файла и контрольные LBA: {done:N0}/{total:N0}"):$"Чтение {phase}/2: {completed:N0}/{all:N0}; осталось {all-completed:N0} сект.";
             }
             NativeCaptureResult result;
             string mapPath=Path.Combine(dir,"logical-read-map.csv");
             using(var stream=new FileStream(mapPath+".partial",FileMode.CreateNew,FileAccess.Write,FileShare.None))
             using(var map=new StreamWriter(stream))
             {
-                result=await NativeCapture.RunAsync(dir,initial.Capacity,session.ChunkSectors,session.Read,Check,
-                    ()=>readStopRequested,Progress,Log,map);
+                result=adaptive?await NativeCapture.RunAdaptiveAsync(dir,initial.Capacity,session.ChunkSectors,session.Read,Check,()=>readStopRequested,Progress,Log,map):
+                    await NativeCapture.RunAsync(dir,initial.Capacity,session.ChunkSectors,session.Read,Check,()=>readStopRequested,Progress,Log,map);
                 map.Flush();stream.Flush(true);
             }
             File.Move(mapPath+".partial",mapPath);
             // No normal backup manifest: do not confer recovery/write authority.
-            File.Move(Path.Combine(dir,"full-dump.img"),Path.Combine(dir,"experimental-read-limit-verified.img"));
-            Log("EXPERIMENTAL CAPTURE VERIFIED; bytes="+result.Bytes+"; SHA256="+result.Sha256+
+            string imagePath=Path.Combine(dir,adaptive?"diagnostic-read.img":"experimental-read-limit-verified.img");
+            File.Move(Path.Combine(dir,"full-dump.img"),imagePath);
+            Log((adaptive?"EXPERIMENTAL DIAGNOSTIC CAPTURE; bytes=":"EXPERIMENTAL CAPTURE VERIFIED; bytes=")+result.Bytes+"; SHA256="+result.Sha256+
                 "; no recovery authority");
             // Optional offline derivative. A failure here never invalidates
             // the already verified full capture or authorizes another USB read.
-            SetOutcome("Полное двойное чтение подтверждено. Экспериментальный дамп сохранён.");
+            SetOutcome(adaptive?"Диагностическое чтение и контрольные выборки завершены. Запись не разрешена.":"Полное двойное чтение подтверждено. Экспериментальный дамп сохранён.");
             try
             {
-                var health=await SavePartitionHealth(Path.Combine(dir,"experimental-read-limit-verified.img"),model);
+                var health=await SavePartitionHealth(imagePath,model);
                 if(model=="PVCR 6001")
                 {
-                    var snapshot=new Pvcr6001RecoveryReview.Snapshot(Path.Combine(dir,Pvcr6001RecoveryReview.ImageName),result.Sha256);
+                    var snapshot=new Pvcr6001RecoveryReview.Snapshot(imagePath,result.Sha256,result.DoubleRead);
                     Pvcr6001RecoveryReview.Validate(snapshot,health);
                     string summary=Pvcr6001RecoveryReview.Summary(health);
                     File.WriteAllText(Path.Combine(dir,"6001-recovery-plan.txt"),summary);
