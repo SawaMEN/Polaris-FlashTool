@@ -18,6 +18,21 @@ internal static class Pvcr6001RecoveryReview
         new LayoutPartition("userdata",0x50000,0x5000),new LayoutPartition("home",0x55000,0x92fdf)});
     internal static bool Matches(PartitionHealth.Report report)=>report.Model=="PVCR 6001"&&report.Rows.Count==Layout.Count&&
         Layout.All(p=>report.Rows.Count(x=>x.Name==p.Name&&x.Lba==p.Start&&x.Sectors==p.Sectors)==1);
+    internal static bool MatchesLayout(IReadOnlyList<LayoutPartition>? parts)=>parts!=null&&parts.Count==Layout.Count&&
+        Layout.All(p=>parts.Count(x=>x.Name==p.Name&&x.Start==p.Start&&x.Sectors==p.Sectors)==1);
+    internal static bool WriteIdentity(RecoveryIdentity id)=>id.Capacity==Capacity&&
+        id.FlashId.Equals("98DC902676",StringComparison.OrdinalIgnoreCase)&&
+        id.ChipInfo.Equals("38303333FFFFFFFFFFFFFFFFFFFFFFFF",StringComparison.OrdinalIgnoreCase)&&DeviceDiagnostic.HasFullAddressing(id);
+    internal static IReadOnlyList<RecoveryPart> DonorSystemParts(PartitionHealth.Report health,DonorCatalog catalog,string directory)
+    {
+        _=Summary(health,catalog);
+        // Explicit same-model donor reinstall, not automatic damage inference.
+        // Keep personal data, GPT, trust, misc and bootloader intact.
+        return new[]{"rootfs","recovery","boot"}.Select(name=>{
+            var p=Layout.Single(x=>x.Name==name);var e=catalog.Entries.Single(x=>x.File==name+".img");
+            return new RecoveryPart(new RecoveryEntry(e.File,p.Start,p.Sectors,e.Sha256),Path.Combine(directory,e.File));
+        }).ToArray();
+    }
     internal static bool HasDamage(PartitionHealth.Report report)=>report.Rows.Any(x=>x.Status is PartitionHealth.State.KnownDamage or PartitionHealth.State.IntegrityFailed);
     internal static string? JournalDigest(string[] lines)
     {
@@ -74,11 +89,11 @@ internal static class Pvcr6001RecoveryReview
             bool system=row.Name is "boot" or "rootfs" or "recovery";
             bool damaged=row.Status is PartitionHealth.State.KnownDamage or PartitionHealth.State.IntegrityFailed;
             string action=!system?"Сохранить (загрузчик, служебные или индивидуальные данные)":
-                damaged&&!same?"Кандидат для проверки совместимости, не разрешение записи":"Сохранить; различие версии само по себе не повреждение";
+                catalog!=null?"Доступна явная переустановка донора; нужна проверка записи":damaged?"Кандидат для проверки совместимости, не разрешение записи":"Доступна переустановка донора по выбору пользователя";
             result.AppendLine($"{row.Name}: {row.Status}; SHA256 {(donor==null?"донора не проверен":same?"совпадает с донором":"отличается от донора")}; {action}");
         }
-        result.AppendLine(HasDamage(health)?"Нужна отдельная проверка источника и транспорта записи.":"Доказанного повреждения нет. Если робот загружается — штатный сервисный USB; иначе диагностика запуска/UART.");
-        result.AppendLine("Ни один раздел не выбран для автоматической записи. GPT, home, userdata, misc, uboot и trust сохраняются.");
+        result.AppendLine(HasDamage(health)?"Нужна отдельная проверка источника и транспорта записи.":"Доказанного повреждения нет, но при сбое запуска или работе с ошибкой можно запросить переустановку донорских системных разделов.");
+        result.AppendLine("Предлагается запись boot, rootfs и recovery только после явного подтверждения и проверки транспорта. GPT, home, userdata, misc, uboot и trust сохраняются.");
         return result.ToString();
     }
     internal static void SelfTest()
@@ -100,6 +115,17 @@ internal static class Pvcr6001RecoveryReview
             Matches(report with{Model="PVCR 5001"})||Matches(report with{Rows=rows.Take(7).ToArray()})||
             Matches(report with{Rows=rows.Select(r=>r.Name=="home"?r with{Sectors=r.Sectors-1}:r).ToArray()}))
             throw new Exception("6001 layout and no-damage policy");
+        var catalog=new DonorCatalog(1,"PVCR 6001","donor-unverified",false,"unknown","fixture",
+            Layout.Select(p=>new DonorEntry(p.Name+".img",(long)p.Sectors*512,p.Sectors,hash,"raw")).ToArray());
+        var parts=DonorSystemParts(report,catalog,"fixture");
+        if(!parts.Select(x=>x.Entry.File).SequenceEqual(new[]{"rootfs.img","recovery.img","boot.img"})||
+            !MatchesLayout(Layout)||MatchesLayout(Layout.Take(7).ToArray())||
+            !Summary(report,catalog).Contains("Доступна явная переустановка донора"))
+            throw new Exception("6001 donor reinstall selection");
+        var identity=new RecoveryIdentity("fixture",Capacity,"98DC902676","38303333FFFFFFFFFFFFFFFFFFFFFFFF",
+            new LoaderCapabilities(new byte[]{13,0,0,0,0,0,0,0}));
+        if(!WriteIdentity(identity)||WriteIdentity(identity with{Capabilities=new LoaderCapabilities(new byte[]{0x33,0x0e,0,0,0,0,0,0})}))
+            throw new Exception("6001 write qualification");
         Validate(new Snapshot("fixture",hash),report);
         try{Validate(new Snapshot("fixture",new string('0',64)),report);throw new Exception("mismatched hash accepted");}catch(InvalidDataException){}
     }

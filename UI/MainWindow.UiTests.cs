@@ -18,7 +18,7 @@ internal sealed partial class MainWindow
         string absent=Path.Combine(Path.GetTempPath(),"Polaris-ui-"+Guid.NewGuid().ToString("N"));
         using var window=new MainWindow(new EmbeddedTools(absent,absent,absent,absent,absent){PluginTestDirectory=absent},uiTestMode:true);
         window.VerifyConstructedUi();
-        if(window.pluginList?.Rows.Count!=2||window.pluginList.Rows.Cast<DataGridViewRow>().Any(row=>!Equals(row.Cells[2].Value,"Не скачан")))
+        if(window.pluginList?.Rows.Count!=10||window.pluginList.Rows.Cast<DataGridViewRow>().Count(row=>Equals(row.Cells[3].Value,"Можно скачать автоматически"))!=8||window.pluginList.Rows.Cast<DataGridViewRow>().Count(row=>Equals(row.Cells[3].Value,"Не опубликован • локальный импорт"))!=2)
             throw new Exception("A fresh installation must show both donor archives without requiring either one.");
         foreach(string caption in new[]{"Тест: отчёт NAND Runtime","Тест: PPB1 через WinUSB","Тест: импорт отчёта PPB1","Тест: собрать архив RockUSB","Тест: исправить 0xCC (только RAM)"})
             if(!window.buttons.Any(b=>b.Text==caption))throw new Exception("Experimental action label missing: "+caption);

@@ -7,14 +7,14 @@ internal static class DonorPlugins
 
     internal static string CacheDirectory=>Path.Combine(ReleaseAssets.UserDirectory,"plugins");
 
-    static IEnumerable<string> Candidates(EmbeddedTools assets,ReleaseAsset item)
+    internal static IEnumerable<string> Candidates(EmbeddedTools assets,ReleaseAsset item)
     {
         if(assets.PluginTestDirectory!=null)
         {
             yield return Path.Combine(assets.PluginTestDirectory,item.Name);
             yield break;
         }
-        foreach(string path in ReleaseAssets.Paths(item,AppContext.BaseDirectory,"plugins",CacheDirectory))yield return path;
+        foreach(string path in ReleaseAssets.Paths(item,AppContext.BaseDirectory,"plugins",CacheDirectory,new[]{Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile),"Downloads")}))yield return path;
     }
 
     internal static string? Find(EmbeddedTools assets,ReleaseAsset item)=>ReleaseAssets.FindVerified(item,Candidates(assets,item));
@@ -25,6 +25,6 @@ internal static class DonorPlugins
     internal static string Status(EmbeddedTools assets,string model)
     {
         if(!ReleaseAssets.Donors.TryGetValue(model,out var item))return "Нет пакета";
-        return Candidates(assets,item).Any(File.Exists)?"Найден • SHA-256 при использовании":"Не скачан";
+        return Candidates(assets,item).Any(File.Exists)?"Найден • SHA-256 при использовании":"Можно скачать автоматически";
     }
 }

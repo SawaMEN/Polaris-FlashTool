@@ -93,17 +93,19 @@ internal sealed partial class MainWindow
             "Из собственного проверенного образа. Проверка одного изменённого байта и всех обычных файлов; без записи NAND."))
             .Controls.Add(Make("Создать userdata с SSID PVCR 5001",PrepareAccessPointImage));
         Group(firmware,"Доступные образы",("Сравнить 5004 и 6001",CompareDonors));
-        var library=Card(firmware,"Плагины данных","При первом использовании скачивается нужный архив. Проверенная копия остаётся на компьютере.");
-        var list=ReadOnlyTable(100);
-        list.AccessibleName="Плагины прошивок";
-        list.Columns.Add("Model","Модель");list.Columns.Add("Size","Размер");list.Columns.Add("Archive","Состояние");
+        var library=Card(firmware,"Менеджер файлов","Доноры, сервисные IMG и Loader. Отсутствующие опубликованные файлы скачиваются по требованию.");
+        var list=ReadOnlyTable(310);
+        list.AccessibleName="Менеджер файлов прошивок";
+        list.Columns.Add("File","Файл");list.Columns.Add("Model","Модели / назначение");list.Columns.Add("Size","Размер");list.Columns.Add("Archive","Состояние");list.Columns.Add("Path","Расположение");
         pluginList=list;RefreshPluginList();
         FitTable(list,library);
         var pluginActions=CardActions(library);
-        pluginActions.Controls.Add(Make("Скачать / проверить выбранный архив",ManageSelectedPlugin));
-        pluginActions.Controls.Add(Make("Импорт ZIP",ImportSelectedPlugin));
-        pluginActions.Controls.Add(Make("Проверить или извлечь выбранный архив",InspectSelectedPlugin));
-        pluginActions.Controls.Add(Make("Папка плагинов",OpenPluginsFolder));
+        pluginActions.Controls.Add(Make("Скачать / проверить выбранный файл",ManageSelectedPlugin));
+        pluginActions.Controls.Add(Make("Импорт локального файла",ImportSelectedPlugin));
+        pluginActions.Controls.Add(Make("Проверить / извлечь файл",InspectSelectedPlugin));
+        pluginActions.Controls.Add(Make("Папка выбранного файла",OpenPluginsFolder));
+        pluginActions.Controls.Add(Make("Подготовить все доступные",ManageAllAvailableAssets));
+        pluginActions.Controls.Add(Make("Обновить список",()=>{RefreshPluginList();return Task.CompletedTask;}));
 
 
         var device=Page("Диагностика","Начните с полного отчёта. Дополнительные тесты уточняют проблемы чтения и разметки.");
