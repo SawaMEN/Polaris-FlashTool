@@ -42,30 +42,21 @@ internal static class VerifiedWrite
             for(int i=0;i<parts.Count;i++)
             {
                 var e=parts[i].Entry;var source=locks[i];
-                // Recheck the whole target range against the independently
-                // verified backup before touching this partition.
-                original.Position=(long)e.Lba*512;
-                for(uint done=0;done<e.Sectors;)
-                {
-                    uint n=Math.Min(session.ChunkSectors,e.Sectors-done);
-                    await check();byte[] live=await session.Read(checked(e.Lba+done),n);await check();
-                    byte[] saved=new byte[checked((int)n*512)];await original.ReadExactlyAsync(saved);
-                    if(!saved.AsSpan().SequenceEqual(live))throw new IOException("Текущие данные отличаются от резервной копии: "+e.File);
-                    done+=n;
-                }
-                journal("WRITE START "+e.File);started=true;
+                // One live comparison per target chunk directly before
+                // writing; do not read the entire partition a second time.
+                journal("WRITE PLAN "+e.File);
                 for(uint done=0;done<e.Sectors;)
                 {
                     uint n=Math.Min(session.ChunkSectors,e.Sectors-done);
                     byte[] block=new byte[checked((int)n*512)];await source.ReadExactlyAsync(block);
                     await check();
-                    // Check the old bytes again for this exact range before writing.
+                    // Compare the target range once just before writing.
                     original.Position=(long)(e.Lba+done)*512;
                     byte[] old=new byte[block.Length];await original.ReadExactlyAsync(old);
                     byte[] live=await session.Read(checked(e.Lba+done),n);await check();
                     if(!old.AsSpan().SequenceEqual(live))throw new IOException("Исходный диапазон изменился перед записью.");
                     journal($"RANGE START {e.File} {e.Lba+done} {n}");
-                    await session.Write(checked(e.Lba+done),block);
+                    started=true;await session.Write(checked(e.Lba+done),block);
                     await check();byte[] actual=await session.Read(checked(e.Lba+done),n);await check();
                     if(!block.AsSpan().SequenceEqual(actual))throw new IOException("Обратное чтение не совпало. Не перезагружайте устройство.");
                     done+=n;journal($"RANGE VERIFIED {e.File} {done}/{e.Sectors}");
@@ -107,7 +98,7 @@ internal static class VerifiedWrite
             var parts=new[]{new RecoveryPart(new RecoveryEntry("part.img",1,2,Hash(data)),image)};
             void Execute(Fake fake,string h)=>Run(fake,id,parts,backup,h,()=>Task.CompletedTask,_=>{},_=>{}).GetAwaiter().GetResult();
             var good=new Fake(old);Execute(good,Hash(old));
-            if(good.Writes!=2||!good.Bytes.AsSpan(512,1024).SequenceEqual(data))throw new Exception("Verified write");
+            if(good.Writes!=2||good.Reads!=6||!good.Bytes.AsSpan(512,1024).SequenceEqual(data))throw new Exception("Verified write");
             void Reject(Fake fake,string h,int expected)
             {
                 try{Execute(fake,h);}catch(IOException){if(fake.Writes!=expected)throw new Exception("Unexpected writes");return;}
@@ -122,13 +113,13 @@ internal static class VerifiedWrite
     sealed class Fake(byte[] original):IWriteTransport
     {
         public byte[] Bytes=(byte[])original.Clone();
-        public int Writes;
+        public int Writes,Reads;
         public bool Corrupt;
         public ReadBackend Backend=>ReadBackend.WinUsb;
         public string Mode=>"Loader";
         public uint ChunkSectors=>1;
         public Task<RecoveryIdentity> Identity()=>throw new NotSupportedException();
-        public Task<byte[]> Read(uint lba,uint sectors)=>Task.FromResult(Bytes.AsSpan((int)lba*512,(int)sectors*512).ToArray());
+        public Task<byte[]> Read(uint lba,uint sectors){Reads++;return Task.FromResult(Bytes.AsSpan((int)lba*512,(int)sectors*512).ToArray());}
         public Task Write(uint lba,byte[] data){Writes++;data.CopyTo(Bytes,(int)lba*512);if(Corrupt)Bytes[(int)lba*512]^=1;return Task.CompletedTask;}
         public void Dispose(){}
     }

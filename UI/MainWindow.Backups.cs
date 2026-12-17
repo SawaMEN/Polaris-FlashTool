@@ -23,7 +23,7 @@ internal sealed partial class MainWindow
     {
         var creation=Card(page,"");
         var create=CardActions(creation);
-        backupAction=Primary("Создать копию",()=>RunSimpleRead(true));
+        backupAction=Primary("Создать копию",RunSimpleRead);
         create.Controls.Add(backupAction);
         create.Controls.Add(ForModel(Make("Проверить файл дампа",AnalyzePartitionHealth)));
         create.Controls.Add(Make("Открыть папку копий",OpenAutomaticBackups));
@@ -334,14 +334,14 @@ internal sealed partial class MainWindow
                     captureRead=(lba,sectors)=>methods.Read(lba,sectors,1);
             }
             File.AppendAllText(journal,"Capture method: "+(selectedMethod==1?"LBA (experimental)":"IMAGE/default")+"\r\n");
-            adaptive=!fullVerification&&!suspectMemory&&selectedMethod==0;
+            adaptive=!fullVerification;
             Append(adaptive?"Быстрое чтение: один полный проход, SHA-256 файла и контрольные LBA.\r\n":"Полная независимая перепроверка USB.\r\n");
             NativeCaptureResult result;
             string mapPath=Path.Combine(dir,"logical-read-map.csv");
             using(var stream=new FileStream(mapPath+".partial",FileMode.CreateNew,FileAccess.Write,FileShare.None))
             using(var map=new StreamWriter(stream))
             {
-                result=adaptive?await NativeCapture.RunAdaptiveAsync(dir,initial.Capacity,session.ChunkSectors,captureRead,Check,()=>readStopRequested,Progress,s=>File.AppendAllText(journal,s+"\r\n"),map):
+                result=adaptive?await NativeCapture.RunAdaptiveAsync(dir,initial.Capacity,session.ChunkSectors,captureRead,Check,()=>readStopRequested,Progress,s=>File.AppendAllText(journal,s+"\r\n"),map,allowFullEscalation:false):
                     await NativeCapture.RunAsync(dir,initial.Capacity,session.ChunkSectors,captureRead,Check,()=>readStopRequested,Progress,s=>File.AppendAllText(journal,s+"\r\n"),map);
                 map.Flush();stream.Flush(true);
             }
@@ -354,7 +354,7 @@ internal sealed partial class MainWindow
                 File.Move(Path.Combine(dir,"full-dump.img"),diagnosticImage);
                 suspectMemory=true;
                 File.AppendAllText(journal,"EXPERIMENTAL ONLY; NO BACKUP MANIFEST; NO WRITE AUTHORITY\r\n");
-                Append("Альтернативный LBA: два полных чтения совпали; SHA256 "+result.Sha256+
+                Append("Альтернативный LBA: "+(result.DoubleRead?"два полных чтения совпали":"один проход и контрольные выборки совпали")+"; SHA256 "+result.Sha256+
                     "\r\nЭкспериментальный дамп: "+diagnosticImage+"\r\n");
                 SetOutcome("Экспериментальный LBA-дамп сохранён; восстановление не разрешено.");
                 ShowJournal(true);return;

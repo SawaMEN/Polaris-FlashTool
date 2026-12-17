@@ -55,20 +55,20 @@ internal sealed partial class MainWindow
             if(!guided&&Number(capacity.Text)!=identity.Capacity)throw new IOException("Указанная ёмкость не совпадает.");
             capacity.Text=N(identity.Capacity);
             Append(plan.Summary()+"\r\n"+identity.Summary()+"\r\n");
-            if(!Ask("Модель: "+model+"\nПлата: "+package.Manifest.Board+"\nFlash: "+package.Manifest.Flash+"\nТранспорт: "+session.Backend+"\nПроверьте физическую маркировку. Разделов: "+parts.Count+". Считать полный логический бэкап дважды?")){SetOutcome("Восстановление отменено. Запись не выполнялась.");return;}
+            if(!Ask("Модель: "+model+"\nПлата: "+package.Manifest.Board+"\nFlash: "+package.Manifest.Flash+"\nТранспорт: "+session.Backend+"\nПроверьте физическую маркировку. Разделов: "+parts.Count+". Считать полный логический бэкап один раз и сверить контрольные участки?")){SetOutcome("Восстановление отменено. Запись не выполнялась.");return;}
             long bytes=(long)identity.Capacity*512;
             if(new DriveInfo(Path.GetPathRoot(dir)!).AvailableFreeSpace<OperationLimits.CaptureSpace(bytes,false)+16L*1024*1024)throw new IOException("Недостаточно места для резервной копии.");
             void Journal(string line){using var file=new FileStream(journal,FileMode.Append,FileAccess.Write,FileShare.Read);byte[] data=System.Text.Encoding.UTF8.GetBytes(line+"\r\n");file.Write(data);file.Flush(true);}
             Journal(package.Summary()+"\r\n"+identity.Summary()+"\r\nTransport: "+session.Backend);
             async Task Check(){plan.Check(await session.Identity(),identity);}
             stopRead.Enabled=true;
-            var backup=await NativeCapture.RunAsync(dir,identity.Capacity,session.ChunkSectors,session.Read,Check,()=>readStopRequested,
-                (phase,done,total)=>ReportRead(done,total,phase==1?"секторов (бэкап 1/2)":"секторов (бэкап 2/2)"),Journal);
-            BackupRecord.Create(dir,model,identity,session.Backend,backup);
+            var backup=await NativeCapture.RunPreWriteAsync(dir,identity.Capacity,session.ChunkSectors,session.Read,Check,()=>readStopRequested,
+                (phase,done,total)=>ReportRead(done,total,phase==1?"секторов (бэкап)":"секторов (SHA-256 файла)"),Journal);
+            BackupRecord.CreatePreWrite(dir,model,identity,session.Backend,backup);
             stopRead.Enabled=false;
             if(readStopRequested)throw new OperationCanceledException();
-            Append("Полная двойная резервная копия: "+dir+"\r\nSHA256 "+backup.Sha256+"\r\n");
-            if(!Ask("Резервная копия подтверждена двумя чтениями. Начать запись "+parts.Count+" проверенных разделов? Не отключайте питание.")){SetOutcome("Запись отменена. Резервная копия сохранена.");return;}
+            Append("Полная резервная копия (1 проход + выборки): "+dir+"\r\nSHA256 "+backup.Sha256+"\r\n");
+            if(!Ask("Резервная копия сохранена за один проход, SHA-256 и контрольные выборки совпали. Перед записью проверяются целевые диапазоны. Начать запись "+parts.Count+" проверенных разделов? Не отключайте питание.")){SetOutcome("Запись отменена. Резервная копия сохранена.");return;}
             writing=true;operationProgress.Style=ProgressBarStyle.Marquee;
             await VerifiedWrite.Run(session,identity,parts,Path.Combine(dir,"full-dump.img"),backup.Sha256,Check,Journal,s=>Append(s+"\r\n"));
             Append("Запись и обратное чтение проверены. Загрузка не проверена. Автоматического reboot нет.\r\n");

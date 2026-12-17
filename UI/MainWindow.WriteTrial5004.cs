@@ -286,13 +286,14 @@ internal sealed partial class MainWindow
             await Gpt();
             if(full)
             {
-                Progress(2,"Двойная резервная копия");
+                Progress(2,"Резервная копия за один проход");
                 string backupDir=Path.Combine(dir,"before-write");Directory.CreateDirectory(backupDir);
                 using(var map=new StreamWriter(Path.Combine(backupDir,"logical-read-map.csv")))
                 {
-                    var backupResult=await NativeCapture.RunAsync(backupDir,identity.Capacity,session.ChunkSectors,Read,Check,
-                        ()=>readStopRequested,(phase,done,total)=>ReportRead((uint)((ulong)(phase-1)*total+done),total*2,"секторов резервной копии"),Log,map);
-                    Log("EMERGENCY FRESH BACKUP VERIFIED "+backupResult.Sha256);
+                    var backupResult=await NativeCapture.RunPreWriteAsync(backupDir,identity.Capacity,session.ChunkSectors,Read,Check,
+                        ()=>readStopRequested,(phase,done,total)=>ReportRead(done,total,phase==1?"секторов резервной копии":"секторов (SHA-256 файла)"),Log,map);
+                    BackupRecord.CreatePreWrite(backupDir,"PVCR 5004",identity,session.Backend,backupResult);
+                    Log("EMERGENCY FRESH BACKUP SINGLE PASS "+backupResult.Sha256);
                 }
                 using var reference=File.OpenRead(referencePath!);
                 using var backup=File.OpenRead(Path.Combine(backupDir,"full-dump.img"));
@@ -315,11 +316,11 @@ internal sealed partial class MainWindow
                 Log($"EMERGENCY PLAN VERIFIED {groups}; {plan.Count} commands; {sectors} sectors");
                 if(!ConfirmNandWrite(forceReadback?"Принудительная запись PVCR 5004":"Запись PVCR 5004",
                     $"Разделы: {groups}. Всего {sectors*512.0/1048576:F2} МиБ, {plan.Count} команд.\r\n\r\n"+
-                    "Двойная копия текущего состояния сохранена. Возможна потеря загрузки или доступа к NAND.\r\n"+
+                    "Копия текущего состояния сохранена за один проход с контрольными выборками. Возможна потеря загрузки или доступа к NAND.\r\n"+
                     (restoreUserdata?"Настройки из userdata будут возвращены к ранней копии.\r\n":"")+
                     (forceReadback?"При несовпадении данных мастер продолжит запись после повторной сверки GPT. Итоговое чтение покажет все найденные расхождения.\r\n":"")+
                     "Оставьте питание и USB подключёнными до завершения."))
-                {SetOutcome("Запись отменена. Двойная копия сохранена.");return;}
+                {SetOutcome("Запись отменена. Резервная копия сохранена.");return;}
                 int written=0;
                 bool continueOnMismatch=forceReadback;
                 Progress(3,"Запись выбранных разделов");
@@ -329,7 +330,8 @@ internal sealed partial class MainWindow
                     string path=Pvcr5004FullRepair.PathFor(offline,window);
                     using var file=File.OpenRead(path);
                     Need(file.Length==window.Sectors*512L&&Convert.ToHexString(await SHA256.HashDataAsync(file))==window.ReplacementSha256,"Файл записи изменился.");
-                    Stop();Log($"TRIAL WRITE START {window.Partition} LBA 0x{window.Lba:X} sectors {window.Sectors}; SHA256 {window.ReplacementSha256}");
+                    Need(DeviceDiagnostic.Digest(await Read(window.Lba,window.Sectors))==window.OriginalSha256,"Целевой диапазон отличается от свежей копии. Запись остановлена.");
+                    await Check();Stop();Log($"TRIAL WRITE START {window.Partition} LBA 0x{window.Lba:X} sectors {window.Sectors}; SHA256 {window.ReplacementSha256}");
                     started=true;donorWriteAttempted=true;
                     writeTrial5004.Arm(syntax,window,path);
                     await Run(Target(writeTrial5004.WriteArgs(syntax,window,path)));

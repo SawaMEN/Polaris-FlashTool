@@ -3,7 +3,7 @@ namespace PolarisFlashTool;
 
 // A deliberately separate emergency mode for the exact researched 5004.
 // The source must be the original own-board backup with both validated fixes.
-// A fresh double-read backup is mandatory; no partition table/IDB write.
+// A fresh single-pass backup with sampled verification and live target checks is mandatory; no partition table/IDB write.
 internal static class Pvcr5004FullRepair
 {
     internal sealed record Group(string Name,uint Lba,uint Sectors);

@@ -48,17 +48,20 @@ internal sealed partial class MainWindow
             await Task.Run(()=>DonorArchive.Verify(zip,catalog,null,s=>{if(readStopRequested)throw new OperationCanceledException();Append(s+"\r\n");}));
             plan=Pvcr6001RecoveryReview.Summary(health,catalog);
             File.WriteAllText(path,plan);Append(plan+"\r\nПлан: "+path+"\r\n");
-            await Try6001DonorWrite(health,catalog,zip);
+            await Try6001DonorWrite(health,catalog,zip,snapshot.Image);
             ShowJournal(true);
         }
         finally{stopRead.Enabled=false;}
     }
 
-    async Task Try6001DonorWrite(PartitionHealth.Report health,DonorCatalog catalog,string zip)
+    async Task Try6001DonorWrite(PartitionHealth.Report health,DonorCatalog catalog,string zip,string snapshotImage)
     {
         if(SimpleSessionLocked)
         {
             SetOutcome("Донор готов. Запись недоступна в текущем сеансе чтения.");
+            if(ramRepairWriteLock&&readLimitExperiment!=null&&!cliQuarantined&&!donorWriteAttempted&&writeTrial5004==null&&
+                Ask("Модифицированный RAM Loader уже загружен. Проверить доступ WinUSB без повторной загрузки и без записи NAND?"))
+                await Probe6001ResidentReadOnly(snapshotImage,health.DumpSha256);
             if(Ask("Донор проверен и сохранён. После экспериментального Loader запись запрещена до холодного переподключения и нового запуска. Робот запускается? Подготовить штатную сервисную USB-флешку сейчас?"))
                 await PrepareServiceFirmwareForSelection();
             return;
@@ -79,6 +82,12 @@ internal sealed partial class MainWindow
             RequireSimpleSession();
             await WaitSimpleConnection();
             await PrepareDeviceAutomatically();
+            if(CanPrepare6001ReadLimit())
+            {
+                Log("6001 STORAGE READ LIMIT: using qualified RAM-only diagnostic instead of retrying the original loader");
+                await RunReadLimitCandidate(null,qualify6001:true);
+                throw new IOException("Проверка модифицированного Loader завершена или отменена. Доступ на запись этим кандидатом не доказан; команда записи не выполнялась.");
+            }
             if(suspectMemory||ramRepairWriteLock||!connectionReady||preparedIdentity==null||
                 !CliBootState.CanWrite(usbMode,cliUsbPlugCandidate)||!Pvcr6001RecoveryReview.WriteIdentity(preparedIdentity))
                 throw new IOException("Не подтверждён рабочий Loader с полным доступом на запись. Результат RAM-чтения не разрешает запись.");
@@ -109,19 +118,20 @@ internal sealed partial class MainWindow
             var gpt=await PartitionLayout.AssessGpt(identity.Capacity,Twice);
             if(gpt.State!=GptState.Agreed||!Pvcr6001RecoveryReview.MatchesLayout(gpt.DiagnosticPartitions))
                 throw new IOException("Обе GPT и восемь диапазонов PVCR 6001 должны совпадать.");
-            if(!Ask("Проверьте маркировку платы PVCR 6001. Донорский комплект не является заводским полным дампом. Будут переустановлены rootfs, recovery, boot (3 раздела). Индивидуальные данные, GPT, uboot, trust и misc сохраняются. Снять свежую двойную резервную копию перед записью?"))return;
+            if(!Ask("Проверьте маркировку платы PVCR 6001. Донорский комплект не является заводским полным дампом. Будут переустановлены rootfs, recovery, boot (3 раздела). Индивидуальные данные, GPT, uboot, trust и misc сохраняются. Снять свежую резервную копию за один проход с контрольными выборками?"))return;
             long bytes=(long)identity.Capacity*512;
             if(new DriveInfo(Path.GetPathRoot(dir)!).AvailableFreeSpace<OperationLimits.CaptureSpace(bytes,false)+catalog.Entries.Sum(e=>e.Bytes)+16L*1024*1024)
-                throw new IOException("Недостаточно места для двойной копии и донорских разделов.");
+                throw new IOException("Недостаточно места для резервной копии и донорских разделов.");
             Log("PVCR 6001 SAME-MODEL DONOR; "+identity.Summary());
             await Task.Run(()=>DonorArchive.Verify(zip,catalog,images,s=>{if(readStopRequested)throw new OperationCanceledException();Append(s+"\r\n");}));
             var parts=Pvcr6001RecoveryReview.DonorSystemParts(health,catalog,images);
             stopRead.Enabled=true;
-            var backup=await NativeCapture.RunAsync(dir,identity.Capacity,session.ChunkSectors,session.Read,Check,()=>readStopRequested,
-                (phase,done,total)=>ReportRead(done,total,phase==1?"секторов (бэкап 1/2)":"секторов (бэкап 2/2)"),Log);
+            var backup=await NativeCapture.RunPreWriteAsync(dir,identity.Capacity,session.ChunkSectors,session.Read,Check,()=>readStopRequested,
+                (phase,done,total)=>ReportRead(done,total,phase==1?"секторов (бэкап)":"секторов (SHA-256 файла)"),Log);
+            BackupRecord.CreatePreWrite(dir,"PVCR 6001",identity,session.Backend,backup);
             stopRead.Enabled=false;
             if(readStopRequested)throw new OperationCanceledException();
-            if(!ConfirmNandWrite("Переустановка PVCR 6001","Донор проверен. Двойная резервная копия: "+dir+"\r\nSHA256 "+backup.Sha256+
+            if(!ConfirmNandWrite("Переустановка PVCR 6001","Донор проверен. Резервная копия за один проход: "+dir+"\r\nSHA256 "+backup.Sha256+
                 "\r\nЗаписать rootfs, recovery и boot с проверкой чтением? Не отключайте питание. Совместимость с физической ревизией и успешный запуск не гарантированы."))return;
             donorWriteAttempted=true;writing=true;operationProgress.Style=ProgressBarStyle.Marquee;
             await VerifiedWrite.Run(session,identity,parts,Path.Combine(dir,"full-dump.img"),backup.Sha256,Check,Log,s=>Append(s+"\r\n"));
@@ -145,4 +155,85 @@ internal sealed partial class MainWindow
         if(fallback&&Ask("Прямой доступ на запись не подтверждён. Робот, который запускается, можно попытаться восстановить через штатный сервисный IMG. Подготовить USB-флешку?"))
             await PrepareServiceFirmwareForSelection();
     }
+    // The modified Loader remains a read-only candidate. A change of Windows
+    // driver is not evidence that the underlying firmware implements writes.
+    async Task Probe6001NativeReadOnly(RecoveryIdentity cli,WindowsUsbDevice original,uint[] addresses,IReadOnlyList<byte[]> expected,Action<string> log)
+    {
+        if(!ramRepairWriteLock||readLimitExperiment==null||addresses.Length!=expected.Count)
+            throw new IOException("Нужен подтверждённый сеанс RAM-диагностики 6001.");
+        log("6001 CLI write capabilities: "+Convert.ToHexString(cli.Capabilities.Raw)+"; full addressing="+DeviceDiagnostic.HasFullAddressing(cli));
+        if(!Ask("Проверить этот же работающий RAM Loader через WinUSB (только чтение)? Windows может запросить установку драйвера. Запись и новый RAM Loader не выполняются."))return;
+        foreach(string driver in new[]{"WinUSB","libusb0"})
+        {
+            if(driver!="WinUSB"&&!Ask("WinUSB не подтвердил чтение. Попробовать libusb только для чтения?"))break;
+            try
+            {
+                var before=await Task.Run(WindowsUsbInventory.ScanFast);
+                if(before.Count!=1||!before[0].Instance.Equals(original.Instance,StringComparison.OrdinalIgnoreCase))
+                    throw new IOException("PnP-узел изменился.");
+                var nodes=await ChangeUsbDriver(before,driver);
+                if(!nodes[0].Instance.Equals(original.Instance,StringComparison.OrdinalIgnoreCase))
+                    throw new IOException("PnP-узел изменился при смене драйвера.");
+                var backend=ReadTransportSelector.Select(nodes);
+                using IReadTransport native=await Task.Run(()=>new WinUsbReadTransport(nodes[0],()=>readStopRequested,
+                    allowWrite:false,libusbPath:backend==ReadBackend.LibUsb?LibUsbPath:""));
+                var identity=await native.Identity();
+                if(!DeviceDiagnostic.SameAfterDriverRebind(cli,identity,original.Instance,nodes[0].Instance))
+                    throw new IOException("FlashID, ChipInfo, Capability или ёмкость после смены драйвера изменились.");
+                log("6001 NATIVE "+backend+" "+identity.Summary());
+                for(int i=0;i<addresses.Length;i++)
+                {
+                    if(readStopRequested)throw new OperationCanceledException();
+                    var actual=await native.Read(addresses[i],64);
+                    if(!actual.AsSpan().SequenceEqual(expected[i])||ReadComparison.CcSectors(actual)>0)
+                        throw new IOException("Нативная выборка отличается на LBA "+addresses[i]+".");
+                    log("6001 NATIVE READ MATCH "+backend+" LBA "+addresses[i]+" SHA256 "+DeviceDiagnostic.Digest(actual));
+                }
+                if(!DeviceDiagnostic.Same(identity,await native.Identity()))throw new IOException("Нативная цель изменилась.");
+                log("6001 NATIVE READ PROBE COMPLETE; full addressing="+DeviceDiagnostic.HasFullAddressing(identity)+"; WRITE NOT TESTED OR AUTHORIZED");
+                break;
+            }
+            catch(Exception e) when(e is IOException or InvalidDataException or UnauthorizedAccessException or System.ComponentModel.Win32Exception)
+            {log("6001 NATIVE READ PROBE FAILED "+driver+": "+e.Message+"; NO WRITE");}
+        }
+        InvalidateUsb();confirmed.Checked=false;
+    }
+
+    async Task Probe6001ResidentReadOnly(string image,string expectedHash)
+    {
+        string dest=AutomaticReportPath("6001-native-qualification",".txt");
+        void Log(string line){File.AppendAllText(dest,line+"\r\n");Append(line+"\r\n");}
+        try
+        {
+            var nodes=await Task.Run(WindowsUsbInventory.ScanFast);
+            if(nodes.Count!=1||ReadTransportSelector.Select(nodes)!=ReadBackend.RockchipCli)
+            {Log("6001 resident qualification requires the existing Rockusb session; no loader reload.");return;}
+            using var source=new FileStream(image,FileMode.Open,FileAccess.Read,FileShare.Read);
+            if(source.Length!=Pvcr6001RecoveryReview.Capacity*512L||
+                !Convert.ToHexString(await System.Security.Cryptography.SHA256.HashDataAsync(source)).Equals(expectedHash,StringComparison.OrdinalIgnoreCase))
+                throw new IOException("Сохранённый диагностический дамп изменился.");
+            uint[] addresses=[0,8192,65536,0x49000,0x55000,950208];
+            var samples=new List<byte[]>();RecoveryIdentity identity;
+            string temp=Path.Combine(AutomaticBackupRoot(),"PVCR-6001-resident-probe-"+Guid.NewGuid().ToString("N"));Directory.CreateDirectory(temp);
+            using(var session=await OpenReadTransport(temp,ReadBackend.RockchipCli))
+            {
+                identity=await session.Identity();
+                if(!CliBootState.DonorIdentity(LoaderCatalog.ForumCandidate,identity))throw new IOException("Профиль 6001 не подтверждён.");
+                foreach(uint address in addresses)
+                {
+                    source.Position=address*512L;byte[] expected=new byte[32768];await source.ReadExactlyAsync(expected);
+                    var actual=await session.Read(address,64);
+                    if(!actual.AsSpan().SequenceEqual(expected)||ReadComparison.CcSectors(actual)>0)
+                        throw new IOException("Работающий Loader не совпал с дампом на LBA "+address+".");
+                    samples.Add(actual);
+                }
+                if(!DeviceDiagnostic.Same(identity,await session.Identity()))throw new IOException("USB-цель изменилась.");
+            }
+            await Probe6001NativeReadOnly(identity,nodes[0],addresses,samples,Log);
+        }
+        catch(Exception e) when(e is IOException or InvalidDataException or UnauthorizedAccessException)
+        {Log("6001 RESIDENT PROBE STOPPED; "+e.Message+"; NO WRITE");}
+        finally{Append("Отчёт проверки: "+dest+"\r\n");}
+    }
+
 }

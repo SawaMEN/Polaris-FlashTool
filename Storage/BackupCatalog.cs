@@ -8,6 +8,7 @@ internal sealed record BackupListEntry(string Directory,string Model,string Crea
 internal sealed record BackupRecord(int Schema,string Model,DateTimeOffset CreatedUtc,string Transport,uint CapacitySectors,string FlashId,string ChipInfo,string Capability,string Sha256)
 {
     public const string Manifest="backup-info.json";
+    internal const string SinglePassManifest="prewrite-single-pass.json";
     static readonly JsonSerializerOptions Json=new(){WriteIndented=true,PropertyNameCaseInsensitive=true};
     static bool Hex(string? s,int n)=>s!=null&&s.Length==n&&Regex.IsMatch(s,@"\A[0-9a-fA-F]+\z");
     public void Validate()
@@ -19,19 +20,29 @@ internal sealed record BackupRecord(int Schema,string Model,DateTimeOffset Creat
     internal static BackupRecord Create(string dir,string model,RecoveryIdentity id,ReadBackend backend,NativeCaptureResult result)
     {
         if(!result.DoubleRead)throw new IOException("Диагностический дамп с выборочной проверкой не является двойной резервной копией.");
+        return CreateMetadata(dir,model,id,backend,result,Manifest);
+    }
+    internal static BackupRecord CreatePreWrite(string dir,string model,RecoveryIdentity id,ReadBackend backend,NativeCaptureResult result)
+    {
+        if(result.DoubleRead)throw new IOException("Ожидается резервная копия за один проход.");
+        return CreateMetadata(dir,model,id,backend,result,SinglePassManifest);
+    }
+    static BackupRecord CreateMetadata(string dir,string model,RecoveryIdentity id,ReadBackend backend,NativeCaptureResult result,string manifest)
+    {
         var record=new BackupRecord(1,model,DateTimeOffset.UtcNow,backend.ToString(),id.Capacity,id.FlashId,id.ChipInfo,Convert.ToHexString(id.Capabilities.Raw),result.Sha256);
         record.Validate();
         if(result.Bytes!=(long)id.Capacity*512||new FileInfo(Path.Combine(dir,"full-dump.img")).Length!=result.Bytes)throw new IOException("Размер дампа не совпадает.");
-        string dest=Path.Combine(dir,Manifest);
+        string dest=Path.Combine(dir,manifest);
         using(var output=new FileStream(dest+".partial",FileMode.CreateNew,FileAccess.Write,FileShare.None))
         {
             JsonSerializer.Serialize(output,record,Json);output.Flush(true);
         }
         File.Move(dest+".partial",dest);return record;
     }
-    public static BackupRecord Open(string dir)
+    public static BackupRecord Open(string dir)=>OpenMetadata(dir,Manifest);
+    static BackupRecord OpenMetadata(string dir,string manifest)
     {
-        string path=Path.Combine(dir,Manifest);
+        string path=Path.Combine(dir,manifest);
         if((File.GetAttributes(dir)&FileAttributes.ReparsePoint)!=0||(File.GetAttributes(path)&FileAttributes.ReparsePoint)!=0||
             new FileInfo(path).Length>16384)throw new IOException("Неверный файл метаданных.");
         var record=JsonSerializer.Deserialize<BackupRecord>(File.ReadAllText(path),Json)??throw new InvalidDataException("Пустой каталог.");
@@ -75,12 +86,13 @@ internal sealed record BackupRecord(int Schema,string Model,DateTimeOffset Creat
             }
             try
             {
-                var record=Open(dir);
+                bool single=File.Exists(Path.Combine(dir,SinglePassManifest))&&!File.Exists(Path.Combine(dir,Manifest));
+                var record=single?OpenMetadata(dir,SinglePassManifest):Open(dir);
                 if(!File.Exists(image)||(File.GetAttributes(image)&FileAttributes.ReparsePoint)!=0||
                     new FileInfo(image).Length!=(long)record.CapacitySectors*512)
                     throw new IOException("Размер или файл не подтверждён.");
                 rows.Add(new(dir,record.Model,record.CreatedUtc.ToLocalTime().ToString("yyyy-MM-dd HH:mm"),
-                    $"{record.CapacitySectors/2048.0:F1} МиБ","SHA-256 не проверен",true,image));
+                    $"{record.CapacitySectors/2048.0:F1} МиБ",single?"Резервная копия перед записью • 1 проход":"SHA-256 не проверен",!single,image));
             }
             catch(Exception e) when(e is IOException or InvalidDataException or UnauthorizedAccessException or System.Text.Json.JsonException)
             {
@@ -162,6 +174,10 @@ internal sealed record BackupRecord(int Schema,string Model,DateTimeOffset Creat
                 Scan(Path.Combine(root,"absent")).Count!=0)throw new Exception("Backup inventory");
             var r=Open(a);r.Verify(a).GetAwaiter().GetResult();
             if(!r.Matches(id,"PVCR 5003")||r.Matches(id,"PVCR 5004")||!Compare(a,b).GetAwaiter().GetResult().Contains("изменённых секторов: 1"))throw new Exception("Backup catalog");
+            string once=Path.Combine(root,"once");Directory.CreateDirectory(once);File.WriteAllBytes(Path.Combine(once,"full-dump.img"),first);
+            CreatePreWrite(once,"PVCR 5003",id,ReadBackend.WinUsb,new NativeCaptureResult(Convert.ToHexString(SHA256.HashData(first)),first.Length,0,0,false));
+            if(File.Exists(Path.Combine(once,Manifest))||!File.Exists(Path.Combine(once,SinglePassManifest))||Scan(root).Single(x=>x.Directory==once).HasMetadata)
+                throw new Exception("Single-pass pre-write backup must not become a double-read recovery source");
             File.WriteAllBytes(Path.Combine(a,"full-dump.img"),second);
             bool rejected=false;try{r.Verify(a).GetAwaiter().GetResult();}catch(IOException){rejected=true;}
             if(!rejected)throw new Exception("Changed backup accepted");

@@ -5,7 +5,7 @@ internal sealed partial class MainWindow
     ReadLimitExperimentPolicy? readLimitExperiment;
     // Do not register this candidate as an original catalog Loader.
     Task TestReadLimitCandidate()=>RunReadLimitCandidate(null);
-    async Task RunReadLimitCandidate(ServiceInspection? service,bool probeOnly=false,bool oemExpanded=false,string? alignedDump=null,bool homeMatrix=false,bool fullCapture=false)
+    async Task RunReadLimitCandidate(ServiceInspection? service,bool probeOnly=false,bool oemExpanded=false,string? alignedDump=null,bool homeMatrix=false,bool fullCapture=false,bool qualify6001=false)
     {
         string model=SelectedModel();
         if(!ReadLimitExperimentPolicy.SupportsModel(model)||cliQuarantined||ramRepairWriteLock||donorWriteAttempted)
@@ -18,6 +18,7 @@ internal sealed partial class MainWindow
         if(homeMatrix&&!aligned)throw new IOException("Home matrix requires an exact local dump.");
         if(aligned&&(!oemExpanded||!oem||!probeOnly||model!="PVCR 5004"))throw new IOException("Invalid aligned preflight mode.");
         if(oemExpanded&&(!oem||!probeOnly||model!="PVCR 5004"))throw new IOException("OEM candidate only for bounded 5004 read.");
+        if(qualify6001&&(model!="PVCR 6001"||oem||probeOnly||fullCapture))throw new IOException("Некорректный режим проверки восстановления 6001.");
         if(probeOnly&&model!="PVCR 5004")throw new IOException("Точечная проверка только для исследованного 5004.");
         if(oem&&(model!="PVCR 5004"||service!.Package.Version!=ServiceFirmware.P34))
             throw new IOException("OEM эксперимент ограничен PVCR 5004 и точным пакетом 03.19.0020.0807.");
@@ -33,9 +34,9 @@ internal sealed partial class MainWindow
         if(nodes.Count!=1||ReadTransportSelector.Select(nodes)!=ReadBackend.RockchipCli)
             throw new IOException("Для этого эксперимента сначала подключите выбранную модель через Rockusb и оригинальный 2.11.143.");
         string root=AutomaticBackupRoot();Directory.CreateDirectory(root);
-        if(!probeOnly&&new DriveInfo(Path.GetPathRoot(root)!).AvailableFreeSpace<OperationLimits.CaptureSpace(950272L*512,false))
+        if(!probeOnly&&!qualify6001&&new DriveInfo(Path.GetPathRoot(root)!).AvailableFreeSpace<OperationLimits.CaptureSpace(950272L*512,false))
             throw new IOException("Недостаточно места для двойного чтения.");
-        if(!Ask((homeMatrix?"Проверить расхождение home по матрице чтения без записи? Подключён именно тот PVCR 5004? ":aligned?"Подготовить офлайн-симуляцию и проверить два выровненных диапазона, четыре соседних блока и обе GPT без записи? Подключён именно тот PVCR 5004? ":probeOnly?"Точечная проверка трёх подозрительных диапазонов без полного чтения. Подключён именно тот PVCR 5004, с которого получен ранее сохранённый дамп? ":"")+"Проверить "+(oemExpanded?"OEM MiniLoaderAll.bin 2024 с расширенным лимитом":oem?"заводской MiniLoaderAll.bin 2024":"экспериментальный Loader 2.11.143 с изменённым лимитом чтения")+" на "+model+"? "+
+        if(!Ask((qualify6001?"Проверить модифицированный Loader для восстановления PVCR 6001 без нового полного чтения и без записи? ":homeMatrix?"Проверить расхождение home по матрице чтения без записи? Подключён именно тот PVCR 5004? ":aligned?"Подготовить офлайн-симуляцию и проверить два выровненных диапазона, четыре соседних блока и обе GPT без записи? Подключён именно тот PVCR 5004? ":probeOnly?"Точечная проверка трёх подозрительных диапазонов без полного чтения. Подключён именно тот PVCR 5004, с которого получен ранее сохранённый дамп? ":"")+"Проверить "+(oemExpanded?"OEM MiniLoaderAll.bin 2024 с расширенным лимитом":oem?"заводской MiniLoaderAll.bin 2024":"экспериментальный Loader 2.11.143 с изменённым лимитом чтения")+" на "+model+"? "+
             "Сначала проверим текущие данные, затем потребуется холодный MaskROM. "+
             "Программа передаст Loader только в RAM, не будет записывать NAND и не будет перезагружать робот. "+
             (oemExpanded?"Изменённый OEM Loader подтвердил чтение home на исследованном 5004; новый сеанс проверяется заново. ":oem?"Исходный OEM Loader проверяется без изменений. ":"Для модифицированного 2.11.143 получено подтверждение двойного чтения PVCR 5004; новый сеанс проверяется заново. ")+"Продолжить?"))return;
@@ -210,6 +211,25 @@ internal sealed partial class MainWindow
                 await Pvcr5004RepairReview.Probe(session.Read,Check,()=>readStopRequested,Log,oem:oem);
                 SetOutcome("Точечная диагностика завершена. Отправьте capture.txt; NAND не записывалась.");return;
             }
+            if(qualify6001)
+            {
+                async Task<byte[]> Twice(uint lba,uint n)
+                {
+                    await Check();var a=await session.Read(lba,n);var b=await session.Read(lba,n);await Check();
+                    if(a.Length!=(long)n*512||!a.AsSpan().SequenceEqual(b)||ReadComparison.CcSectors(a)>0)
+                        throw new IOException("GPT после RAM Loader не подтверждена.");
+                    return a;
+                }
+                var gpt=await PartitionLayout.AssessGpt(initial.Capacity,Twice);
+                if(gpt.State!=GptState.Agreed||!Pvcr6001RecoveryReview.MatchesLayout(gpt.DiagnosticPartitions))
+                    throw new IOException("Разметка PVCR 6001 после RAM Loader не подтверждена.");
+                Log("6001 PATCHED LOADER: high LBA and both GPT verified; write flags "+DeviceDiagnostic.HasFullAddressing(initial)+"; NO WRITE AUTHORITY");
+                var addresses=lowAddresses.Concat(highAddresses).ToArray();
+                session.Dispose();
+                await Probe6001NativeReadOnly(initial,after[0],addresses,samples,Log);
+                SetOutcome("Проверка модифицированного Loader завершена; NAND не записывалась.");
+                return;
+            }
             bool adaptive=model=="PVCR 6001"&&!fullCapture;
             Log(adaptive?"PROBES PASS; starting adaptive diagnostic logical read":"PROBES PASS; starting two independent full logical reads");
             void Progress(int phase,uint done,uint total)
@@ -223,7 +243,7 @@ internal sealed partial class MainWindow
             using(var stream=new FileStream(mapPath+".partial",FileMode.CreateNew,FileAccess.Write,FileShare.None))
             using(var map=new StreamWriter(stream))
             {
-                result=adaptive?await NativeCapture.RunAdaptiveAsync(dir,initial.Capacity,session.ChunkSectors,session.Read,Check,()=>readStopRequested,Progress,Log,map):
+                result=adaptive?await NativeCapture.RunAdaptiveAsync(dir,initial.Capacity,session.ChunkSectors,session.Read,Check,()=>readStopRequested,Progress,Log,map,allowFullEscalation:false):
                     await NativeCapture.RunAsync(dir,initial.Capacity,session.ChunkSectors,session.Read,Check,()=>readStopRequested,Progress,Log,map);
                 map.Flush();stream.Flush(true);
             }

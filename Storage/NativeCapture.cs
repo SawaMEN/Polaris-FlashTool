@@ -148,7 +148,7 @@ internal static class NativeCapture
     // disjoint control windows. It must not be used as a pre-write rollback copy.
     internal const string AdaptiveComplete="ADAPTIVE CAPTURE COMPLETE; one full USB pass plus control windows and disk SHA256 match ";
     internal static async Task<NativeCaptureResult> RunAdaptiveAsync(string directory,uint capacity,uint chunk,Func<uint,uint,Task<byte[]>> read,
-        Func<Task> checkIdentity,Func<bool> cancelled,Action<int,uint,uint> progress,Action<string> journal,TextWriter? verificationMap=null)
+        Func<Task> checkIdentity,Func<bool> cancelled,Action<int,uint,uint> progress,Action<string> journal,TextWriter? verificationMap=null,bool allowFullEscalation=true)
     {
         if(capacity==0||chunk==0||chunk>Checkpoint||Checkpoint%chunk!=0)throw new IOException("Неизвестная ёмкость или размер диапазона.");
         long total=(long)capacity*512;
@@ -178,7 +178,13 @@ internal static class NativeCapture
                     uint n=Math.Min(chunk,capacity-done);var data=await Read(done,n);
                     await output.WriteAsync(data);hash.AppendData(data);
                     uint cc=ReadComparison.CcSectors(data);ccSectors+=cc;
-                    if(cc!=0&&suspect.Count<64)suspect.Add((done,n));
+                    if(cc!=0&&suspect.Count<64)
+                    {
+                        // Bound a suspect recheck to a small window, not a second bulk chunk.
+                        for(uint offset=0;offset<n;offset++)
+                            if(data.AsSpan(checked((int)offset*512),512).IndexOfAnyExcept((byte)0xcc)<0)
+                            {suspect.Add((done+offset,Math.Min(64u,n-offset)));break;}
+                    }
                     if(verificationMap!=null)verificationMap.WriteLine($"{done},{n},{(cc>0?"padding_cc_suspect":"single_read")},{DeviceDiagnostic.Digest(data)},,{cc}");
                     done+=n;
                     if(done%Checkpoint==0||done==capacity)
@@ -248,6 +254,7 @@ internal static class NativeCapture
                 foreach(var item in windows)informative|=await Compare(item.Key,item.Value,"sample_match");
                 if(!informative)
                 {
+                    if(!allowFullEscalation)throw new IOException("Все контрольные окна однородны; одно чтение не подтверждено. Запись запрещена.");
                     journal("ADAPTIVE ESCALATION; all control windows uniform; verifying complete USB image");
                     for(uint address=0;address<capacity;)
                     {
@@ -273,6 +280,12 @@ internal static class NativeCapture
             throw;
         }
     }
+
+    // A single full USB read before any NAND write. Target ranges are
+    // independently compared with this file immediately before writing.
+    internal static Task<NativeCaptureResult> RunPreWriteAsync(string directory,uint capacity,uint chunk,Func<uint,uint,Task<byte[]>> read,
+        Func<Task> checkIdentity,Func<bool> cancelled,Action<int,uint,uint> progress,Action<string> journal,TextWriter? verificationMap=null)
+        =>RunAdaptiveAsync(directory,capacity,chunk,read,checkIdentity,cancelled,progress,journal,verificationMap,allowFullEscalation:false);
 
     public static void SelfTest()
     {
@@ -358,6 +371,15 @@ internal static class NativeCapture
                     ()=>Task.CompletedTask,()=>false,NoProgress,log.WriteLine).GetAwaiter().GetResult();
                 if(uniformSectors<258||!log.ToString().Contains("ADAPTIVE ESCALATION"))throw new Exception("Uniform adaptive capture must escalate");
             }
+            string prewrite=Dir("prewrite-uniform");uint prewriteSectors=0;bool prewriteRejected=false;
+            try
+            {
+                RunPreWriteAsync(prewrite,129,128,(a,n)=>{prewriteSectors+=n;return Task.FromResult(new byte[n*512]);},
+                    ()=>Task.CompletedTask,()=>false,NoProgress,NoJournal).GetAwaiter().GetResult();
+            }
+            catch(IOException){prewriteRejected=true;}
+            if(!prewriteRejected||prewriteSectors>=129*2||File.Exists(Path.Combine(prewrite,"full-dump.img")))
+                throw new Exception("Prewrite must not escalate or authorize uniform evidence");
             string fastBad=Dir("adaptive-bad");int fastReads=0;bool fastRejected=false;
             try
             {
