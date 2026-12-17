@@ -32,12 +32,13 @@ internal sealed partial class MainWindow
         notes.Add("EXPERIMENTAL: native RockUSB and DDR evidence; physical compatibility is unverified.");
         notes.Add(actualLoader.Text);
         notes.Add("Selected Loader is not proof of resident Loader: "+(loaderSelect.SelectedItem as LoaderChoice)?.File);
-        notes.Add("Native WinUSB/libusb only; no driver change, loader download, storage switch, RAM/NAND write or reset. No physical OOB/ECC validation; no raw user partitions.");
+        notes.Add("Native WinUSB/libusb only; no driver change, RAM loader upload, storage switch, RAM/NAND write or reset. No physical OOB/ECC validation; no raw user partitions.");
         string temp=Path.Combine(Path.GetTempPath(),"Polaris-native-research-"+Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(temp);
         try
         {
-            var loaders=await Task.Run(()=>LoaderAnalyzer.AnalyzeAll(assets.Loader,localForumLoader));
+            var paths=await EnsureLoaderCatalog();
+            var loaders=await Task.Run(()=>LoaderAnalyzer.AnalyzeAll(assets.Loader,localForumLoader,paths));
             foreach(var l in loaders)notes.Add("Loader: "+l.Choice.File+"; SHA256="+l.Sha256+"; "+l.Metadata+"; "+string.Join("; ",l.Components)+"; raw known signatures="+l.RawRuntimeSignaturesFound+"; "+(l.Error==null?"validated":"validation failed"));
             notes.Add(LoaderComponentInspector.Compare(loaders));
             Stage("Loader catalog",loaders.Count==3&&loaders.All(l=>l.Error==null)?"confirmed":"partial",loaders.Count+"/3");

@@ -12,7 +12,7 @@ internal sealed partial class MainWindow
             throw new IOException("Нужен новый сеанс PVCR 5001, PVCR 5004 или PVCR 6001 без ранее начатой записи или RAM-эксперимента.");
         if(model=="PVCR 6001"&&!CanPrepare6001ReadLimit())
             throw new IOException("PVCR 6001: сначала подтвердите исходный 2.11.143, аппаратный профиль и признаки ограничения чтения.");
-        if(localForumLoader==null)throw new IOException("Нет оригинального Loader 2.11.143.");
+        string stockLoader=await EnsureLoaderFile(LoaderCatalog.ForumCandidate);
         bool oem=service!=null;
         bool aligned=alignedDump!=null;
         if(homeMatrix&&!aligned)throw new IOException("Home matrix requires an exact local dump.");
@@ -23,7 +23,7 @@ internal sealed partial class MainWindow
             throw new IOException("OEM эксперимент ограничен PVCR 5004 и точным пакетом 03.19.0020.0807.");
         var candidate=await Task.Run(()=>{
             if(service!=null)return oemExpanded?OemReadLimitCandidate.Build(service):ServiceFirmware.GetOemLoader(service);
-            using var f=File.OpenRead(localForumLoader);
+            using var f=File.OpenRead(stockLoader);
             if(f.Length!=LoaderCatalog.ForumCandidate.Bytes)throw new IOException("Размер оригинального Loader изменился.");
             byte[] data=new byte[LoaderCatalog.ForumCandidate.Bytes];f.ReadExactly(data);
             var patched=ReadLimitLoaderCandidate.Build(data);

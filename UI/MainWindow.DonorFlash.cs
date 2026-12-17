@@ -32,9 +32,7 @@ internal sealed partial class MainWindow
         if(residentNode==null||residentNode!=nodeSnapshot||(!pilot&&!force&&resident!=LoaderCatalog.Choices[0])||
             ((pilot||force)&&resident!=LoaderCatalog.Choices[0]&&resident!=LoaderCatalog.ForumCandidate))
             throw new IOException("Для эксперимента не подтверждён поддерживаемый RAM Loader в текущем USB-сеансе.");
-        var selected=(Choice:resident,Path:resident==LoaderCatalog.ForumCandidate
-            ?localForumLoader??throw new IOException("Файл текущего Loader 2.11.143 недоступен.")
-            :Path.Combine(assets.Loader,resident.File));
+        var selected=(Choice:resident,Path:await EnsureLoaderFile(resident));
         var currentIdentity=preparedIdentity??throw new IOException("Сначала повторно подтвердите подключение и Flash identity.");
         var writeBlockers=new List<string>();
         if(suspectMemory)writeBlockers.Add("обнаружен участок памяти, заполненный 0xCC; полный резервный дамп не подтверждён");

@@ -14,9 +14,7 @@ internal static class DonorPlugins
             yield return Path.Combine(assets.PluginTestDirectory,item.Name);
             yield break;
         }
-        yield return Path.Combine(CacheDirectory,item.Name);
-        yield return Path.Combine(AppContext.BaseDirectory,"plugins",item.Name);
-        yield return Path.Combine(AppContext.BaseDirectory,item.Name);
+        foreach(string path in ReleaseAssets.Paths(item,AppContext.BaseDirectory,"plugins",CacheDirectory))yield return path;
     }
 
     internal static string? Find(EmbeddedTools assets,ReleaseAsset item)=>ReleaseAssets.FindVerified(item,Candidates(assets,item));

@@ -4,7 +4,7 @@ internal sealed partial class MainWindow
 {
     async Task ExportReadLimitCandidate()
     {
-        string source=localForumLoader??throw new IOException("Оригинальный Loader 2.11.143 отсутствует.");
+        string source=await EnsureLoaderFile(LoaderCatalog.ForumCandidate);
         var result=await Task.Run(()=>{
             using var f=File.OpenRead(source);
             if(f.Length!=LoaderCatalog.ForumCandidate.Bytes)throw new IOException("Неожиданный размер Loader.");
@@ -27,7 +27,8 @@ internal sealed partial class MainWindow
 
     async Task AnalyzeAllLoaders()
     {
-        var analyses=await Task.Run(()=>LoaderAnalyzer.AnalyzeAll(assets.Loader,localForumLoader));
+        var paths=await EnsureLoaderCatalog();
+        var analyses=await Task.Run(()=>LoaderAnalyzer.AnalyzeAll(assets.Loader,localForumLoader,paths));
         string report=LoaderAnalyzer.Render(analyses,modelSelect.SelectedItem as string,localForumLoader!=null);
         string path=Path.Combine(ReportsRoot(),"loader-evidence-"+DateTime.Now.ToString("yyyyMMdd-HHmmss")+"-"+Guid.NewGuid().ToString("N")[..8]+".txt");
         using(var file=new FileStream(path+".partial",FileMode.CreateNew,FileAccess.Write,FileShare.None))

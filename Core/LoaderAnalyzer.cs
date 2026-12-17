@@ -8,12 +8,12 @@ internal sealed record LoaderAnalysis(
 
 internal static class LoaderAnalyzer
 {
-    public static IReadOnlyList<LoaderAnalysis> AnalyzeAll(string embeddedDirectory,string? forumPath)
+    public static IReadOnlyList<LoaderAnalysis> AnalyzeAll(string embeddedDirectory,string? forumPath,IReadOnlyDictionary<LoaderChoice,string>? resolved=null)
     {
         var result=new List<LoaderAnalysis>();
         foreach(var choice in LoaderCatalog.Choices.Append(LoaderCatalog.ForumCandidate))
         {
-            string path=choice==LoaderCatalog.ForumCandidate
+            string path=resolved!=null&&resolved.TryGetValue(choice,out var found)?found:choice==LoaderCatalog.ForumCandidate
                 ?forumPath??Path.Combine(embeddedDirectory,choice.File)
                 :Path.Combine(embeddedDirectory,choice.File);
             if(!File.Exists(path))continue;
@@ -28,7 +28,7 @@ internal static class LoaderAnalyzer
                 string compatibility=choice.RejectedOn5003
                     ?"PVCR 5003: исключён из автоматического выбора."
                     :choice==LoaderCatalog.ForumCandidate
-                        ?"PVCR 5001 и 5004: подтверждены подключение и выборочное чтение; полная совместимость не доказана."
+                        ?"PVCR 5001, 5004 и 6001: подтверждены подключение и выборочное чтение; полная совместимость не доказана."
                         :"Кандидат RK3308; совместимость с конкретной платой требует проверки.";
                 var components=evidence.Select(LoaderComponentInspector.Describe).ToArray();
                 result.Add(new(choice,path,plan.Sha256,container.Metadata,components,rawSignatures,compatibility,null,evidence));

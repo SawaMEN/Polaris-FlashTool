@@ -42,7 +42,8 @@ internal sealed partial class MainWindow
         usb==RecoveryHints.UsbState.Unknown?"Ожидается определение USB-устройства. Если не исчезает — проверьте драйвер.":null;
     static bool CanConnect(bool model,RecoveryHints.UsbState usb)=>model&&usb==RecoveryHints.UsbState.Ready;
     static bool CanOperate(bool model,RecoveryHints.UsbState usb,bool verified)=>CanConnect(model,usb)&&verified;
-    LoaderChoice? AutomaticLoaderChoice()=>LoaderCatalog.NextAutomatic(modelSelect.SelectedItem as string,localForumLoader!=null,rejectedAutomaticLoaders);
+    bool ForumLoaderAvailable=>localForumLoader!=null||assets.OwnedRoot!=null;
+    LoaderChoice? AutomaticLoaderChoice()=>LoaderCatalog.NextAutomatic(modelSelect.SelectedItem as string,ForumLoaderAvailable,rejectedAutomaticLoaders);
     bool KnownRamReadPath()=>localForumLoader!=null&&LoaderCatalog.KnownRamReadPath(
         modelSelect.SelectedItem as string,autoLoaderSelect.Checked?AutomaticLoaderChoice():loaderSelect.SelectedItem as LoaderChoice,activeBackend);
 
@@ -83,7 +84,7 @@ internal sealed partial class MainWindow
     void UpdateLoaderStatus()
     {
         string? model=modelSelect.SelectedItem as string;
-        var visible=LoaderCatalog.VisibleChoices(model,localForumLoader!=null,autoLoaderSelect.Checked);
+        var visible=LoaderCatalog.VisibleChoices(model,ForumLoaderAvailable,autoLoaderSelect.Checked);
         var previous=loaderSelect.SelectedItem as LoaderChoice;
         var choice=autoLoaderSelect.Checked?AutomaticLoaderChoice():
             previous!=null&&visible.Contains(previous)?previous:visible.FirstOrDefault();
@@ -104,7 +105,7 @@ internal sealed partial class MainWindow
             :choice==null
                 ?"Нет подтверждённого автоматического Loader. Выберите модель или включите исследовательский ручной режим."
                 :choice==LoaderCatalog.ForumCandidate
-                    ?"2.11.143 — исходник для патча и проверенный путь подключения 5001/5004/6001; без автоматической замены."
+                    ?localForumLoader==null?"2.11.143 — будет автоматически найден или загружен перед операцией.":"2.11.143 — исходник для патча и проверенный путь подключения 5001/5004/6001; без автоматической замены."
                     :"Исследовательский вариант 2022; полная совместимость не подтверждена.";
         string current=loadedRamChoice!=null&&loadedRamNode==nodeSnapshot?"; сейчас загружен: "+loadedRamChoice.Label:"";
         loaderStatus.Text=(autoLoaderSelect.Checked?"Автовыбор следующего: ":"Ручной выбор следующего: ")+detail+current;
@@ -114,6 +115,23 @@ internal sealed partial class MainWindow
         if(localForumLoader!=null)return;
         localForumLoader=LoaderCatalog.LocateForumLoader(assets.Loader,assets.OwnedRoot!=null?AppContext.BaseDirectory:null,s=>Append(s+"\r\n"));
         UpdateLoaderStatus();
+    }
+    async Task<string> EnsureLoaderFile(LoaderChoice choice)
+    {
+        var item=ReleaseAssets.ForLoader(choice);
+        // An explicitly imported file can have another name; it is checked after portable paths.
+        string[] imported=choice==LoaderCatalog.ForumCandidate&&localForumLoader!=null?new[]{localForumLoader}:Array.Empty<string>();
+        string? path=await EnsureReleaseAsset(item,"loaders",ReleaseAssets.LoaderDirectory,this,new[]{assets.Loader},imported);
+        if(path==null)throw new OperationCanceledException("Loader не получен; USB передача отменена.");
+        await Task.Run(()=>{using var f=File.OpenRead(path);LoaderCatalog.Validate(f,choice);});
+        if(choice==LoaderCatalog.ForumCandidate){localForumLoader=path;UpdateLoaderStatus();}
+        return path;
+    }
+    async Task<IReadOnlyDictionary<LoaderChoice,string>> EnsureLoaderCatalog()
+    {
+        var paths=new Dictionary<LoaderChoice,string>();
+        foreach(var choice in LoaderCatalog.Choices.Append(LoaderCatalog.ForumCandidate))paths.Add(choice,await EnsureLoaderFile(choice));
+        return paths;
     }
     async Task ImportForumLoader()
     {

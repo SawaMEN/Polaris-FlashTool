@@ -127,7 +127,7 @@ internal sealed partial class MainWindow
         MessageBox.Show(this, message, "Драйвер USB");
         return false;
     }
-    (LoaderChoice Choice,string Path) SelectedLoader()
+    LoaderChoice SelectedLoader()
     {
         string model=SelectedModel();
         var choice=autoLoaderSelect.Checked
@@ -135,12 +135,7 @@ internal sealed partial class MainWindow
             :loaderSelect.SelectedItem as LoaderChoice??throw new IOException("Выберите RAM Loader.");
         if(choice.RejectedOn5003&&model=="PVCR 5003")
             throw new IOException("Этот Loader уже не подошёл PVCR 5003. Выберите другой.");
-        if(choice==LoaderCatalog.ForumCandidate)
-        {
-            if(localForumLoader==null)throw new IOException("Loader 2.11.143 отсутствует. Поместите проверенный файл рядом с EXE или импортируйте в дополнительных инструментах.");
-            return (choice,localForumLoader);
-        }
-        return (choice,Path.Combine(assets.Loader,choice.File));
+        return choice;
     }
     async Task<(LoaderChoice Choice,string Path)> PreflightAutomaticLoader()
     {
@@ -151,14 +146,14 @@ internal sealed partial class MainWindow
             var selected=SelectedLoader();
             try
             {
-                await Task.Run(()=>{using var input=File.OpenRead(selected.Path);LoaderCatalog.Validate(input,selected.Choice);});
-                return selected;
+                string path=await EnsureLoaderFile(selected);
+                return (selected,path);
             }
             catch(Exception e) when((e is IOException or UnauthorizedAccessException or InvalidDataException)&&
                 autoLoaderSelect.Checked)
             {
-                rejectedAutomaticLoaders.Add(selected.Choice.File);
-                Append("Loader исключён до передачи USB: "+selected.Choice.Label+"; "+e.Message+"\r\n");
+                rejectedAutomaticLoaders.Add(selected.File);
+                Append("Loader исключён до передачи USB: "+selected.Label+"; "+e.Message+"\r\n");
                 UpdateLoaderStatus();
             }
         }
@@ -167,7 +162,7 @@ internal sealed partial class MainWindow
         (WindowsUsbDevice Node,string Location)? guidedTarget=null)
     {
         ramLoaderTransferConfirmed=false;
-        var selected=candidate??SelectedLoader();
+        var selected=candidate??await PreflightAutomaticLoader();
         // Hold the exact validated file across the external CLI invocation.
         using var source=new FileStream(selected.Path,FileMode.Open,FileAccess.Read,FileShare.Read);
         var plan=await Task.Run(()=>LoaderCatalog.Validate(source,selected.Choice));
@@ -233,7 +228,7 @@ internal sealed partial class MainWindow
     async Task LoadNative((LoaderChoice Choice,string Path)? candidate=null)
     {
         ramLoaderTransferConfirmed=false;
-        var selected=candidate??SelectedLoader();
+        var selected=candidate??await PreflightAutomaticLoader();
         var plan=await Task.Run(()=>{using var input=File.OpenRead(selected.Path);return LoaderCatalog.Validate(input,selected.Choice);});
         Append(plan.Summary()+"\r\n");
         var nodes=await Task.Run(WindowsUsbInventory.ScanFast);

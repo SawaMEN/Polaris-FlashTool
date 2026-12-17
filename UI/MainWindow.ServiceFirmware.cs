@@ -27,8 +27,8 @@ internal sealed partial class MainWindow
         if(path==null&&allowDownload)
         {
             var item=ReleaseAssets.ForService(ServiceFirmware.Recommended(m));
-            if(item==null)return await ChooseServiceFirmware();
-            path=GetReleaseAsset(item,ReleaseAssets.ServiceDirectory,this);
+            if(item==null)throw new IOException("Для выбранной модели нет опубликованного проверенного сервисного пакета.");
+            path=await EnsureReleaseAsset(item,"service-firmware",ReleaseAssets.ServiceDirectory,this,ServiceFirmwareFolders());
         }
         if(path==null)return null;
         status.Text="Проверка сервисного пакета "+Path.GetFileName(path)+"…";
@@ -37,10 +37,8 @@ internal sealed partial class MainWindow
     IEnumerable<string> ServiceFirmwareFolders()
     {
         string app=AppContext.BaseDirectory;
+        foreach(string dir in ReleaseAssets.Folders(app,"service-firmware",ReleaseAssets.ServiceDirectory))yield return dir;
         if(serviceFirmwareFolder!=null)yield return serviceFirmwareFolder;
-        yield return ReleaseAssets.ServiceDirectory;
-        yield return Path.Combine(app,"service-firmware");
-        yield return app;
         string profile=Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
         if(!string.IsNullOrEmpty(profile))yield return Path.Combine(profile,"Downloads");
     }
@@ -95,7 +93,18 @@ internal sealed partial class MainWindow
     }
     async Task InspectServiceFirmware()
     {
-        var result=await ChooseServiceFirmware();if(result==null)return;
+        string? model=modelSelect.SelectedItem as string;
+        if(model==null)model=ChooseServiceModel(ServiceFirmware.Models.ToArray(),null)?.Name;
+        if(model==null)return;
+        var result=await GetServiceFirmware(model);if(result==null)return;
+        await InspectResolvedServiceFirmware(result);
+    }
+    async Task InspectLocalServiceFirmware()
+    {
+        var result=await ChooseServiceFirmware();if(result!=null)await InspectResolvedServiceFirmware(result);
+    }
+    async Task InspectResolvedServiceFirmware(ServiceInspection result)
+    {
         Append(result.Summary()+"\r\n");ShowJournal(true);
         if(!Ask(result.Summary()+"\r\nИзвлечь проверенные файлы в отдельную папку?")){SetOutcome("Сервисный пакет проверен.");return;}
         using var folder=new FolderBrowserDialog{Description="Выберите папку для извлечения компонентов"};

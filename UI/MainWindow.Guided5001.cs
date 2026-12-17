@@ -126,9 +126,7 @@ internal sealed partial class MainWindow
             async Task<ConnectionPreparation> Prepare(LoaderChoice choice)
             {
                 if(readStopRequested)throw new OperationCanceledException();
-                string path=choice==LoaderCatalog.ForumCandidate
-                    ?localForumLoader??throw new IOException("Встроенный Loader 2.11.143 отсутствует или повреждён. Скачайте PolarisFlashTool.exe заново.")
-                    :Path.Combine(assets.Loader,choice.File);
+                string path=await EnsureLoaderFile(choice);
                 status.Text="Восстановление 2/3: "+choice.Label+" и проверка памяти";
                 Append("Восстановление PVCR 5001: "+choice.Label+(cliOriginalMaskrom?" будет передан только в RAM.\r\n":" уже работает.\r\n"));
                 return await PrepareConnectionCore(cliOriginalMaskrom,null,modeAlreadyDetected:true,

@@ -39,10 +39,11 @@ internal static class LoaderCatalog
     internal static bool KnownRamReadPath(string? model,LoaderChoice? choice,ReadBackend? backend)=>
         (model is "PVCR 5001" or "PVCR 5004" or "PVCR 6001")&&choice==ForumCandidate&&backend==ReadBackend.RockchipCli;
 
-    // Check exactly the embedded or adjacent file, never download arbitrary binaries.
+    // Check exact catalog hashes for adjacent, cached and embedded candidates.
     public static string? LocateForumLoader(string embeddedDirectory,string? applicationDirectory,Action<string> report)
     {
-        foreach(string? root in new[]{embeddedDirectory,applicationDirectory})
+        var roots=applicationDirectory==null?new[]{embeddedDirectory}:ReleaseAssets.Folders(applicationDirectory,"loaders",ReleaseAssets.LoaderDirectory,new[]{embeddedDirectory});
+        foreach(string? root in roots)
         {
             if(string.IsNullOrEmpty(root))continue;
             string path=Path.Combine(root,ForumCandidate.File);

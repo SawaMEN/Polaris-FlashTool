@@ -29,25 +29,27 @@ internal sealed partial class MainWindow
     {
         var item=DonorPlugins.Get(model);
         string? path=await Task.Run(()=>DonorPlugins.Find(assets,item));
-        path??=GetReleaseAsset(item,DonorPlugins.CacheDirectory,owner??this);
+        path??=await EnsureReleaseAsset(item,"plugins",DonorPlugins.CacheDirectory,owner??this);
         if(path!=null)Append("Архив проверен: "+path+"\r\n");
         RefreshPluginList();
         return path;
     }
 
-    string? GetReleaseAsset(ReleaseAsset item,string directory,IWin32Window owner)
+    async Task<string?> EnsureReleaseAsset(ReleaseAsset item,string group,string cache,IWin32Window owner,IEnumerable<string>? extras=null,IEnumerable<string>? exactFiles=null)
     {
+        status.Text="Проверка "+item.Name+"…";
+        string? existing=await Task.Run(()=>ReleaseAssets.FindVerified(item,
+            ReleaseAssets.Paths(item,AppContext.BaseDirectory,group,cache,extras).Concat(exactFiles??Array.Empty<string>())));
+        if(existing!=null){Append("Используется проверенный локальный файл: "+existing+"\r\n");return existing;}
+        string directory=ReleaseAssets.WritableDirectory(AppContext.BaseDirectory,group,cache,item.Bytes,item.Name);
+        Append("Файл отсутствует или не прошёл проверку: "+item.Name+". Автоматическая загрузка в "+directory+"\r\n");
         try{return TransferReleaseAsset(item,directory,owner,null);}
         catch(IOException e)
         {
-            Append(e.Message+"\r\n");
-            if(MessageBox.Show(owner,e.Message+"\r\n\r\nВыбрать локальный файл?","Загрузка файла",MessageBoxButtons.YesNo,
-                MessageBoxIcon.Warning,MessageBoxDefaultButton.Button2)!=DialogResult.Yes)
-            {
-                SetOutcome("Не удалось получить "+item.Name+".");
-                return null;
-            }
-            return ImportReleaseAsset(item,directory,owner);
+            Append(e.Message+"\r\nПоместите точный файл "+item.Name+" рядом с EXE и повторите операцию.\r\n");
+            SetOutcome("Не удалось автоматически получить "+item.Name+".");
+            MessageBox.Show(owner,e.Message+"\r\nМожно повторить операцию позже или поместить проверенный файл рядом с EXE.","Загрузка не завершена",MessageBoxButtons.OK,MessageBoxIcon.Warning);
+            return null;
         }
     }
 
@@ -93,7 +95,7 @@ internal sealed partial class MainWindow
                     bar.Value=(int)(x.Done*100/x.Total);
                     detail.Text=$"{Total(x.Done)} / {Total(x.Total)} · осталось {Total(x.Total-x.Done)}";
                 });
-                path=await Task.Run(()=>ReleaseAssets.Install(item,directory,source,(n,t)=>progress.Report((n,t)),cancel.Token),cancel.Token);
+                path=await Task.Run(()=>ReleaseAssets.InstallWithRetry(item,directory,source,(n,t)=>progress.Report((n,t)),attempt=>Append("Повтор загрузки "+attempt+"/3: "+item.Name+"\r\n"),cancel.Token),cancel.Token);
             }
             catch(OperationCanceledException){SetOutcome(source==null?"Загрузка остановлена.":"Импорт остановлен.");}
             catch(Exception e){error=e;}
@@ -119,7 +121,8 @@ internal sealed partial class MainWindow
 
     Task ImportSelectedPlugin()
     {
-        ImportReleaseAsset(DonorPlugins.Get(SelectedPluginModel()),DonorPlugins.CacheDirectory,this);
+        var item=DonorPlugins.Get(SelectedPluginModel());
+        ImportReleaseAsset(item,ReleaseAssets.WritableDirectory(AppContext.BaseDirectory,"plugins",DonorPlugins.CacheDirectory,item.Bytes,item.Name),this);
         RefreshPluginList();
         return Task.CompletedTask;
     }
@@ -128,7 +131,8 @@ internal sealed partial class MainWindow
 
     Task OpenPluginsFolder()
     {
-        string dir=DonorPlugins.CacheDirectory;
+        string? found=pluginList?.CurrentRow?.Cells[0].Value is string model?DonorPlugins.Find(assets,DonorPlugins.Get(model)):null;
+        string dir=found!=null?Path.GetDirectoryName(found)!:ReleaseAssets.WritableDirectory(AppContext.BaseDirectory,"plugins",DonorPlugins.CacheDirectory,0);
         Directory.CreateDirectory(dir);
         Process.Start(new ProcessStartInfo(dir){UseShellExecute=true});
         return Task.CompletedTask;

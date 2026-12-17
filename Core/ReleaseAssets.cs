@@ -4,9 +4,9 @@ using System.Text.Json;
 
 namespace PolarisFlashTool;
 
-internal sealed record ReleaseAsset(string Name,long Bytes,string Sha256)
+internal sealed record ReleaseAsset(string Name,long Bytes,string Sha256,string? PinnedUrl=null)
 {
-    internal string Url=>"https://github.com/SawaMEN/Polaris-FlashTool/releases/download/"+ReleaseAssets.Tag+"/"+Name;
+    internal string Url=>PinnedUrl??"https://github.com/SawaMEN/Polaris-FlashTool/releases/download/"+ReleaseAssets.Tag+"/"+Name;
 }
 
 internal static class ReleaseAssets
@@ -16,6 +16,45 @@ internal static class ReleaseAssets
     internal static IReadOnlyDictionary<string,ReleaseAsset> Donors=>Catalog.Donors;
     internal static string UserDirectory=>Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"PolarisFlashTool");
     internal static string ServiceDirectory=>Path.Combine(UserDirectory,"service-firmware");
+
+    internal static string LoaderDirectory=>Path.Combine(UserDirectory,"loaders");
+    // The pinned repository commit contains the exact catalog loaders (not a moving branch).
+    internal static ReleaseAsset ForLoader(LoaderChoice choice)
+    {
+        if(!LoaderCatalog.Choices.Append(LoaderCatalog.ForumCandidate).Contains(choice))throw new InvalidDataException("Неизвестный Loader.");
+        return new(choice.File,choice.Bytes,choice.Sha256,
+            "https://raw.githubusercontent.com/SawaMEN/Polaris-FlashTool/d3218d0d900f39b32b9ea78f5515bed0b51912f0/loaders/"+choice.File);
+    }
+
+    internal static IReadOnlyList<string> Folders(string app,string group,string cache,IEnumerable<string>? extras=null)=>
+        new[]{app,Path.Combine(app,group),cache}.Concat(extras??Array.Empty<string>()).Where(x=>!string.IsNullOrWhiteSpace(x))
+            .Select(Path.GetFullPath).Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
+    internal static IReadOnlyList<string> Paths(ReleaseAsset item,string app,string group,string cache,IEnumerable<string>? extras=null)=>
+        Folders(app,group,cache,extras).Select(x=>Path.Combine(x,item.Name)).ToArray();
+    internal static string WritableDirectory(string app,string group,string cache,long bytes,string? fileName=null)
+    {
+        foreach(string dir in Folders(app,group,cache))
+        {
+            string? probe=null;
+            try
+            {
+                Directory.CreateDirectory(dir);
+                if(new DriveInfo(Path.GetPathRoot(dir)!).AvailableFreeSpace<checked(bytes+1048576))continue;
+                if(fileName!=null)
+                {
+                    string destination=Path.Combine(dir,fileName);
+                    if(Directory.Exists(destination))continue;
+                    if(File.Exists(destination))using(var existing=new FileStream(destination,FileMode.Open,FileAccess.Write,FileShare.None)){}
+                }
+                probe=Path.Combine(dir,".polaris-write-test-"+Guid.NewGuid().ToString("N"));
+                using(var f=new FileStream(probe,FileMode.CreateNew,FileAccess.Write,FileShare.None)){}
+                File.Delete(probe);return dir;
+            }
+            catch(Exception e) when(e is IOException or UnauthorizedAccessException or System.Security.SecurityException){}
+            finally{if(probe!=null)try{File.Delete(probe);}catch(IOException){}catch(UnauthorizedAccessException){}}
+        }
+        throw new IOException("Нет доступной папки с достаточным свободным местом для загрузки.");
+    }
 
     static (IReadOnlyDictionary<string,ReleaseAsset>,IReadOnlyDictionary<string,ReleaseAsset>) Load()
     {
@@ -88,7 +127,7 @@ internal static class ReleaseAssets
             }
             else
             {
-                using var http=new HttpClient{Timeout=Timeout.InfiniteTimeSpan};
+                using var http=new HttpClient(new SocketsHttpHandler{ConnectTimeout=TimeSpan.FromSeconds(15)}){Timeout=Timeout.InfiniteTimeSpan};
                 http.DefaultRequestHeaders.UserAgent.ParseAdd("PolarisFlashTool/"+typeof(ReleaseAssets).Assembly.GetName().Version);
                 using var response=await http.GetAsync(item.Url,HttpCompletionOption.ResponseHeadersRead,ct);
                 response.EnsureSuccessStatusCode();
@@ -111,6 +150,25 @@ internal static class ReleaseAssets
         {
             try{File.Delete(partial);}
             catch(Exception e) when(e is IOException or UnauthorizedAccessException){}
+        }
+    }
+
+    // Retry transport failures only, never a missing release, a rejected hash,
+    // a local disk error, or a cancelled operation. Each attempt is atomic.
+    internal static async Task<string> InstallWithRetry(ReleaseAsset item,string directory,string? source,Action<long,long> progress,Action<int> retry,CancellationToken cancel)
+    {
+        for(int attempt=1;;attempt++)
+        {
+            try{return await Install(item,directory,source,progress,cancel);}
+            catch(HttpRequestException e) when(source==null&&attempt<3&&!cancel.IsCancellationRequested&&
+                (e.StatusCode==null||(int)e.StatusCode.Value==429||(int)e.StatusCode.Value>=500))
+            {
+                retry(attempt+1);progress(0,item.Bytes);await Task.Delay(TimeSpan.FromSeconds(attempt*2),cancel);
+            }
+            catch(HttpIOException) when(source==null&&attempt<3&&!cancel.IsCancellationRequested)
+            {
+                retry(attempt+1);progress(0,item.Bytes);await Task.Delay(TimeSpan.FromSeconds(attempt*2),cancel);
+            }
         }
     }
 
@@ -143,6 +201,8 @@ internal static class ReleaseAssets
             ServiceFirmware.Models.Any(model=>ForService(ServiceFirmware.Recommended(model))==null)||
             ServiceFirmware.Packages.Where(p=>ForService(p)!=null).Count()!=Catalog.Service.Count)
             throw new Exception("Download catalog does not match the supported packages.");
+        if(LoaderCatalog.Choices.Append(LoaderCatalog.ForumCandidate).Any(choice=>ForLoader(choice).Name!=choice.File||ForLoader(choice).Bytes!=choice.Bytes||ForLoader(choice).Sha256!=choice.Sha256||!ForLoader(choice).Url.StartsWith("https://raw.githubusercontent.com/SawaMEN/Polaris-FlashTool/",StringComparison.Ordinal)))
+            throw new Exception("Pinned loader download catalog mismatch.");
         string dir=Path.Combine(Path.GetTempPath(),"Polaris-download-test-"+Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(dir);
         try
@@ -154,6 +214,14 @@ internal static class ReleaseAssets
             long done=0;
             string file=Install(item,cache,source,(n,_)=>done=n,CancellationToken.None).GetAwaiter().GetResult();
             Verify(file,item);
+            string portable=Path.Combine(dir,"portable"),legacy=Path.Combine(dir,"legacy");Directory.CreateDirectory(portable);Directory.CreateDirectory(legacy);
+            File.WriteAllBytes(Path.Combine(portable,item.Name),data);File.WriteAllBytes(Path.Combine(legacy,item.Name),data);
+            var locations=Paths(item,portable,"plugins",legacy);
+            if(FindVerified(item,locations)!=Path.Combine(portable,item.Name)||WritableDirectory(portable,"plugins",legacy,item.Bytes)!=portable)
+                throw new Exception("Portable asset precedence");
+            File.WriteAllBytes(Path.Combine(portable,item.Name),new byte[]{0,0,0});
+            if(FindVerified(item,locations)!=Path.Combine(legacy,item.Name)||WritableDirectory(source,"plugins",legacy,item.Bytes)!=legacy)
+                throw new Exception("Invalid portable asset or unwritable directory fallback");
             if(done!=3||Install(item,cache,null,(_,_)=>{},CancellationToken.None).GetAwaiter().GetResult()!=file)
                 throw new Exception("Verified cache reuse or progress failed.");
             File.WriteAllBytes(source,new byte[]{1,2,4});

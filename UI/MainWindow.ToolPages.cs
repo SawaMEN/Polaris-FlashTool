@@ -63,7 +63,8 @@ internal sealed partial class MainWindow
 
         var firmware=Page("Библиотека прошивок","Проверенные файлы и плагины; наличие архива не означает совместимость с устройством.");
         var service=CardActions(Card(firmware,"Заводские сервисные пакеты Polaris","Мастер подбирает и загружает пакет для выбранной модели. Для штатного обновления нужен USB‑накопитель FAT32."));
-        service.Controls.Add(Make("Проверить / извлечь сервисный IMG",InspectServiceFirmware));
+        service.Controls.Add(Make("Проверить / извлечь сервисный IMG по модели",InspectServiceFirmware));
+        service.Controls.Add(Make("Открыть локальный сервисный IMG",InspectLocalServiceFirmware));
         service.Controls.Add(DeviceButton("Сравнить заводской Parameter и GPT",CompareServiceFirmwareGpt));
         service.Controls.Add(DeviceButton("Точечная проверка 5004 заводским Loader",ProbeObserved5004Oem));
         service.Controls.Add(DeviceButton("Тест OEM 2024: расширенный лимит (только RAM)",ProbeObserved5004OemExpanded));
