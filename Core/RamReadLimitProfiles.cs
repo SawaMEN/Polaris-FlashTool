@@ -29,6 +29,16 @@ internal static class RamReadLimitProfiles
             after.AsSpan().IndexOfAnyExcept((byte)0xcc)<0;
     }
 
+    // A repeatable zero-filled range is not proof of a boundary. For 6001 it
+    // is only a hint to run independent read-only baseline checks with the exact stock loader.
+    internal static bool IsZeroBeforeCcHint(byte[] before,byte[] beforeRepeat,byte[] after,byte[] afterRepeat)
+    {
+        int bytes=(int)ProbeSectors*512;
+        return before.Length==bytes&&beforeRepeat.Length==bytes&&after.Length==bytes&&afterRepeat.Length==bytes&&
+            before.AsSpan().SequenceEqual(beforeRepeat)&&after.AsSpan().SequenceEqual(afterRepeat)&&
+            before.AsSpan().IndexOfAnyExcept((byte)0)<0&&after.AsSpan().IndexOfAnyExcept((byte)0xcc)<0;
+    }
+
     internal static string BoundaryEvidence(byte[] before,byte[] beforeRepeat,byte[] after,byte[] afterRepeat)
     {
         int bytes=(int)ProbeSectors*512;
@@ -130,6 +140,9 @@ internal static class RamReadLimitProfiles
             IsBoundarySymptom(before,before,new byte[1],new byte[1]))
             throw new Exception("Boundary symptom policy");
         byte[] zero=new byte[bytes],ff=Enumerable.Repeat((byte)0xff,bytes).ToArray();
+        if(!IsZeroBeforeCcHint(zero,zero,after,after)||IsZeroBeforeCcHint(ff,ff,after,after)||
+            IsZeroBeforeCcHint(before,before,after,after)||IsZeroBeforeCcHint(zero,zero,after,before)||
+            IsZeroBeforeCcHint(zero,new byte[1],after,after))throw new Exception("6001 boundary hint policy");
         if(!BoundaryEvidence(zero,zero,after,after).Contains("однородный 00")||
             !BoundaryEvidence(ff,ff,after,after).Contains("однородный FF")||
             !BoundaryEvidence(before,before,after,after).Contains("строгий признак")||

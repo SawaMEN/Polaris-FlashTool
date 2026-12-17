@@ -16,7 +16,7 @@ internal sealed partial class MainWindow
     readonly Dictionary<Button,ReadBackend?> deviceButtons=new();
     Button? connectAction,pilotDonorAction,nativeDonorAction;
     Button? native5004QuickAction;
-    bool connectionReady,pollRunning,autoRamAttempted,boundaryReadLimitDetected,ramRepairWriteLock;
+    bool connectionReady,pollRunning,autoRamAttempted,boundaryReadLimitDetected,possible6001ReadLimit,ramRepairWriteLock;
     bool? stagedDriver;
     string? autoDriverAttemptedInstance,modelProbeInstance,autoDetectedModel,activeDriverService;
     string? displayedRamNode,lastAdvice,nodeSnapshot,autoProbedNode,localForumLoader;
@@ -66,7 +66,7 @@ internal sealed partial class MainWindow
             ClearSimpleHealth();autoDetectedModel=null;
             loadedRamChoice=null;loadedRamNode=null;loadedRamUsbPlug=false;displayedRamChoice=null;displayedRamNode=null;
             ramLoaderTransferConfirmed=false;autoProbedNode=null;lastAdvice=null;
-            rejectedAutomaticLoaders.Clear();rejectedAutomaticInstance=null;boundaryReadLimitDetected=false;
+            rejectedAutomaticLoaders.Clear();rejectedAutomaticInstance=null;boundaryReadLimitDetected=false;possible6001ReadLimit=false;
             confirmed.Checked=false;capacity.Clear();start.Text="0x0";count.Clear();InvalidateUsb();
             UpdateLoaderStatus();
             if(!busy)status.Text=modelSelect.SelectedItem is string model?model:"Выберите модель";
@@ -104,7 +104,7 @@ internal sealed partial class MainWindow
             :choice==null
                 ?"Нет подтверждённого автоматического Loader. Выберите модель или включите исследовательский ручной режим."
                 :choice==LoaderCatalog.ForumCandidate
-                    ?"2.11.143 — исходник для патча и проверенный путь подключения 5001/5004; без автоматической замены."
+                    ?"2.11.143 — исходник для патча и проверенный путь подключения 5001/5004/6001; без автоматической замены."
                     :"Исследовательский вариант 2022; полная совместимость не подтверждена.";
         string current=loadedRamChoice!=null&&loadedRamNode==nodeSnapshot?"; сейчас загружен: "+loadedRamChoice.Label:"";
         loaderStatus.Text=(autoLoaderSelect.Checked?"Автовыбор следующего: ":"Ручной выбор следующего: ")+detail+current;
@@ -124,7 +124,7 @@ internal sealed partial class MainWindow
         localForumLoader=path;
         UpdateLoaderStatus();
         if(!autoLoaderSelect.Checked)loaderSelect.SelectedItem=LoaderCatalog.ForumCandidate;
-        Append("Локальный кандидат 2.11.143: размер, SHA256, CRC и стадии проверены. Автовыбор использует его для PVCR 5001 и 5004; для остальных моделей требуется ручной режим.\r\n"+plan.Summary()+"\r\n");
+        Append("Локальный кандидат 2.11.143: размер, SHA256, CRC и стадии проверены. Автовыбор использует его для PVCR 5001, 5004 и 6001; для остальных моделей требуется ручной режим.\r\n"+plan.Summary()+"\r\n");
         SetOutcome(autoLoaderSelect.Checked?"Loader добавлен в автоматический каталог кандидатов.":"Loader 2.11.143 выбран для текущего сеанса.");
     }
     Button ForDevice(Button button,ReadBackend? backend=null){deviceButtons.Add(button,backend);return button;}
@@ -400,7 +400,7 @@ internal sealed partial class MainWindow
         if(readLimitExperiment!=null||writeTrial5004!=null)throw new IOException("Завершите экспериментальный сеанс; после записи сначала изучите журнал.");
         string model=SelectedModel();
         preparedIdentity=null;connectionReady=false;
-        if(expected==null){suspectMemory|=ramRepairWriteLock;boundaryReadLimitDetected=false;}
+        if(expected==null){suspectMemory|=ramRepairWriteLock;boundaryReadLimitDetected=false;possible6001ReadLimit=false;}
         lastAdvice=null;
         // Respect the explicitly selected candidate, including a validated embedded or adjacent Loader.
         // Never automatically retry with another loader or write a permanent one.
@@ -553,6 +553,7 @@ internal sealed partial class MainWindow
                 uint ccBefore=ReadComparison.CcSectors(before),ccAfter=ReadComparison.CcSectors(after);
                 if(ccBefore>0||ccAfter>0)suspectMemory=true;
                 boundaryReadLimitDetected=RamReadLimitProfiles.IsBoundarySymptom(before,beforeRepeat,after,afterRepeat);
+                possible6001ReadLimit=model=="PVCR 6001"&&RamReadLimitProfiles.IsZeroBeforeCcHint(before,beforeRepeat,after,afterRepeat);
                 Append($"32 МиБ: CC до границы {ccBefore}/{s}, после {ccAfter}/{s}; характерный сбой: {boundaryReadLimitDetected}. "+
                     RamReadLimitProfiles.BoundaryEvidence(before,beforeRepeat,after,afterRepeat)+"\r\n");
             }
@@ -568,7 +569,10 @@ internal sealed partial class MainWindow
                     !DeviceDiagnostic.Same(identity,await session.Identity()))
                     throw new IOException("Повторное чтение конца памяти не совпало.");
                 using var sample=new MemoryStream(tail,false);
-                if(RawImageGuard.TrailingCc(sample)>=RawImageGuard.PaddingThreshold)
+                bool tailCc=RawImageGuard.TrailingCc(sample)>=RawImageGuard.PaddingThreshold;
+                possible6001ReadLimit &= tailCc;
+                if(possible6001ReadLimit)Append("PVCR 6001: повторяемые 00/CC у границы и CC в конце — основание для отдельной предварительной проверки только чтения, не подтверждение лимита.\r\n");
+                if(tailCc)
                 {
                     suspectMemory=true;
                     Append($"ПРЕДУПРЕЖДЕНИЕ: LBA 0x{tailStart:X}–0x{identity.Capacity-1:X}: обе выборки полностью 0xCC. USB работает, содержимое не подтверждено. Запись заблокирована.\r\n");

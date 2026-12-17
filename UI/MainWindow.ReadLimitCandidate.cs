@@ -9,7 +9,9 @@ internal sealed partial class MainWindow
     {
         string model=SelectedModel();
         if(!ReadLimitExperimentPolicy.SupportsModel(model)||cliQuarantined||ramRepairWriteLock||donorWriteAttempted)
-            throw new IOException("Нужен новый сеанс PVCR 5001 или PVCR 5004 без ранее начатой записи или RAM-эксперимента.");
+            throw new IOException("Нужен новый сеанс PVCR 5001, PVCR 5004 или PVCR 6001 без ранее начатой записи или RAM-эксперимента.");
+        if(model=="PVCR 6001"&&!CanPrepare6001ReadLimit())
+            throw new IOException("PVCR 6001: сначала подтвердите исходный 2.11.143, аппаратный профиль и признаки ограничения чтения.");
         if(localForumLoader==null)throw new IOException("Нет оригинального Loader 2.11.143.");
         bool oem=service!=null;
         bool aligned=alignedDump!=null;

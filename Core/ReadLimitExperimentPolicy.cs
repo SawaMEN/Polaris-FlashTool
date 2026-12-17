@@ -4,10 +4,14 @@ namespace PolarisFlashTool;
 // consumes the authorization just as a successful transfer does.
 internal sealed class ReadLimitExperimentPolicy(string location,string path,bool residentReadOnly=false)
 {
-    internal static bool SupportsModel(string model)=>model is "PVCR 5001" or "PVCR 5004";
+    internal static bool SupportsModel(string model)=>model is "PVCR 5001" or "PVCR 5004" or "PVCR 6001";
     internal static bool ShouldOfferAutomatically(string? model,bool automaticConnection,bool automaticLoader,
         bool boundaryDetected,bool stockSession,bool exactIdentity,bool blocked)=>
         model=="PVCR 5004"&&automaticConnection&&automaticLoader&&boundaryDetected&&stockSession&&exactIdentity&&!blocked;
+    // For 6001, the zero/CC hint is sufficient to OFFER the existing guarded
+    // preflight, not to assert a limit or authorize any NAND writes.
+    internal static bool CanOffer6001(string? model,bool boundaryDetected,bool zeroCcHintWithTail,bool stockSession,bool exactIdentity,bool blocked)=>
+        model=="PVCR 6001"&&(boundaryDetected||zeroCcHintWithTail)&&stockSession&&exactIdentity&&!blocked;
     bool pending=!residentReadOnly;
     internal void Check(string[] args)
     {
@@ -33,7 +37,7 @@ internal sealed class ReadLimitExperimentPolicy(string location,string path,bool
     }
     internal static void SelfTest()
     {
-        if(!SupportsModel("PVCR 5001")||!SupportsModel("PVCR 5004")||SupportsModel("PVCR 5003")||SupportsModel("PVCR 6001")||SupportsModel(""))
+        if(!SupportsModel("PVCR 5001")||!SupportsModel("PVCR 5004")||SupportsModel("PVCR 5003")||!SupportsModel("PVCR 6001")||SupportsModel(""))
             throw new Exception("Read-limit experiment model policy");
         if(!ShouldOfferAutomatically("PVCR 5004",true,true,true,true,true,false)||
             ShouldOfferAutomatically("PVCR 5001",true,true,true,true,true,false)||
@@ -44,6 +48,10 @@ internal sealed class ReadLimitExperimentPolicy(string location,string path,bool
             ShouldOfferAutomatically("PVCR 5004",true,true,true,true,false,false)||
             ShouldOfferAutomatically("PVCR 5004",true,true,true,true,true,true))
             throw new Exception("Automatic read-limit offer policy");
+        if(!CanOffer6001("PVCR 6001",false,true,true,true,false)||!CanOffer6001("PVCR 6001",true,false,true,true,false)||
+            CanOffer6001("PVCR 5004",false,true,true,true,false)||CanOffer6001("PVCR 6001",false,false,true,true,false)||
+            CanOffer6001("PVCR 6001",false,true,false,true,false)||CanOffer6001("PVCR 6001",false,true,true,false,false)||
+            CanOffer6001("PVCR 6001",false,true,true,true,true))throw new Exception("6001 guarded offer policy");
         var policy=new ReadLimitExperimentPolicy("212","candidate.bin");
         void Reject(string[] args){try{policy.Check(args);}catch(IOException){return;}throw new Exception("Experimental CLI command accepted");}
         Reject(["-s","212","db","other.bin"]);

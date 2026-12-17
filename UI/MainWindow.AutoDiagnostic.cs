@@ -5,6 +5,13 @@ internal sealed partial class MainWindow
 {
     readonly AutomaticDiagnosticGate autoDiagnosticGate=new();
     readonly CheckBox automaticDiagnostic=new(){Text="Автодиагностика (включает экспериментальные тесты)",AutoSize=true,Checked=true};
+    bool CanPrepare6001ReadLimit()=>ReadLimitExperimentPolicy.CanOffer6001(modelSelect.SelectedItem as string,
+        boundaryReadLimitDetected,possible6001ReadLimit,
+        connectionReady&&localForumLoader!=null&&activeBackend==ReadBackend.RockchipCli&&
+            loadedRamChoice==LoaderCatalog.ForumCandidate&&nodeSnapshot!=null&&loadedRamNode==nodeSnapshot,
+        preparedIdentity!=null&&CliBootState.DonorIdentity(LoaderCatalog.ForumCandidate,preparedIdentity),
+        readStopRequested||cliQuarantined||ramRepairWriteLock||donorWriteAttempted||readLimitExperiment!=null||writeTrial5004!=null);
+
     async Task OfferAutomatic5004ReadLimit()
     {
         if(!connectionReady||preparedIdentity==null||localForumLoader==null||activeBackend!=ReadBackend.RockchipCli)return;
@@ -89,6 +96,13 @@ internal sealed partial class MainWindow
         bool ok=false;
         try
         {
+            // Run the guarded 6001 baseline before generic diagnostics can stop
+            // on the already observed CC padding. One offer per attachment.
+            if(autoLoaderSelect.Checked&&CanPrepare6001ReadLimit())
+            {
+                Append("PVCR 6001: предлагается экспериментальное двойное чтение с проверкой исходных выборок. NAND не записывается.\r\n");
+                await RunReadLimitCandidate(null);return;
+            }
             if(backend is ReadBackend.WinUsb or ReadBackend.LibUsb)
                 ok=await CollectNativeResearchCore(true);
             else

@@ -19,7 +19,7 @@ internal static class LoaderCatalog
         // No automatic fallback to incomplete or unqualified stock loaders.
         // For investigated 5004, the separate guarded continuation/repair
         // workflow prefers the modified OEM before this baseline is considered.
-        return (model is "PVCR 5001" or "PVCR 5004")&&forumAvailable
+        return (model is "PVCR 5001" or "PVCR 5004" or "PVCR 6001")&&forumAvailable
             ?new[]{ForumCandidate}:Array.Empty<LoaderChoice>();
     }
     public static LoaderChoice? Recommended(string? model,bool forumAvailable)=>
@@ -34,10 +34,10 @@ internal static class LoaderCatalog
     public static LoaderChoice? NextAutomatic(string? model,bool forumAvailable,IReadOnlySet<string> failedFiles)=>
         AutomaticOrder(model,forumAvailable).FirstOrDefault(x=>!failedFiles.Contains(x.File));
 
-    // This exact RAM file and CLI path have been exercised on reported PVCR 5001 and 5004.
+    // This exact RAM file and CLI path have been exercised on reported PVCR 5001, 5004 and 6001.
     // This is read preparation only, not a permanent-loader or full NAND approval.
     internal static bool KnownRamReadPath(string? model,LoaderChoice? choice,ReadBackend? backend)=>
-        (model is "PVCR 5001" or "PVCR 5004")&&choice==ForumCandidate&&backend==ReadBackend.RockchipCli;
+        (model is "PVCR 5001" or "PVCR 5004" or "PVCR 6001")&&choice==ForumCandidate&&backend==ReadBackend.RockchipCli;
 
     // Check exactly the embedded or adjacent file, never download arbitrary binaries.
     public static string? LocateForumLoader(string embeddedDirectory,string? applicationDirectory,Action<string> report)
@@ -74,7 +74,9 @@ internal static class LoaderCatalog
         using var resource=Assembly.GetExecutingAssembly().GetManifestResourceStream("PolarisFlashTool.payload.zip")??throw new IOException("Payload absent.");
         using var zip=new ZipArchive(resource,ZipArchiveMode.Read);
         if(Recommended("PVCR 5001",true)!=ForumCandidate||Recommended("PVCR 5001",false)!=null||
-            Recommended("PVCR 5003",true)!=null||Recommended("PVCR 6001",true)!=null||Recommended(null,true)!=null||
+            Recommended("PVCR 5003",true)!=null||Recommended("PVCR 6001",true)!=ForumCandidate||Recommended("PVCR 6001",false)!=null||
+            !AutomaticOrder("PVCR 6001",true).SequenceEqual(new[]{ForumCandidate})||
+            NextAutomatic("PVCR 6001",true,new HashSet<string>{ForumCandidate.File})!=null||Recommended(null,true)!=null||
             Recommended("PVCR 5004",true)!=ForumCandidate||Recommended("PVCR 5004",false)!=null||
             !AutomaticOrder("PVCR 5004",true).SequenceEqual(new[]{ForumCandidate})||
             NextAutomatic("PVCR 5004",true,new HashSet<string>{ForumCandidate.File})!=null||
@@ -88,6 +90,9 @@ internal static class LoaderCatalog
             throw new Exception("Unsafe loader recommendation.");
         if(!KnownRamReadPath("PVCR 5001",ForumCandidate,ReadBackend.RockchipCli)||
             !KnownRamReadPath("PVCR 5004",ForumCandidate,ReadBackend.RockchipCli)||
+            !KnownRamReadPath("PVCR 6001",ForumCandidate,ReadBackend.RockchipCli)||
+            KnownRamReadPath("PVCR 6001",Choices[0],ReadBackend.RockchipCli)||
+            KnownRamReadPath("PVCR 6001",ForumCandidate,ReadBackend.WinUsb)||
             KnownRamReadPath("PVCR 5004",ForumCandidate,ReadBackend.WinUsb)||
             KnownRamReadPath("PVCR 5003",ForumCandidate,ReadBackend.RockchipCli)||KnownRamReadPath("PVCR 5001",Choices[0],ReadBackend.RockchipCli)||
             KnownRamReadPath("PVCR 5001",ForumCandidate,ReadBackend.WinUsb)||KnownRamReadPath(null,ForumCandidate,ReadBackend.RockchipCli))throw new Exception("Automatic RAM loader policy");
