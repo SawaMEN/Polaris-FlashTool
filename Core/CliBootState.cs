@@ -10,6 +10,16 @@ internal static class CliBootState
         Regex.IsMatch(line,@"(?i)\bSerialNo\s*=\s*rockchip(?:\s|,|$)");
     internal static bool IsOriginalMaskrom(string line)=>Regex.IsMatch(line,@"(?i)\bMode\s*=\s*Maskrom\b")&&
         Regex.IsMatch(line,@"(?i)\bSerialNo\s*=\s*$");
+    // A changed serial can create a second PnP instance on the same physical port.
+    // Rebinding it also requires a fresh CLI LocationID check after installation.
+    internal static bool SamePort(WindowsUsbDevice original,WindowsUsbDevice current)=>
+        original.LocationPath.Length>0&&current.LocationPath.Length>0
+            ?original.LocationPath.Equals(current.LocationPath,StringComparison.OrdinalIgnoreCase)
+            :original.Instance.Equals(current.Instance,StringComparison.OrdinalIgnoreCase);
+    internal static bool CanRebind(WindowsUsbDevice original,WindowsUsbDevice current,bool attempted)=>
+        !attempted&&SamePort(original,current)&&current.Ready&&
+        (StagedUsbDriver.IsLibUsb(current)||StagedUsbDriver.IsActive(current,"WinUSB"));
+    internal static bool StableOriginal(TimeSpan elapsed,int samples)=>elapsed.TotalSeconds>=20&&samples>=3;
     internal static bool CanTryDonorFallback(LoaderChoice choice,bool transferConfirmed,int consecutiveOriginalProbes)=>
         choice==LoaderCatalog.ForumCandidate&&transferConfirmed&&consecutiveOriginalProbes>=3;
     internal static bool CanRead(string? mode,bool candidate)=>mode=="Loader"||mode=="MaskROM"&&candidate;
@@ -58,6 +68,13 @@ internal static class CliBootState
     }
     internal static void SelfTest()
     {
+        var raw=new WindowsUsbDevice("raw","","Rockusb","","","",8,null){LocationPath="USBROOT(0)#USB(1)"};
+        var plug=raw with{Instance="rockchip",Service="libusb0"};
+        if(!CanRebind(raw,plug,false)||CanRebind(raw,plug,true)||CanRebind(raw,plug with{LocationPath=""},false)||
+            CanRebind(raw,plug with{LocationPath="USBROOT(0)#USB(2)"},false)||CanRebind(raw,plug with{Status=0},false)||
+            CanRebind(raw,raw,false)||CanRebind(raw,plug with{Service="other"},false)||
+            StableOriginal(TimeSpan.FromSeconds(10),5)||StableOriginal(TimeSpan.FromSeconds(20),2)||!StableOriginal(TimeSpan.FromSeconds(20),3))
+            throw new Exception("Donor USB handoff timing/driver");
         const string prefix="DevNo=1 Vid=0x2207,Pid=0x330e,LocationID=212 Mode=Maskrom SerialNo=";
         if(IsUsbPlugCandidate(prefix)||!IsUsbPlugCandidate(prefix+"rockchip")||IsUsbPlugCandidate(prefix+"rockchip-other")||
             IsUsbPlugCandidate(prefix.Replace("Maskrom","Loader")+"rockchip"))throw new Exception("USB plug marker");

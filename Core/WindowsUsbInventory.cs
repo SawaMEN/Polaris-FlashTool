@@ -10,6 +10,7 @@ namespace PolarisFlashTool;
 // Present PnP nodes only; never install, remove, restart or rebind a device.
 internal sealed record WindowsUsbDevice(string Instance,string Description,string Service,string Provider,string Version,string Inf,uint? Status,uint? Problem)
 {
+    internal string LocationPath {get;init;}="";
     public bool Ready=>Status.HasValue&&(Status.Value&8)!=0&&(Status.Value&0x400)==0;
     public string Backend=>!Ready?"Не подтверждён запуск драйвера":
         Service.Equals("WinUSB",StringComparison.OrdinalIgnoreCase)?"WinUSB (нативный интерфейс — требуется проверка доступа)":
@@ -69,7 +70,8 @@ internal static class WindowsUsbInventory
                     inf=registry.GetValue("InfPath")?.ToString()??"";
                 }
                 uint cr=CM_Get_DevNode_Status(out uint status,out uint problem,d.DevInst,0);
-                list.Add(new(instance,description,service,provider,version,inf,cr==0?status:null,cr==0&&(status&0x400)!=0?problem:null));
+                list.Add(new(instance,description,service,provider,version,inf,cr==0?status:null,cr==0&&(status&0x400)!=0?problem:null)
+                    {LocationPath=Property(set,ref d,0x23)}); // SPDRP_LOCATION_PATHS
             }
             return list;
         }
@@ -156,7 +158,10 @@ internal static class WindowsUsbInventory
             if(error==13||error==1168)return ""; // Missing property.
             throw new Win32Exception(error,"SetupDiGetDeviceRegistryProperty");
         }
-        if(type!=1||needed>buffer.Length||needed%2!=0)return "";
+        if(needed>buffer.Length||needed%2!=0)return "";
+        if(property==0x23&&type==7) // REG_MULTI_SZ, first hardware location path
+            return Encoding.Unicode.GetString(buffer,0,(int)needed).Split('\0')[0];
+        if(type!=1)return "";
         return Encoding.Unicode.GetString(buffer,0,(int)needed).TrimEnd('\0');
     }
     public static string Report(IReadOnlyList<WindowsUsbDevice> devices)

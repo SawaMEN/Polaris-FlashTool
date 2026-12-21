@@ -149,7 +149,9 @@ internal sealed partial class MainWindow
                 Log("RAM TRANSFER ACK; no automatic retry");
             }
             InvalidateUsb();
-            var after=await StableUsbNodes();
+            var after=model=="PVCR 6001"
+                ?(await WaitForDonorLoader(fresh[0],before.Location)).Nodes
+                :await StableUsbNodes();
             if(ReadTransportSelector.Select(after)!=ReadBackend.RockchipCli)
                 throw new IOException("После загрузки изменился транспорт.");
             await Identify();

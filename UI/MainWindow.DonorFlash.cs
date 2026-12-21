@@ -267,56 +267,18 @@ internal sealed partial class MainWindow
                     throw new IOException("Пробная запись не подтверждена: misc или соседние диапазоны отличаются. Не повторяйте и не перезагружайте.");
                 await CheckTarget();
                 Journal("PILOT VERIFIED misc SHA256="+DeviceDiagnostic.Digest(actual)+"; adjacent ranges unchanged; NO REBOOT");
-                ReportRead(1,8,"разделов; 7 не записаны");
+                ReportRead(1,8,"разделов","Пробная запись misc");
                 SetOutcome("misc записан и подтверждён двумя чтениями. 1/8; полная запись не выполнялась.");
                 Append("Пробная запись подтверждена. Соседние выборки совпали. Это не доказывает возможность записи выше 32 МиБ. Не перезагружайте до анализа журнала.\r\n");
                 ShowJournal(true);return;
             }
             // Preserve a bounded pre-write snapshot. It is not a full backup and is not rollback material.
-            using(var output=new FileStream(prefixPath,FileMode.CreateNew,FileAccess.Write,FileShare.None,1024*1024,FileOptions.SequentialScan))
-            using(var hash=IncrementalHash.CreateHash(HashAlgorithmName.SHA256))
-            {
-                long ccBytes=0;uint done=0;
-                while(done<65536)
-                {
-                    if(readStopRequested)throw new OperationCanceledException("Остановка запрошена до записи; частичный бэкап сохранён.");
-                    await CheckTarget();
-                    uint n=Math.Min(session.ChunkSectors,65536-done);
-                    byte[] data=await session.Read(done,n);
-                    if(data.Length!=n*512L)throw new IOException("Неполный префиксный бэкап.");
-                    if(native&&ReadComparison.CcSectors(data)>0)throw new IOException("CC в исходном префиксе; нативная запись не начата.");
-                    ccBytes+=data.LongCount(x=>x==0xCC);
-                    hash.AppendData(data);await output.WriteAsync(data);done+=n;
-                    ReportRead(done,65536,"секторов (частичный бэкап 32 МиБ)");
-                }
-                output.Flush(true);
-                string prefixHash=Convert.ToHexString(hash.GetHashAndReset());
-                Journal("PREFIX BACKUP "+prefixPath+"; bytes=33554432; SHA256="+prefixHash+"; CC bytes="+ccBytes);
-                Append($"Частичный бэкап сохранён: 32 МиБ; SHA256 {prefixHash}; байтов 0xCC: {ccBytes:N0}. Это не полный бэкап.\r\n");
-            }
-            // Read the same prefix again, chunk-by-chunk, and record stability without treating CC as valid NAND data.
-            bool prefixStable=true;uint verified=0;
-            using(var input=File.OpenRead(prefixPath))
-            {
-                while(verified<65536)
-                {
-                    if(readStopRequested)throw new OperationCanceledException("Остановка запрошена до записи; частичный бэкап сохранён.");
-                    await CheckTarget();
-                    uint n=Math.Min(session.ChunkSectors,65536-verified);
-                    byte[] first=new byte[checked((int)n*512)];await input.ReadExactlyAsync(first);
-                    byte[] second=await session.Read(verified,n);
-                    if(second.Length!=first.Length)throw new IOException("Неполное повторное чтение префикса.");
-                    if(!first.AsSpan().SequenceEqual(second))prefixStable=false;
-                    verified+=n;ReportRead(verified,65536,"секторов (повторная проверка)");
-                }
-            }
-            Journal("PREFIX REPEAT "+(prefixStable?"MATCH":"MISMATCH"));
-            if(!prefixStable)
-            {
-                if(force)throw new IOException("Нестабильное чтение до 32 МиБ: транспорт или адресация не подтверждены. Принудительный режим не игнорирует эту ошибку.");
-                if(!Ask("Повторное чтение первых 32 МиБ различается. Это повышает риск. Вы всё равно хотите продолжить экспериментальную запись?"))
-                {SetOutcome("Запись отменена; частичный бэкап сохранён.");return;}
-            }
+            var prefix=await NativeCapture.RunPreWriteAsync(temp,RamReadLimitProfiles.Boundary,session.ChunkSectors,
+                session.Read,CheckTarget,()=>readStopRequested,
+                (phase,done,total)=>ReportRead(done,total,"секторов",phase==1?"Копия первых 32 МиБ":"Проверка копии на диске"),Journal);
+            File.Move(Path.Combine(temp,"full-dump.img"),prefixPath);
+            Journal("PREFIX BACKUP "+prefixPath+"; bytes="+prefix.Bytes+"; SHA256="+prefix.Sha256);
+            Append($"Сохранены первые 32 МиБ за один проход. SHA256 {prefix.Sha256}. Это частичная копия.\r\n");
             string? combinedPath=null,combinedHash=null;
             bool combinedWritten=false;
             if(cliWrite?.Named==false)
@@ -366,6 +328,8 @@ internal sealed partial class MainWindow
                 if(coveredByCombined&&!combinedWritten)throw new IOException("Combined write was not acknowledged.");
                 if(!coveredByCombined)
                 {
+                    string target=combinedPath!=null&&name=="misc"?"misc + boot":name;
+                    ReportRead((uint)completed,8,"разделов","Запись "+target);
                     Journal("WRITE START "+name+" LBA=0x"+item.Range.Part.Start.ToString("X")+" sectors="+item.Range.Part.Sectors);
                     donorWriteAttempted=true;writeStarted=true;
                 }
@@ -391,7 +355,7 @@ internal sealed partial class MainWindow
                         string state=NativeDonorPolicy.ClassifyReadback(address,block,firstRead,secondRead);
                         Journal($"NATIVE RANGE {state} {name} LBA={address} sectors={n}");
                         done+=n;
-                        ReportRead(done,total,"секторов раздела "+name);
+                        ReportRead(done,total,"секторов","Запись и проверка "+name);
                     }
                     sourceLock.Position=0;
                 }
@@ -404,25 +368,34 @@ internal sealed partial class MainWindow
                     await CheckTarget();
                     if(readStopRequested)throw new OperationCanceledException();
                     Journal("ALIGNED WRITE START misc+boot LBA=0x4000 sectors=0x5000");
-                    string writeOutput=await Run(Target(cliWrite!.MiscBootArgs(combinedPath)));
+                    string writeOutput=await Run(Target(cliWrite!.MiscBootArgs(combinedPath)),writeName:"misc + boot");
                     Journal("CLI OUTPUT "+writeOutput.Replace("\r"," ").Replace("\n"," | "));
+                    DonorCliWrite.RequireWlCompletion(writeOutput,0x4000);
                     Journal("ALIGNED WRITE ACK misc+boot; both partitions require separate readback");
                     combinedWritten=true;
                 }
                 else if(!coveredByCombined)
                 {
-                    string writeOutput=await Run(Target(cliWrite!.Args(name,item.Range.Part.Start,item.Range.Part.Sectors,image)));
+                    string writeOutput=await Run(Target(cliWrite!.Args(name,item.Range.Part.Start,item.Range.Part.Sectors,image)),writeName:name);
                     Journal("CLI OUTPUT "+writeOutput.Replace("\r"," ").Replace("\n"," | "));
+                    if(!cliWrite.Named)DonorCliWrite.RequireWlCompletion(writeOutput,item.Range.Part.Start);
                 }
                 else Journal("BOOT COVERED BY ACKNOWLEDGED ALIGNED WRITE; no second WL");
                 await CheckTarget();
                 Journal("WRITE COMMANDS COMPLETED "+name+"; "+engine);
                 completed++;
                 uint lba=item.Range.Part.Start,sectors=item.Range.Part.Sectors;
+                ReportRead(0,sectors,"секторов","Проверка "+name);
                 if(force)
                 {
                     uint checkedSectors=0,unavailableSectors=0;
-                    while(checkedSectors+unavailableSectors<sectors)
+                    if(!native)
+                    {
+                        var result=await DonorReadback.Verify(name,lba,sectors,sourceLock,session.ChunkSectors,
+                            session.Read,(done,total)=>ReportRead(done,total,"секторов","Проверка "+name),Journal);
+                        checkedSectors=result.Verified;unavailableSectors=result.Unavailable;
+                    }
+                    else while(checkedSectors+unavailableSectors<sectors)
                     {
                         if(readStopRequested)throw new OperationCanceledException();
                         uint offset=checkedSectors+unavailableSectors,address=lba+offset;
@@ -430,32 +403,12 @@ internal sealed partial class MainWindow
                         if(address<RamReadLimitProfiles.Boundary)n=Math.Min(n,RamReadLimitProfiles.Boundary-address);
                         byte[] expectedBytes=new byte[checked((int)n*512)];
                         await sourceLock.ReadExactlyAsync(expectedBytes);
-                        byte[] actual=await session.Read(address,n);
-                        if(native)
-                        {
-                            byte[] repeat=await session.Read(address,n);
-                            await CheckTarget();
-                            string state=NativeDonorPolicy.ClassifyReadback(address,expectedBytes,actual,repeat);
-                            if(state=="READBACK VERIFIED")checkedSectors+=n;
-                            else{unavailableSectors+=n;Journal("READBACK UNAVAILABLE CC "+name+" LBA="+address+" sectors="+n);}
-                            continue;
-                        }
-                        if(actual.Length!=expectedBytes.Length)
-                            throw new IOException("Неполное обратное чтение "+name+".");
-                        if(actual.AsSpan().IndexOfAnyExcept((byte)0xcc)<0)
-                        {
-                            if(address<RamReadLimitProfiles.Boundary)
-                                throw new IOException("Сплошной CC при обратном чтении ниже 32 МиБ: "+name);
-                            byte[] repeat=await session.Read(address,n);
-                            await CheckTarget();
-                            if(!actual.AsSpan().SequenceEqual(repeat))
-                                throw new IOException("Нестабильный CC при обратном чтении: "+name);
-                            unavailableSectors+=n;
-                            Journal("READBACK UNAVAILABLE CC "+name+" LBA="+address+" sectors="+n);
-                        }
-                        else if(actual.AsSpan().SequenceEqual(expectedBytes))checkedSectors+=n;
-                        else
-                            throw new IOException("Обратное чтение отличается от донорского IMG вне подтверждённого случая 0xCC: "+name+" LBA="+address+". Остановлено.");
+                        byte[] actual=await session.Read(address,n),repeat=await session.Read(address,n);
+                        await CheckTarget();
+                        string state=NativeDonorPolicy.ClassifyReadback(address,expectedBytes,actual,repeat);
+                        if(state=="READBACK VERIFIED")checkedSectors+=n;
+                        else{unavailableSectors+=n;Journal("READBACK UNAVAILABLE CC "+name+" LBA="+address+" sectors="+n);}
+                        ReportRead(checkedSectors+unavailableSectors,sectors,"секторов","Проверка "+name);
                     }
                     if(checkedSectors==sectors)fullyVerified++;
                     else if(checkedSectors>0)partiallyVerified++;
@@ -488,8 +441,8 @@ internal sealed partial class MainWindow
                     unverified++;
                     Journal("READBACK NOT AVAILABLE "+name+"; write command only, data above 32 MiB cannot be verified.");
                 }
-                ReportRead((uint)completed,8,"команд записи завершено; осталось "+(8-completed));
-                Append($"Разделов с завершёнными командами {completed}/8: {name}; осталось {8-completed}.\r\n");
+                ReportRead((uint)completed,8,"разделов","Обработано");
+                Append($"Обработано разделов {completed}/8: {name}; осталось {8-completed}.\r\n");
             }
             await CheckTarget();
             if(cliWrite?.Named!=true)
@@ -509,7 +462,7 @@ internal sealed partial class MainWindow
             }
             Journal($"ALL 8 PARTITION COMMANDS COMPLETED; ENGINE={engine}; VERIFIED={fullyVerified}; PARTIAL={partiallyVerified}; UNVERIFIED={unverified}; NO REBOOT");
             Append($"Все 8 разделов: команды {engine} завершились без ошибки. Полностью подтверждено чтением: {fullyVerified}/8; частично: {partiallyVerified}; без подтверждения: {unverified}.\r\n");
-            SetOutcome(fullyVerified==8?"Все 8 разделов подтверждены обратным чтением. Перезагрузка не выполнялась.":"Все 8 команд записи завершены; часть данных не подтверждена. Перезагрузка не выполнялась.");
+            SetOutcome(fullyVerified==8?"Все 8 разделов подтверждены обратным чтением. Перезагрузка не выполнялась.":"Обработано 8 разделов; часть данных не подтверждена. Перезагрузка не выполнялась.");
             ShowJournal(true);
         }
         catch

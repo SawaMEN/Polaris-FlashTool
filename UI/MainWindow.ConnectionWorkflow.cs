@@ -429,6 +429,7 @@ internal sealed partial class MainWindow
         if(usbState!=RecoveryHints.UsbState.Ready)throw new IOException("Сначала подготовьте драйвер в «Инструменты → Подключение».");
         var backend=ReadTransportSelector.Select(nodes);
         string initialNode=NodeKey(nodes);
+        string? loaderPort=guidedDonor?.Location;
         bool ramTransferCompleted=false;
         LoaderChoice? transferredChoice=null;
         status.Text="Проверка режима и памяти…";
@@ -447,10 +448,12 @@ internal sealed partial class MainWindow
             loadedRamChoice=null;loadedRamNode=null;loadedRamUsbPlug=false;displayedRamChoice=null;displayedRamNode=null;
             lastAdvice=RecoveryHints.AfterLoaderFailure;
             Append("MaskROM: для доступа к памяти требуется временный Loader.\r\n");
+            if(model=="PVCR 6001"&&autoLoaderSelect.Checked&&backend==ReadBackend.RockchipCli&&
+                selected.Choice==LoaderCatalog.ForumCandidate&&cliOriginalMaskrom)loaderPort=location;
             autoRamAttempted=true;
             try
             {
-                if(guidedDonor is { } target)await LoadRam(candidate:selected,guidedTarget:(nodes[0],target.Location));
+                if(loaderPort!=null)await LoadRam(candidate:selected,guidedTarget:(nodes[0],loaderPort));
                 else if(backend!=ReadBackend.RockchipCli)await LoadNative(selected);
                 else await LoadRam(KnownRamReadPath(),selected);
             }
@@ -463,17 +466,18 @@ internal sealed partial class MainWindow
             // Mode=Maskrom/SerialNo=rockchip. This is the expected usbplug state,
             // not a reason to redownload the Loader or abandon the connection.
             IReadOnlyList<WindowsUsbDevice> afterNodes;
-            if(guidedDonor is { } recovery)
+            if(loaderPort!=null)
             {
                 if(!ramTransferCompleted)
                     throw new IOException("CLI пропустил передачу временного Loader. Для новой попытки полностью обесточьте плату.");
-                status.Text="Восстановление 2/3: ожидание запуска "+selected.Choice.Label;
-                var handoff=await WaitForDonorLoader(nodes[0],recovery.Location);
+                status.Text="Ожидание запуска "+selected.Choice.Label;
+                var handoff=await WaitForDonorLoader(nodes[0],loaderPort);
                 if(handoff.OriginalProbes>0)
                 {
+                    if(model=="PVCR 6001")throw new IOException("PVCR 6001 остался в исходном MaskROM после 2.11.143. Проверьте режим входа и питание. Запись не начиналась.");
                     if(CliBootState.CanTryDonorFallback(selected.Choice,ramTransferCompleted,handoff.OriginalProbes))
                         return ConnectionPreparation.TryDonorFallback;
-                    throw new IOException("Оба Loader проверены, плата осталась в исходном MaskROM. Для диагностики понадобится снимок маркировки платы, процессора и NAND.");
+                    throw new IOException("Оба Loader переданы, но RK3308 остался в MaskROM с пустым SerialNo. Доступ к Flash не подтверждён. Проверьте, отпущена ли кнопка входа в MaskROM, питание и USB-кабель. Для диагностики приложите отчёт и фото маркировки платы, процессора и NAND.");
                 }
                 afterNodes=handoff.Nodes;
                 initialNode=NodeKey(afterNodes);
@@ -529,7 +533,7 @@ internal sealed partial class MainWindow
             using var session=await OpenReadTransport(temp,backend);
             if(session.Mode!="Loader")throw new IOException("Рабочий Loader не подтверждён.");
             var identity=await session.Identity();
-            if(guidedDonor is { } guided&&identity.Location!=guided.Location)
+            if(loaderPort!=null&&identity.Location!=loaderPort)
                 throw new IOException("USB-порт изменился перед чтением памяти.");
             if(expected!=null&&!DeviceDiagnostic.Same(expected,identity))throw new IOException("USB-цель изменилась. Подключитесь заново.");
             if(!DeviceDiagnostic.CanRead(identity))throw new IOException("Loader не заявил Direct LBA.");
@@ -594,13 +598,13 @@ internal sealed partial class MainWindow
                 if(tailCc)
                 {
                     suspectMemory=true;
-                    Append($"ПРЕДУПРЕЖДЕНИЕ: LBA 0x{tailStart:X}–0x{identity.Capacity-1:X}: обе выборки полностью 0xCC. USB работает, содержимое не подтверждено. Запись заблокирована.\r\n");
+                    Append($"ПРЕДУПРЕЖДЕНИЕ: LBA 0x{tailStart:X}–0x{identity.Capacity-1:X}: обе выборки полностью 0xCC. USB работает, содержимое не подтверждено. Обычная запись заблокирована.\r\n");
                 }
                 else Append($"LBA 0x{tailStart:X}: повторное чтение совпало; сплошной 0xCC не обнаружен.\r\n");
             }
             }
             var current=await Task.Run(WindowsUsbInventory.Scan);
-            if(ReadTransportSelector.Select(current)!=backend||(expected!=null||guidedDonor!=null)&&NodeKey(current)!=initialNode)
+            if(ReadTransportSelector.Select(current)!=backend||(expected!=null||loaderPort!=null)&&NodeKey(current)!=initialNode)
                 throw new IOException("Транспорт или устройство изменились.");
             nodeSnapshot=NodeKey(current);activeBackend=backend;activeDriverService=current[0].Service;
             if(ramTransferCompleted&&transferredChoice!=null){displayedRamChoice=transferredChoice;displayedRamNode=nodeSnapshot;}
@@ -611,7 +615,7 @@ internal sealed partial class MainWindow
                 loadedRamNode=nodeSnapshot;
                 loadedRamUsbPlug=usbMode=="MaskROM"&&cliUsbPlugCandidate;
                 Append(loadedRamUsbPlug
-                    ?"RAM Loader подтверждён в этой USB-сессии как USB plug. Доступ к Flash проверен чтением; запись отдельно заблокирована до проверки полного набора флагов.\r\n"
+                    ?"RAM Loader подтверждён в этой USB-сессии как USB plug. Доступ к Flash проверен чтением; обычная запись требует полного набора флагов.\r\n"
                     :"RAM Loader подтверждён в этой USB-сессии как обычный Loader.\r\n");
             }
             connectionReady=true;preparedIdentity=identity;lastAdvice=null;usbState=RecoveryHints.UsbState.Ready;

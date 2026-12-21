@@ -8,7 +8,7 @@ namespace PolarisFlashTool;
 internal sealed partial class MainWindow
 {
     string[] Target(params string[] args)=>location==null?throw new IOException("Сначала найдите USB."):new[]{"-s",location}.Concat(args).ToArray();
-    async Task<string> Run(string[] args,bool check=true,bool quietSuccess=false)
+    async Task<string> Run(string[] args,bool check=true,bool quietSuccess=false,string? writeName=null)
     {
         if(cliQuarantined)throw new IOException("Предыдущий процесс CLI не подтвердил завершение. Закройте программу, проверьте USB и процессы Rockchip.");
         readLimitExperiment?.Check(args);
@@ -20,7 +20,18 @@ internal sealed partial class MainWindow
         if(!quietSuccess)Append(command);
         using var p=new Process{StartInfo=psi};
         var output=new BoundedOutput();
-        p.OutputDataReceived+=(_,e)=>output.Add(e.Data);p.ErrorDataReceived+=(_,e)=>output.Add(e.Data);
+        IProgress<int>? writing=writeName==null?null:new Progress<int>(percent=>{
+            if(readStopRequested||!busy)return;
+            operationProgress.Style=ProgressBarStyle.Continuous;
+            operationProgress.Value=percent;
+            status.Text=$"Запись {writeName} · {percent}%";
+        });
+        void Line(object sender,DataReceivedEventArgs e)
+        {
+            output.Add(e.Data);
+            if(writing!=null&&DonorCliWrite.Progress(e.Data) is int percent)writing.Report(percent);
+        }
+        p.OutputDataReceived+=Line;p.ErrorDataReceived+=Line;
         if(!p.Start())throw new IOException("CLI не запущен.");
         p.BeginOutputReadLine();p.BeginErrorReadLine();
         var exited=p.WaitForExitAsync();

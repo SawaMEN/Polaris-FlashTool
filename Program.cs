@@ -96,6 +96,7 @@ internal static class Program
             cleanup=true;
             using var window=new MainWindow(runtime);
             if(args.Length==1&&args[0]=="--continue-5004-repair")window.ResumeKnown5004();
+            else if(args.Length==1&&args[0]=="--open-6001-recovery")window.Open6001Recovery();
             else if(args.Length==1&&args[0] is ("--open-5004-recovery" or "--continue-5004-emergency"))window.Open5004Recovery();
             try { Application.Run(window); }
             finally { cleanup=window.CanCleanupResources; }
@@ -139,6 +140,7 @@ internal static class Program
         LoaderCatalog.SelfTest();
         CliBootState.SelfTest();
         DonorCliWrite.SelfTest();
+        DonorReadback.SelfTest();
         BootEvidenceCapture.SelfTest();
         CliReadProbePolicy.SelfTest();
         ParameterDump.SelfTest();
@@ -174,6 +176,7 @@ internal static class Program
         ReadLimitUserdataExport.SelfTest();
         Pvcr5004CaptureReview.SelfTest();
         Pvcr6001RecoveryReview.SelfTest();
+        Pvcr6001StockRestore.SelfTest();
         LegacyAndroidBoot.SelfTest();
         Pvcr5004RepairReview.SelfTest();
         Pvcr5004OemReport.SelfTest();
@@ -334,17 +337,18 @@ internal sealed partial class MainWindow : Form
         {
             busy=false;stopRead.Enabled=false;stopRead.Visible=false;operationProgress.Visible=false;EnableInputs(true);
             if(updateExitRequested)Close();
-            else if(restartForRepair||reopenRecovery)
+            else if(restartForRepair||reopenRecovery||reopen6001)
             {
-                bool knownRepair=restartForRepair;
+                bool knownRepair=restartForRepair,stock6001=reopen6001;
+                reopen6001=false;
                 restartForRepair=false;
                 reopenRecovery=false;
                 try
                 {
-                    if(!(knownRepair?CanRestartForKnownRepair:CanReopenRecovery))
+                    if(!(stock6001?CanReopen6001:knownRepair?CanRestartForKnownRepair:CanReopenRecovery))
                         throw new IOException("Переход к новому сеансу не подтверждён.");
                     var info=new ProcessStartInfo(Environment.ProcessPath??throw new IOException("Не найден путь EXE")){UseShellExecute=true};
-                    info.ArgumentList.Add(knownRepair?"--continue-5004-repair":"--open-5004-recovery");
+                    info.ArgumentList.Add(stock6001?"--open-6001-recovery":knownRepair?"--continue-5004-repair":"--open-5004-recovery");
                     using var next=Process.Start(info)??throw new IOException("Не удалось запустить новый сеанс.");
                     Close();
                 }
