@@ -33,6 +33,9 @@ internal static class Pvcr6001RecoveryReview
             return new RecoveryPart(new RecoveryEntry(e.File,p.Start,p.Sectors,e.Sha256),Path.Combine(directory,e.File));
         }).ToArray();
     }
+    internal static bool SameSystem(PartitionHealth.Report health,DonorCatalog catalog)=>
+        Matches(health)&&catalog.Model=="PVCR 6001"&&new[]{"boot","rootfs","recovery"}.All(name=>
+            catalog.Entries.Any(e=>e.File==name+".img"&&e.Sha256.Equals(health.Rows.Single(r=>r.Name==name).Sha256,StringComparison.OrdinalIgnoreCase)));
     internal static bool HasDamage(PartitionHealth.Report report)=>report.Rows.Any(x=>x.Status is PartitionHealth.State.KnownDamage or PartitionHealth.State.IntegrityFailed);
     internal static string? JournalDigest(string[] lines)
     {
@@ -112,7 +115,7 @@ internal static class Pvcr6001RecoveryReview
             result.AppendLine($"{row.Name}: {row.Status}; SHA256 {(donor==null?"донора не проверен":same?"совпадает с донором":"отличается от донора")}; {action}");
         }
         result.AppendLine(HasDamage(health)?"Нужна отдельная проверка источника и транспорта записи.":"Доказанного повреждения нет, но при сбое запуска или работе с ошибкой можно запросить переустановку донорских системных разделов.");
-        result.AppendLine("Предлагается запись boot, rootfs и recovery только после явного подтверждения и проверки транспорта. GPT, home, userdata, misc, uboot и trust сохраняются.");
+        result.AppendLine("Предлагается запись boot, rootfs и recovery только после явного подтверждения и проверки транспорта. GPT, home, userdata, uboot и trust не записываются. При выровненной записи WL собственный misc платы записывается вместе с boot без подмены донорскими данными.");
         return result.ToString();
     }
     internal static void SelfTest()
@@ -143,6 +146,8 @@ internal static class Pvcr6001RecoveryReview
         var catalog=new DonorCatalog(1,"PVCR 6001","donor-unverified",false,"unknown","fixture",
             Layout.Select(p=>new DonorEntry(p.Name+".img",(long)p.Sectors*512,p.Sectors,hash,"raw")).ToArray());
         var parts=DonorSystemParts(report,catalog,"fixture");
+        if(!SameSystem(report,catalog)||SameSystem(report with{Rows=rows.Select(r=>r.Name=="recovery"?r with{Sha256=new string('0',64)}:r).ToArray()},catalog))
+            throw new Exception("6001 matching system partitions");
         if(!parts.Select(x=>x.Entry.File).SequenceEqual(new[]{"rootfs.img","recovery.img","boot.img"})||
             !MatchesLayout(Layout)||MatchesLayout(Layout.Take(7).ToArray())||
             !Summary(report,catalog).Contains("Доступна явная переустановка донора"))

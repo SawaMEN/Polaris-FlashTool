@@ -55,15 +55,31 @@ internal sealed partial class MainWindow
     {
         int originalProbes=0;
         var limit=System.Diagnostics.Stopwatch.StartNew();
+        var timeout=TimeSpan.FromSeconds(30);
+        string? lastState=null;
+        bool rebound=false;
         while(true)
         {
             if(readStopRequested)throw new OperationCanceledException();
             var nodes=await Task.Run(WindowsUsbInventory.ScanFast);
             if(nodes.Count>1)throw new IOException("Обнаружено несколько RK3308 при запуске Loader.");
+            string state=nodes.Count==0?"устройство отключено":
+                $"драйвер {nodes[0].Service}, готов={nodes[0].Ready}, код={nodes[0].Problem?.ToString()??"нет"}, тот же порт={CliBootState.SamePort(original,nodes[0])}";
+            if(state!=lastState){Append($"Loader +{limit.Elapsed.TotalSeconds:F1} с · {state}\r\n");lastState=state;}
+            if(nodes.Count==1&&CliBootState.CanRebind(original,nodes[0],rebound))
+            {
+                if(readStopRequested)throw new OperationCanceledException();
+                if(!Ask($"После передачи Loader Windows выбрала {nodes[0].Service}. Вернуть Rockusb на том же USB-порту и проверить запуск без повторной передачи Loader?"))
+                    throw new OperationCanceledException();
+                ReadTransportSelector.CheckNode(nodes[0],await Task.Run(WindowsUsbInventory.ScanFast));
+                nodes=await ChangeUsbDriver(nodes,"Rockusb");
+                if(!CliBootState.SamePort(original,nodes[0]))throw new IOException("USB-порт изменился при смене драйвера.");
+                rebound=true;originalProbes=0;limit.Restart();
+            }
             if(nodes.Count==1&&StagedUsbDriver.IsActive(nodes[0],"Rockusb"))
             {
                 try{await Identify(quiet:true);}
-                catch(IOException) when(!cliQuarantined&&limit.Elapsed<TimeSpan.FromSeconds(15))
+                catch(IOException) when(!cliQuarantined&&limit.Elapsed<timeout)
                 {
                     var changed=await Task.Run(WindowsUsbInventory.ScanFast);
                     if(changed.Count>1||NodeKey(changed)==NodeKey(nodes))throw;
@@ -75,7 +91,8 @@ internal sealed partial class MainWindow
                 if(after.Count>1)throw new IOException("Обнаружено несколько RK3308 при запуске Loader.");
                 if(NodeKey(after)==NodeKey(nodes))
                 {
-                    if(location!=targetLocation)throw new IOException("USB-порт изменился после передачи Loader.");
+                    if(location!=targetLocation||original.LocationPath.Length>0&&after[0].LocationPath.Length>0&&
+                        !CliBootState.SamePort(original,after[0]))throw new IOException("USB-порт изменился после передачи Loader.");
                     if(CliBootState.CanRead(usbMode,cliUsbPlugCandidate))
                     {
                         Append($"Временный Loader ответил на USB-порту {location}: {usbMode}"+
@@ -85,17 +102,18 @@ internal sealed partial class MainWindow
                     if(!cliOriginalMaskrom||!nodes[0].Instance.Equals(original.Instance,StringComparison.OrdinalIgnoreCase))
                         throw new IOException("После передачи Loader обнаружен другой USB-экземпляр или неподтверждённый режим MaskROM.");
                     originalProbes++;
-                    if(limit.Elapsed>=TimeSpan.FromSeconds(10)&&originalProbes>=3)
+                    if(originalProbes==1)Append("Loader: исходный MaskROM, SerialNo пуст. Ожидаем повторного обнаружения USB.\r\n");
+                    if(CliBootState.StableOriginal(limit.Elapsed,originalProbes))
                     {
-                        Append($"Через {limit.Elapsed.TotalSeconds:F0} с RK3308 на USB-порту {location} остаётся в исходном MaskROM (SerialNo пуст).\r\n");
+                        Append($"Через {limit.Elapsed.TotalSeconds:F0} с RK3308 на USB-порту {location} остаётся в исходном MaskROM (SerialNo пуст, последовательных проверок: {originalProbes}).\r\n");
                         return (after,originalProbes);
                     }
                 }
                 else originalProbes=0;
             }
             else originalProbes=0;
-            if(limit.Elapsed>=TimeSpan.FromSeconds(15))
-                throw new IOException("Windows не подтвердила запуск Loader или стабильный исходный MaskROM после передачи. Проверьте подключение и сохраните журнал.");
+            if(limit.Elapsed>=timeout)
+                throw new IOException("Через 30 с не подтверждены Loader или стабильный MaskROM. Последнее состояние USB: "+state+". Проверьте подключение и сохраните журнал.");
             await Task.Delay(500);
         }
     }
@@ -126,6 +144,8 @@ internal sealed partial class MainWindow
             async Task<ConnectionPreparation> Prepare(LoaderChoice choice)
             {
                 if(readStopRequested)throw new OperationCanceledException();
+                if(cliOriginalMaskrom&&!Ask("Плата обнаружена в MaskROM. Если для входа использовали кнопку SW3, отпустите её. Оставьте питание и USB подключёнными. Передать временный Loader в RAM?"))
+                    throw new OperationCanceledException();
                 string path=await EnsureLoaderFile(choice);
                 status.Text="Восстановление 2/3: "+choice.Label+" и проверка памяти";
                 Append("Восстановление PVCR 5001: "+choice.Label+(cliOriginalMaskrom?" будет передан только в RAM.\r\n":" уже работает.\r\n"));

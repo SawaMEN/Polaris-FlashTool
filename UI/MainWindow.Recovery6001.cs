@@ -2,6 +2,14 @@ namespace PolarisFlashTool;
 
 internal sealed partial class MainWindow
 {
+    bool reopen6001;
+    bool CanReopen6001=>modelSelect.SelectedItem as string=="PVCR 6001"&&ramRepairWriteLock&&
+        readLimitExperiment!=null&&!cliQuarantined&&!donorWriteAttempted&&writeTrial5004==null;
+    internal void Open6001Recovery()
+    {
+        modelSelect.SelectedItem="PVCR 6001";ShowPage(WorkPage.Recovery);
+        SetOutcome("Откройте «Подготовить восстановление» и выберите сохранённую копию этой платы.");
+    }
     // One entry point for preparation, usable even after a read-only RAM
     // session: the offline branch never connects or changes the transport.
     async Task Run6001RecoveryWizard()
@@ -48,6 +56,9 @@ internal sealed partial class MainWindow
             await Task.Run(()=>DonorArchive.Verify(zip,catalog,null,s=>{if(readStopRequested)throw new OperationCanceledException();Append(s+"\r\n");}));
             plan=Pvcr6001RecoveryReview.Summary(health,catalog);
             File.WriteAllText(path,plan);Append(plan+"\r\nПлан: "+path+"\r\n");
+            if(Pvcr6001RecoveryReview.SameSystem(health,catalog)&&
+                !Ask("В выбранном снимке boot, rootfs и recovery уже совпадают с донором по SHA-256. Если робот исправен, повторная запись не нужна. Всё равно продолжить проверку для переустановки?"))
+            {SetOutcome("По снимку все три системных раздела совпадают. Запись не выполнялась.");return;}
             await Try6001DonorWrite(health,catalog,zip,snapshot.Image);
             ShowJournal(true);
         }
@@ -59,7 +70,20 @@ internal sealed partial class MainWindow
         if(SimpleSessionLocked)
         {
             SetOutcome("Донор готов. Запись недоступна в текущем сеансе чтения.");
-            if(ramRepairWriteLock&&readLimitExperiment!=null&&!cliQuarantined&&!donorWriteAttempted&&writeTrial5004==null&&
+            if(CanReopen6001)
+            {
+                if(Ask("Диагностический Loader разрешает только чтение. Чтобы продолжить с исходным Loader, полностью обесточьте плату и отключите USB. Перезапустить программу с выбранной моделью 6001? В новом окне нажмите «Подготовить восстановление» и выберите сохранённую копию. Автоматической записи не будет."))
+                {
+                    for(int i=0;i<3;i++)
+                    {
+                        if((await Task.Run(WindowsUsbInventory.ScanFast)).Count!=0)
+                            throw new IOException("Отключение RK3308 не подтверждено. Запись не начиналась.");
+                        if(i<2)await Task.Delay(350);
+                    }
+                    reopen6001=true;return;
+                }
+            }
+            if(CanReopen6001&&
                 Ask("Модифицированный RAM Loader уже загружен. Проверить доступ WinUSB без повторной загрузки и без записи NAND?"))
                 await Probe6001ResidentReadOnly(snapshotImage,health.DumpSha256);
             if(Ask("Донор проверен и сохранён. После экспериментального Loader запись запрещена до холодного переподключения и нового запуска. Робот запускается? Подготовить штатную сервисную USB-флешку сейчас?"))
@@ -81,18 +105,24 @@ internal sealed partial class MainWindow
         {
             RequireSimpleSession();
             await WaitSimpleConnection();
+            if(activeBackend!=ReadBackend.WinUsb||usbMode!="Loader")
+                driverSelect.SelectedIndex=Array.IndexOf(StagedUsbDriver.Services,"Rockusb")+1;
             await PrepareDeviceAutomatically();
             if(CanPrepare6001ReadLimit())
             {
-                Log("6001 STORAGE READ LIMIT: using qualified RAM-only diagnostic instead of retrying the original loader");
+                if(loadedRamUsbPlug&&usbMode=="MaskROM"&&cliUsbPlugCandidate)
+                {
+                    await Restore6001Stock(health,catalog,zip,snapshotImage,dir,Log,()=>{writing=true;donorWriteAttempted=true;});
+                    return;
+                }
+                Log("6001 STORAGE READ LIMIT: only RAM diagnostics available for this transport");
                 await RunReadLimitCandidate(null,qualify6001:true);
                 throw new IOException("Проверка модифицированного Loader завершена или отменена. Доступ на запись этим кандидатом не доказан; команда записи не выполнялась.");
             }
             if(suspectMemory||ramRepairWriteLock||!connectionReady||preparedIdentity==null||
                 !CliBootState.CanWrite(usbMode,cliUsbPlugCandidate)||!Pvcr6001RecoveryReview.WriteIdentity(preparedIdentity))
                 throw new IOException("Не подтверждён рабочий Loader с полным доступом на запись. Результат RAM-чтения не разрешает запись.");
-            // CLI WL has an observed 0x200-sector alignment requirement; boot starts at 0x4100.
-            // Never use unaligned WL, nor rewrite the adjacent misc just to align it.
+            // The full-addressing native path writes only the three system partitions.
             if(activeBackend!=ReadBackend.WinUsb)
             {
                 driverSelect.SelectedIndex=Array.IndexOf(StagedUsbDriver.Services,"WinUSB")+1;
@@ -144,11 +174,16 @@ internal sealed partial class MainWindow
         }
         catch
         {
-            if(writing)Append("Запись могла быть частичной. Не повторяйте и не перезагружайте до проверки "+journal+"\r\n");
+            if(writing)
+            {
+                SetOutcome("Запись могла быть частичной. Не перезагружайте устройство.");
+                Append("Запись могла быть частичной. Не повторяйте и не перезагружайте до проверки "+journal+"\r\n");
+            }
             throw;
         }
         finally
         {
+            Append("Журнал восстановления PVCR 6001: "+journal+"\r\n");
             stopRead.Enabled=false;InvalidateUsb();confirmed.Checked=false;
             operationProgress.Style=ProgressBarStyle.Blocks;operationProgress.Value=0;
         }

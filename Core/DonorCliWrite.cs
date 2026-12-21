@@ -41,6 +41,20 @@ internal sealed record DonorCliWrite(string Command,bool ExplicitLength)
         try{Select(result.Text);}
         catch(IOException e){throw new IOException(e.Message+"\n"+result.Text,e);}
     }
+    internal static int? Progress(string? line)
+    {
+        if(line==null)return null;
+        var match=Regex.Match(line,@"(?i)^\s*Write LBA from file \(([0-9]{1,3})%\)\s*$");
+        return match.Success&&int.TryParse(match.Groups[1].Value,out int percent)&&percent<=100?percent:null;
+    }
+    internal static void RequireWlCompletion(string output,uint expectedLba)
+    {
+        var starts=Regex.Matches(output,@"(?im)^[ \t]*Start to write [^\r\n]+ at 0x([0-9a-f]+)\.{3}\s*$");
+        var finished=Regex.Match(output,@"(?im)^[ \t]*Write LBA from file \(100%\)\s*$");
+        if(starts.Count!=1||!uint.TryParse(starts[0].Groups[1].Value,NumberStyles.HexNumber,CultureInfo.InvariantCulture,out var actual)||
+            actual!=expectedLba||!finished.Success||finished.Index<=starts[0].Index)
+            throw new IOException("CLI не подтвердил адрес или завершение WL. Не повторяйте запись до проверки журнала.");
+    }
     internal bool Named=>Command=="wlx";
     internal const uint BlockSectors=0x200;
     internal string[] MiscBootArgs(string path)
@@ -88,6 +102,13 @@ internal sealed record DonorCliWrite(string Command,bool ExplicitLength)
             !c.Args("misc",0x4000,0x100,"x.img").SequenceEqual(new[]{"wlx","misc","x.img"}))
             throw new Exception("Donor CLI syntax");
         void Reject(Action action){try{action();}catch(IOException){return;}throw new Exception("Unsupported donor command accepted");}
+        const string output="Start to write misc-boot-aligned.img at 0x4000...\r\n\r\nWrite LBA from file (100%)\r\n";
+        RequireWlCompletion(output,0x4000);
+        if(Progress("Write LBA from file (37%)")!=37||Progress("Read (50%)")!=null||
+            Progress("Write LBA from file (101%)")!=null||Progress(null)!=null)throw new Exception("WL progress");
+        Reject(()=>RequireWlCompletion(output,0x4100));
+        Reject(()=>RequireWlCompletion(output.Replace("100%","99%"),0x4000));
+        Reject(()=>RequireWlCompletion("",0x4000));
         Reject(()=>Select("Unknown command wlx"));
         Reject(()=>Select("WriteLBA: WL <BeginSec> <Unknown>"));
         Reject(()=>a.Args("misc",0x4001,0x100,"x.img"));

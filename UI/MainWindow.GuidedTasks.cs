@@ -58,6 +58,8 @@ internal sealed partial class MainWindow
         if(SelectedModel()=="PVCR 5004"){await CaptureSimple5004();return;}
         stopRead.Enabled=true;
         await WaitSimpleConnection();
+        if(SelectedModel()=="PVCR 6001"&&(activeBackend!=ReadBackend.WinUsb||usbMode!="Loader"))
+            driverSelect.SelectedIndex=Array.IndexOf(StagedUsbDriver.Services,"Rockusb")+1;
         await PrepareDeviceAutomatically();
         if(!connectionReady||preparedIdentity==null)throw new IOException("Рабочее подключение не подтверждено.");
         if(SelectedModel()=="PVCR 6001"&&suspectMemory)

@@ -1,0 +1,14 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net8.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <!-- These sources include Windows-only adapters. The test substitutes USB enumeration and CLI I/O. -->
+    <NoWarn>$(NoWarn);CA1416</NoWarn>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="../../*.cs;../../Core/*.cs;../../Firmware/*.cs;../../Storage/*.cs" Exclude="../../Program.cs"/>
+    <Compile Include="../../UI/MainWindow.Stock6001.cs"/>
+  </ItemGroup>
+</Project>
